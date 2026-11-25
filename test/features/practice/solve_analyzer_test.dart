@@ -33,9 +33,48 @@ void main() {
         SolveStageKind.lastLayerEdgesPermuted,
       ],
     );
-    expect(SolveStageKind.lastLayerCornersOriented.shortLabel, 'COLL');
+    expect(SolveStageKind.lastLayerCornersOriented.shortLabel, 'OCLL');
     expect(SolveStageKind.lastLayerPermuted.shortLabel, 'PLL');
   });
+
+  test(
+    'method display renames preserve saved preset and stage identifiers',
+    () {
+      for (final (serialized, label) in [
+        ('two_look_cfop', 'CFOP 2-look OLL'),
+        ('four_look_cfop', 'CFOP 4-look LL'),
+      ]) {
+        final method = SolveMethodConfig.fromJson({'preset': serialized});
+
+        expect(method.displayName, label);
+        expect(method.toJson()['preset'], serialized);
+        expect(
+          SolveMethodConfig.fromJson(method.toJson()).toJson(),
+          method.toJson(),
+        );
+      }
+
+      for (final (serialized, label, shortLabel) in [
+        (
+          'last_layer_corners_oriented',
+          'Last-layer corners oriented (OCLL)',
+          'OCLL',
+        ),
+        ('last_layer_oriented', 'Orientation of the Last Layer (OLL)', 'OLL'),
+        ('last_layer_permuted', 'Permutation of the Last Layer (PLL)', 'PLL'),
+      ]) {
+        final method = SolveMethodConfig.fromJson({
+          'preset': 'custom',
+          'stages': [serialized],
+        });
+        final stage = method.stages.single;
+
+        expect(stage.label, label);
+        expect(stage.shortLabel, shortLabel);
+        expect(method.toJson()['stages'], [serialized]);
+      }
+    },
+  );
 
   test('legacy solved stage is read as the named PLL stage', () {
     final method = SolveMethodConfig.fromJson({

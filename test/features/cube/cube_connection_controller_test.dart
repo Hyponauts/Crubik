@@ -569,6 +569,42 @@ void main() {
     controller.dispose();
   });
 
+  for (final family in [
+    CubeProtocolFamily.moyu32,
+    CubeProtocolFamily.moyuAi2023,
+  ]) {
+    test('does not send unverified reset commands to $family', () async {
+      final gateway = _FakeCubeConnectionGateway();
+      final controller = CubeConnectionController(gateway: gateway);
+      addTearDown(controller.dispose);
+      addTearDown(controller.close);
+      final device = CubeDeviceCandidate(
+        id: 'moyu-reset',
+        name: 'MoYu',
+        vendor: CubeVendor.moyu,
+        protocolFamily: family,
+        supportStatus: CubeSupportStatus.supported,
+        adapterId: family == CubeProtocolFamily.moyu32
+            ? 'moyu32'
+            : 'gan-family',
+      );
+      await controller.connect(device);
+
+      expect(controller.canResetCubeState, isFalse);
+      await expectLater(
+        controller.resetCubeStateToSolved(),
+        throwsA(
+          isA<CubeConnectionFailure>().having(
+            (error) => error.code,
+            'code',
+            CubeConnectionFailureCode.unsupportedProtocol,
+          ),
+        ),
+      );
+      expect(gateway.sessionFor(device.id).resetCount, 0);
+    });
+  }
+
   test('GAN reset waits for the cube to report solved state', () async {
     final gateway = _FakeCubeConnectionGateway();
     final controller = CubeConnectionController(gateway: gateway);

@@ -343,6 +343,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final viewport in [const Size(320, 568), const Size(1440, 900)]) {
+    testWidgets('renamed methods and stages fit settings at $viewport', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewport;
+      addTearDown(tester.view.reset);
+      final practice = createTestPracticeController()..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('session-settings-button')));
+      await tester.pumpAndSettle();
+
+      for (final label in ['CFOP 2-look OLL', 'CFOP 4-look LL', 'Custom']) {
+        await tester.tap(find.byKey(const Key('solve-method-selector')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+
+        expect(practice.selectedSession.method.displayName, label);
+        expect(tester.takeException(), isNull);
+      }
+
+      for (final label in [
+        'Orientation of the Last Layer (OLL)',
+        'Permutation of the Last Layer (PLL)',
+      ]) {
+        await tester.scrollUntilVisible(
+          find.text(label),
+          100,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('custom-stages-list')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(find.text(label), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
   testWidgets('session settings changes the selected solve method', (
     tester,
   ) async {
@@ -376,6 +426,8 @@ void main() {
 
     await tester.tap(find.byKey(const Key('solve-method-selector')));
     await tester.pumpAndSettle();
+    expect(find.text('CFOP 2-look OLL'), findsOneWidget);
+    expect(find.text('CFOP 4-look LL'), findsOneWidget);
     await tester.tap(find.text('Layer by Layer').last);
     await tester.pumpAndSettle();
 

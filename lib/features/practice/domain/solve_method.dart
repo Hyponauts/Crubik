@@ -15,10 +15,14 @@ enum SolveStageKind {
   ),
   lastLayerCornersOriented(
     'last_layer_corners_oriented',
-    'Last-layer corners oriented (COLL)',
-    'COLL',
+    'Last-layer corners oriented (OCLL)',
+    'OCLL',
   ),
-  lastLayerOriented('last_layer_oriented', 'Oriented last layer (OLL)', 'OLL'),
+  lastLayerOriented(
+    'last_layer_oriented',
+    'Orientation of the Last Layer (OLL)',
+    'OLL',
+  ),
   lastLayerCornersPermuted(
     'last_layer_corners_permuted',
     'Last-layer corners permuted (CPLL)',
@@ -29,7 +33,11 @@ enum SolveStageKind {
     'Last-layer edges permuted (EPLL)',
     'EPLL',
   ),
-  lastLayerPermuted('last_layer_permuted', 'Permuted last layer (PLL)', 'PLL');
+  lastLayerPermuted(
+    'last_layer_permuted',
+    'Permutation of the Last Layer (PLL)',
+    'PLL',
+  );
 
   const SolveStageKind(this.serializedValue, this.label, this.shortLabel);
 
@@ -47,8 +55,8 @@ enum SolveStageKind {
 
 enum SolveMethodPreset {
   cfop('cfop', 'CFOP'),
-  twoLookCfop('two_look_cfop', '2-look CFOP'),
-  fourLookCfop('four_look_cfop', '4-look CFOP'),
+  twoLookCfop('two_look_cfop', 'CFOP 2-look OLL'),
+  fourLookCfop('four_look_cfop', 'CFOP 4-look LL'),
   layerByLayer('layer_by_layer', 'Layer by Layer'),
   custom('custom', 'Custom');
 

@@ -26,6 +26,8 @@ The table lists the models targeted by the implemented protocols and the tests c
 
 The LIVE connection dialog offers internal-state reset only for connected GAN Gen2–4 cubes, and only outside an active attempt. The user must first confirm that the physical cube is solved. Crubik sends the protocol reset command and requires a fresh solved-state report before showing success. This command has automated coverage but still needs physical-device validation; it is not offered for MoYu devices.
 
+MoYu32's referenced protocol documents info, state-read, and battery requests, but no verified command to write a solved state into the cube. Requesting state is a read/resynchronization operation, not a hardware reset. Do not reuse GAN's reset bytes or assign a meaning to the unknown MoYu32 opcode `0xA2`. MoYu AI 2023 shares a GAN-family adapter, but that alone does not validate the GAN reset command on MoYu hardware; reset stays disabled for that family too.
+
 ## Testing with a real cube
 
 Each hardware-validation record must include:
