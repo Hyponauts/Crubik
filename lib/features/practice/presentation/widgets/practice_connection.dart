@@ -13,6 +13,7 @@ Future<void> showPracticeConnectionDialog(
   required Future<void> Function() onUseDemoCube,
   required VoidCallback onExitDemo,
   required Future<void> Function(CubeDeviceCandidate) onConnect,
+  required Future<void> Function() onResetCubeState,
 }) {
   return showDialog<void>(
     context: context,
@@ -22,6 +23,7 @@ Future<void> showPracticeConnectionDialog(
       onUseDemoCube: onUseDemoCube,
       onExitDemo: onExitDemo,
       onConnect: onConnect,
+      onResetCubeState: onResetCubeState,
     ),
   );
 }
@@ -79,6 +81,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
     required this.onUseDemoCube,
     required this.onExitDemo,
     required this.onConnect,
+    required this.onResetCubeState,
   });
 
   final PracticeController practice;
@@ -86,6 +89,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
   final Future<void> Function() onUseDemoCube;
   final VoidCallback onExitDemo;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
+  final Future<void> Function() onResetCubeState;
 
   @override
   Widget build(BuildContext context) {
@@ -119,6 +123,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
                     _ConnectedCubeCard(
                       connection: connection,
                       practice: practice,
+                      onResetCubeState: onResetCubeState,
                     )
                   else
                     Flexible(
@@ -321,10 +326,15 @@ String _formatProtocolNames(List<String> names) => switch (names) {
 };
 
 class _ConnectedCubeCard extends StatefulWidget {
-  const _ConnectedCubeCard({required this.connection, required this.practice});
+  const _ConnectedCubeCard({
+    required this.connection,
+    required this.practice,
+    required this.onResetCubeState,
+  });
 
   final CubeConnectionController connection;
   final PracticeController practice;
+  final Future<void> Function() onResetCubeState;
 
   @override
   State<_ConnectedCubeCard> createState() => _ConnectedCubeCardState();
@@ -362,7 +372,7 @@ class _ConnectedCubeCardState extends State<_ConnectedCubeCard> {
       _resetMessage = null;
     });
     try {
-      await widget.connection.resetCubeStateToSolved();
+      await widget.onResetCubeState();
       if (!mounted) return;
       setState(() {
         _resetSucceeded = true;
@@ -432,7 +442,10 @@ class _ConnectedCubeCardState extends State<_ConnectedCubeCard> {
             const SizedBox(height: 12),
             OutlinedButton.icon(
               key: const Key('reset-cube-state-button'),
-              onPressed: _resetting || widget.practice.attemptInProgress
+              onPressed:
+                  _resetting ||
+                      widget.practice.isResettingCubeState ||
+                      widget.practice.attemptInProgress
                   ? null
                   : _resetState,
               icon: _resetting

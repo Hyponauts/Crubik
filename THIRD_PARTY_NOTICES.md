@@ -36,6 +36,9 @@ quaternion and angular-velocity decoding are adapted from
 [`afedotov/gan-web-bluetooth`](https://github.com/afedotov/gan-web-bluetooth)
 at commit `65173e2cdd0fa38ef384f237f6da8d76c177ed1e`.
 
+Crubik's local recovery policy adds a bounded wait and preserves newer buffered
+turns when falling back to a cube-state snapshot.
+
 MIT License
 
 Copyright (c) Andy Fedotov, https://github.com/afedotov

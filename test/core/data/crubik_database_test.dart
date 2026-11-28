@@ -18,6 +18,144 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 void main() {
+  test('precise attempt order and rolling membership survive reload', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = DriftSolveHistoryRepository(database);
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    await history.initialize();
+    for (final index in [0, 1, 2, 5, 4, 3, 6, 7]) {
+      history.add(
+        SolveRecord(
+          id: 'solve-${7 - index}',
+          scramble: 'R',
+          elapsed: Duration(seconds: index + 10),
+          moveCount: 1,
+          createdAt: DateTime.utc(
+            2026,
+          ).add(Duration(microseconds: (index == 7 ? 6 : index) * 10)),
+        ),
+      );
+    }
+    await history.flush();
+    final reloaded = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    await reloaded.initialize();
+    expect(
+      reloaded.records.map((solve) => solve.id),
+      history.records.map((solve) => solve.id),
+    );
+    expect(reloaded.records.first.createdAt.microsecond, 60);
+    expect(reloaded.records.take(2).map((solve) => solve.id), [
+      'solve-1',
+      'solve-0',
+    ]);
+    expect(
+      reloaded.averages.map((average) => average.id),
+      history.averages.map((average) => average.id),
+    );
+    for (final average in reloaded.averages) {
+      final window = reloaded.windowFor(average)!;
+      expect(window.record.elapsed, average.elapsed);
+      expect(
+        window.solves.map((solve) => solve.id),
+        history.windowFor(average)!.solves.map((solve) => solve.id),
+      );
+    }
+  });
+  test(
+    'bulk export captures compressed evidence before deletion across chunks',
+    () async {
+      final database = CrubikDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = DriftSolveHistoryRepository(database);
+      final recording = SolveRecording(
+        protocolFamily: CubeProtocolFamily.moyu32,
+        cubeTimestampsAvailable: false,
+        orientationAvailable: false,
+        events: const [],
+      );
+      final ids = [for (var index = 0; index < 201; index++) 'snapshot-$index'];
+      for (final id in ids) {
+        await repository.add(
+          SolveRecord(
+            id: id,
+            scramble: 'R',
+            elapsed: const Duration(seconds: 1),
+            moveCount: 1,
+            createdAt: DateTime.utc(2026),
+          ),
+          recording: recording,
+        );
+      }
+
+      final snapshot = await repository.loadExportEvidence(ids);
+      await repository.deleteSession(defaultPracticeSessionId);
+
+      expect(await repository.load(), isEmpty);
+      expect(snapshot.length, 201);
+      for (final id in [ids.first, ids.last]) {
+        expect(snapshot[id]!.toJson()['recording'], recording.toJson());
+      }
+    },
+  );
+
+  test('stale selected session preserves the saved session list', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final store = DriftPracticeSessionStore(database);
+    final session = PracticeSession.defaultSession();
+    await store.save([session], 'no-longer-present');
+
+    final restored = (await store.load())!;
+    expect(restored.selectedId, session.id);
+    expect(restored.sessions.single.name, session.name);
+  });
+
+  test('unknown average kind or status does not hide solve history', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = DriftSolveHistoryRepository(database);
+    await repository.add(
+      SolveRecord(
+        id: 'anchor',
+        scramble: 'R',
+        elapsed: const Duration(seconds: 1),
+        moveCount: 1,
+        createdAt: DateTime.utc(2026, 1, 1, 0, 0, 5),
+      ),
+    );
+    for (var index = 0; index < 4; index++) {
+      await repository.add(
+        SolveRecord(
+          id: 'earlier-$index',
+          scramble: 'R',
+          elapsed: const Duration(seconds: 2),
+          moveCount: 1,
+          createdAt: DateTime.utc(2026, 1, 1, 0, 0, index),
+        ),
+      );
+    }
+    await database.customStatement(
+      "INSERT INTO solve_averages (kind,end_solve_id,session_id,created_at,status) VALUES ('ao1000','anchor','speedsolving',0,'completed'),('ao5','anchor','speedsolving',0,'future_status')",
+    );
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+
+    await history.initialize();
+    expect(history.records, hasLength(5));
+    expect(history.averages.single.endSolveId, 'anchor');
+    expect((await repository.loadAverages()).single.kind, SolveAverageKind.ao5);
+    expect(await database.select(database.solveAverages).get(), hasLength(1));
+  });
+
   test('persists and restores complete solve records', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -174,9 +312,10 @@ void main() {
       BEGIN SELECT RAISE(ABORT, 'settings write failed'); END
     ''');
 
-    Future<void> deleteTarget() => repository.deleteSession(
+    Future<void> deleteTarget() => repository.deleteSessionWithSettings(
       targetSession.id,
-      saveSessionSettings: () => store.save([keptSession], keptSession.id),
+      sessions: [keptSession],
+      selectedId: keptSession.id,
     );
     await expectLater(deleteTarget(), throwsA(anything));
     expect(await repository.load(), hasLength(2));
@@ -517,7 +656,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -588,6 +727,14 @@ void main() {
             PRIMARY KEY (kind, end_solve_id)
           )
         ''');
+        legacy.execute(
+          "INSERT INTO solve_averages VALUES ('ao5', 'legacy-solve', 'speedsolving', 0, 'completed', 1000)",
+        );
+      }
+      if (version >= 7) {
+        legacy.execute(
+          'CREATE INDEX solve_averages_end_solve_id ON solve_averages (end_solve_id)',
+        );
       }
       if (version >= 2) {
         legacy.execute(
@@ -609,7 +756,9 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 7);
+      expect(database.schemaVersion, 8);
+      expect(restored.createdAt, DateTime.utc(2025));
+      expect(await repository.loadAverages(), isEmpty);
       expect(restored.id, 'legacy-solve');
       expect(restored.elapsed, const Duration(seconds: 12));
       expect(

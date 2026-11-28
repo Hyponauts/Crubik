@@ -1,7 +1,7 @@
 import '../../cube/domain/cube_model.dart';
 import 'solve_method.dart';
 
-const currentSolveAnalyzerVersion = 6;
+const currentSolveAnalyzerVersion = 7;
 
 final class SolveStageAnalysis {
   SolveStageAnalysis({

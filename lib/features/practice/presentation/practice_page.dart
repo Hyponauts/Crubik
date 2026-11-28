@@ -72,6 +72,7 @@ class _PracticePageState extends State<PracticePage> {
   Widget _buildDesktop(BuildContext context) {
     return Scaffold(
       key: const Key('practice-desktop-layout'),
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: Row(
           children: [
@@ -96,6 +97,7 @@ class _PracticePageState extends State<PracticePage> {
         widget.practiceController.attemptInProgress;
     return Scaffold(
       key: const Key('practice-mobile-layout'),
+      resizeToAvoidBottomInset: false,
       appBar: focusMode
           ? null
           : AppBar(
@@ -190,6 +192,7 @@ class _PracticePageState extends State<PracticePage> {
       onUseDemoCube: widget.inputCoordinator.useDemoCube,
       onExitDemo: widget.inputCoordinator.exitDemo,
       onConnect: widget.inputCoordinator.connect,
+      onResetCubeState: widget.inputCoordinator.resetCubeStateToSolved,
     );
   }
 }

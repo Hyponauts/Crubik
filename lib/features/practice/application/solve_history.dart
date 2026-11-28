@@ -5,6 +5,7 @@ import '../domain/solve_analysis.dart';
 import '../domain/solve_average.dart';
 import '../domain/solve_record.dart';
 import '../domain/solve_recording.dart';
+import '../domain/practice_session.dart';
 
 /// Owns solve-history storage, statistics, and portable export.
 ///
@@ -66,32 +67,6 @@ final class SolveHistory {
   bool get hasRecords => _records.isNotEmpty;
   Object? get persistenceError => _persistenceError;
 
-  Duration? get bestTime {
-    final times = _records
-        .where(
-          (solve) =>
-              solve.outcome == SolveOutcome.completed && solve.isTimingReliable,
-        )
-        .map((solve) => solve.elapsed);
-    if (times.isEmpty) return null;
-    return times.reduce((a, b) => a <= b ? a : b);
-  }
-
-  Duration? get sessionAverage {
-    final timedSolves = _records
-        .where(
-          (solve) =>
-              solve.outcome == SolveOutcome.completed && solve.isTimingReliable,
-        )
-        .toList();
-    if (timedSolves.isEmpty) return null;
-    final milliseconds = timedSolves.fold<int>(
-      0,
-      (sum, solve) => sum + solve.elapsed.inMilliseconds,
-    );
-    return Duration(milliseconds: milliseconds ~/ timedSolves.length);
-  }
-
   Future<String> exportJson({String? sessionId}) async {
     final output = StringBuffer();
     await writeExportJson(output, sessionId: sessionId);
@@ -100,9 +75,9 @@ final class SolveHistory {
 
   /// Exports the history visible at this call, including initial persisted data.
   ///
-  /// Earlier writes finish before recordings are read; later mutations wait
-  /// outside this export even while initialization or persistence is pending.
-  Future<void> writeExportJson(StringSink output, {String? sessionId}) {
+  /// Earlier writes finish before evidence is captured. Later writes can run
+  /// while that immutable snapshot is decoded and written to [output].
+  Future<void> writeExportJson(StringSink output, {String? sessionId}) async {
     final recordsAtRequest = [
       for (final solve in _records)
         if (sessionId == null || solve.sessionId == sessionId) solve,
@@ -121,7 +96,7 @@ final class SolveHistory {
     final writeSequence = _lastWriteSequence;
     final initialization = _loadInitialHistory();
 
-    return _serialize(() async {
+    final snapshot = await _serialize(() async {
       final persisted = await initialization;
       final records = needsPersistedHistory
           ? _mergeRecords(
@@ -141,34 +116,55 @@ final class SolveHistory {
       await _persistPending(writeSequence);
       if (_persistenceError case final error?) throw error;
 
-      output
-        ..writeln('{')
-        ..writeln('  "format": "crubik-solve-history",')
-        ..writeln('  "version": 5,')
-        ..writeln('  "exported_at": ${jsonEncode(exportedAt)},')
-        ..writeln(
-          '  "averages": ${jsonEncode([
-            for (final average in averages) {'kind': average.kind.name, 'end_solve_id': average.endSolveId, 'session_id': average.sessionId, 'created_at': average.createdAt.toUtc().toIso8601String(), 'status': average.status.name, 'elapsed_ms': average.elapsed?.inMilliseconds},
-          ])},',
-        )
-        ..writeln('  "solves": [');
-      for (var index = 0; index < records.length; index++) {
-        final solve = records[index];
-        final recording = await _repository.loadRecording(solve.id);
-        final analysisRepository = _repository is SolveAnalysisRepository
-            ? _repository as SolveAnalysisRepository
-            : null;
-        final analysis = await analysisRepository?.loadAnalysis(solve.id);
-        _writeIndentedJson(output, {
-          ...solve.toJson(),
-          if (recording != null) 'recording': recording.toJson(),
-          if (analysis != null) 'analysis': analysis.toJson(),
-        }, trailingComma: index != records.length - 1);
+      final evidence = <String, SolveExportEvidence>{};
+      if (_repository case final SolveExportRepository repository) {
+        evidence.addAll(
+          await repository.loadExportEvidence(
+            records.map((solve) => solve.id).toList(),
+          ),
+        );
+      } else {
+        for (final solve in records) {
+          final recording = await _repository.loadRecording(solve.id);
+          final analysisRepository = _repository is SolveAnalysisRepository
+              ? _repository as SolveAnalysisRepository
+              : null;
+          final analysis = await analysisRepository?.loadAnalysis(solve.id);
+          evidence[solve.id] = SolveExportEvidence(
+            () => {
+              if (recording != null) 'recording': recording.toJson(),
+              if (analysis != null) 'analysis': analysis.toJson(),
+            },
+          );
+        }
       }
-      output
-        ..writeln('  ]')
-        ..write('}');
+      return (records: records, averages: averages, evidence: evidence);
     });
+
+    output
+      ..writeln('{')
+      ..writeln('  "format": "crubik-solve-history",')
+      ..writeln('  "version": 5,')
+      ..writeln('  "exported_at": ${jsonEncode(exportedAt)},')
+      ..writeln(
+        '  "averages": ${jsonEncode([
+          for (final average in snapshot.averages) {'kind': average.kind.name, 'end_solve_id': average.endSolveId, 'session_id': average.sessionId, 'created_at': average.createdAt.toUtc().toIso8601String(), 'status': average.status.name, 'elapsed_ms': average.elapsed?.inMilliseconds},
+        ])},',
+      )
+      ..writeln('  "solves": [');
+    for (var index = 0; index < snapshot.records.length; index++) {
+      final solve = snapshot.records[index];
+      _writeIndentedJson(output, {
+        ...solve.toJson(),
+        ...?snapshot.evidence[solve.id]?.toJson(),
+      }, trailingComma: index != snapshot.records.length - 1);
+      // Yield between solves so persistence and UI events need not wait for
+      // a whole session's gzip decoding and JSON formatting.
+      await Future<void>.delayed(Duration.zero);
+    }
+    output
+      ..writeln('  ]')
+      ..write('}');
   }
 
   Future<void> initialize() => _loadInitialHistory();
@@ -180,8 +176,7 @@ final class SolveHistory {
     _initializing = true;
     try {
       await pendingPersistence;
-      final persisted = [...await _repository.load()]
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final persisted = [...await _repository.load()]..sort(compareSolveOrder);
       if (_mutatedDuringInitialization) {
         final merged = _mergeRecords(
           _records,
@@ -245,16 +240,36 @@ final class SolveHistory {
       _mutatedDuringInitialization = true;
       _deletedDuringInitialization.remove(solve.id);
     }
-    _records.insert(0, solve);
+    var insertionIndex = 0;
+    while (insertionIndex < _records.length &&
+        compareSolveOrder(_records[insertionIndex], solve) < 0) {
+      insertionIndex++;
+    }
+    _records.insert(insertionIndex, solve);
     final sessionSolves = _records
         .where((record) => record.sessionId == solve.sessionId)
         .toList();
+    final sessionIndex = sessionSolves.indexWhere(
+      (record) => record.id == solve.id,
+    );
     final newAverages = [
       for (final kind in SolveAverageKind.values)
-        if (SolveAverageWindow.calculate(kind, sessionSolves)?.record
-            case final average?)
-          average,
+        for (
+          var anchorIndex = (sessionIndex - kind.windowSize + 1).clamp(
+            0,
+            sessionIndex,
+          );
+          anchorIndex <= sessionIndex &&
+              anchorIndex + kind.windowSize <= sessionSolves.length;
+          anchorIndex++
+        )
+          SolveAverageWindow.calculate(
+            kind,
+            sessionSolves.sublist(anchorIndex, anchorIndex + kind.windowSize),
+          )!.record,
     ];
+    final updatedIds = newAverages.map((average) => average.id).toSet();
+    _averages.removeWhere((average) => updatedIds.contains(average.id));
     _averages.addAll(newAverages);
     _sortAverages();
     _schedulePersistence(() async {
@@ -359,32 +374,49 @@ final class SolveHistory {
   /// Removes a whole session without recalculating averages for other sessions.
   void deleteSession(
     String sessionId, {
-    Future<void> Function()? saveSessionSettings,
+    required List<PracticeSession> remainingSessions,
+    required String selectedSessionId,
+    required PracticeSessionStore sessionStore,
   }) {
+    final sessions = List<PracticeSession>.unmodifiable(remainingSessions);
     if (_initializing || _initializationFuture == null) {
       _mutatedDuringInitialization = true;
       _deletedSessionsDuringInitialization.add(sessionId);
     }
     _records.removeWhere((solve) => solve.sessionId == sessionId);
     _averages.removeWhere((average) => average.sessionId == sessionId);
-    _schedulePersistence(
-      () => _repository.deleteSession(
-        sessionId,
-        saveSessionSettings: saveSessionSettings,
-      ),
-    );
+    _schedulePersistence(() async {
+      if (_repository case final SessionHistoryRepository repository) {
+        await repository.deleteSessionWithSettings(
+          sessionId,
+          sessions: sessions,
+          selectedId: selectedSessionId,
+        );
+      } else {
+        await _repository.deleteSession(sessionId);
+        await sessionStore.save(sessions, selectedSessionId);
+      }
+    });
   }
 
   /// Keeps settings writes ordered with session deletion and its retries.
   void saveSessionSettings(Future<void> Function() save) =>
       _schedulePersistence(save);
 
-  void _sortAverages() => _averages.sort((first, second) {
-    final timeOrder = second.createdAt.compareTo(first.createdAt);
-    return timeOrder != 0
-        ? timeOrder
-        : first.kind.index.compareTo(second.kind.index);
-  });
+  void _sortAverages() {
+    final positions = {
+      for (var index = 0; index < _records.length; index++)
+        _records[index].id: index,
+    };
+    _averages.sort((first, second) {
+      final anchorOrder = positions[first.endSolveId]!.compareTo(
+        positions[second.endSolveId]!,
+      );
+      return anchorOrder != 0
+          ? anchorOrder
+          : first.kind.index.compareTo(second.kind.index);
+    });
+  }
 
   /// Attempts writes queued before this call; failures stay in [persistenceError].
   Future<void> flush() {
@@ -497,7 +529,7 @@ List<SolveRecord> _mergeRecords(
           !deletedIds.contains(solve.id) &&
           !deletedSessionIds.contains(solve.sessionId),
     ),
-  ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  ]..sort(compareSolveOrder);
 }
 
 void _writeIndentedJson(

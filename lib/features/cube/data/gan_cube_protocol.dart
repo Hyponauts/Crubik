@@ -412,20 +412,12 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     if (pending == null) {
       return const GanDecodedPacket(kind: GanPacketKind.ignored);
     }
-    _pendingState = null;
-    _recoveryStalls = 0;
-    _lastSerial = pending.serial;
-    _moveBuffer.clear();
-    return GanDecodedPacket(
+    return _acceptFallbackState(
+      pending,
       kind: GanPacketKind.state,
-      events: [
-        SmartCubeDataGapEvent(
-          reason: SmartCubeDataGapReason.recoveryTimeout,
-          receivedAt: receivedAt,
-          hostTimestamp: hostTimestamp,
-        ),
-        pending,
-      ],
+      reason: SmartCubeDataGapReason.recoveryTimeout,
+      receivedAt: receivedAt,
+      hostTimestamp: hostTimestamp,
     );
   }
 
@@ -604,22 +596,52 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       );
     }
     // Two history replies without progress leave no reliable move sequence.
+    return _acceptFallbackState(
+      pending,
+      kind: GanPacketKind.moveHistory,
+      reason: SmartCubeDataGapReason.missedMoves,
+      receivedAt: receivedAt,
+      hostTimestamp: hostTimestamp,
+      precedingEvents: decoded.events,
+      commands: decoded.commands,
+    );
+  }
+
+  GanDecodedPacket _acceptFallbackState(
+    SmartCubeStateEvent state, {
+    required GanPacketKind kind,
+    required SmartCubeDataGapReason reason,
+    required DateTime receivedAt,
+    required Duration hostTimestamp,
+    List<SmartCubeEvent> precedingEvents = const [],
+    List<Uint8List> commands = const [],
+  }) {
+    // The snapshot covers only its own serial, not newer buffered turns.
+    final coveredDistance = (state.serial - _lastSerial) & 0xff;
+    _moveBuffer.removeWhere(
+      (move) => ((move.serial - _lastSerial) & 0xff) <= coveredDistance,
+    );
     _pendingState = null;
     _recoveryStalls = 0;
-    _lastSerial = pending.serial;
-    _moveBuffer.clear();
+    _lastSerial = state.serial;
+    final suffix = _evictMoveBuffer(kind: kind, requestMissing: true);
     return GanDecodedPacket(
-      kind: GanPacketKind.moveHistory,
+      kind: kind,
       events: [
-        ...decoded.events,
+        ...precedingEvents,
         SmartCubeDataGapEvent(
-          reason: SmartCubeDataGapReason.missedMoves,
+          reason: reason,
           receivedAt: receivedAt,
           hostTimestamp: hostTimestamp,
         ),
-        pending,
+        state,
+        ...suffix.events,
       ],
-      commands: decoded.commands,
+      commands: [
+        ...commands,
+        ...suffix.commands,
+        if (_moveBuffer.isNotEmpty) requestFaceletsCommand,
+      ],
     );
   }
 

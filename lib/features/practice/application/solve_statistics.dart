@@ -51,12 +51,16 @@ final class SolveStatistics {
       ),
       turns: _mean(
         includedSolves.map(
-          (solve) => solve.turnCountFor(analysesById[solve.id]).toDouble(),
+          (solve) => solve.hasMoveMetrics
+              ? solve.turnCountFor(analysesById[solve.id]).toDouble()
+              : null,
         ),
       ),
       turnsPerSecond: _mean(
         includedSolves.map(
-          (solve) => solve.turnsPerSecondFor(analysesById[solve.id]),
+          (solve) => solve.hasMoveMetrics
+              ? solve.turnsPerSecondFor(analysesById[solve.id])
+              : null,
         ),
       ),
       skippedStages: _mean(

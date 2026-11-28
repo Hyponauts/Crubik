@@ -8,6 +8,68 @@ import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'rejects session creation before initialization and during an attempt',
+    () async {
+      final controller = PracticeController(
+        nextScramble: () => CubeScramble.parse('R U'),
+      );
+      addTearDown(controller.dispose);
+
+      expect(
+        () => controller.createSession(name: 'Too early'),
+        throwsStateError,
+      );
+      await controller.initialize();
+      final original = controller.selectedSession;
+      controller.activateDemoInput();
+      controller.startSolve();
+      expect(controller.attemptInProgress, isTrue);
+
+      expect(
+        () => controller.createSession(name: 'Too late'),
+        throwsStateError,
+      );
+      expect(controller.selectedSession, same(original));
+      expect(controller.sessions, hasLength(1));
+      controller.abortAttempt();
+    },
+  );
+
+  test('recovers missing sessions from their newest saved solve', () async {
+    final repository = MemorySolveHistoryRepository();
+    final store = MemoryPracticeSessionStore();
+    final old = PracticeSession(
+      id: 'lost',
+      name: 'Old name',
+      method: SolveMethodConfig.preset(SolveMethodPreset.cfop),
+    );
+    final latest = old.copyWith(
+      name: 'Recovered name',
+      method: SolveMethodConfig.preset(SolveMethodPreset.layerByLayer),
+    );
+    await repository.add(_solve('old', old, 10));
+    await repository.add(_solve('new', latest, 20));
+    final controller = PracticeController(
+      nextScramble: () => CubeScramble.parse('R'),
+      repository: repository,
+      sessionStore: store,
+    );
+    addTearDown(controller.dispose);
+
+    await controller.initialize();
+    await controller.flushPersistence();
+    controller.selectSession('lost');
+
+    expect(controller.selectedSession.name, latest.name);
+    expect(controller.selectedSession.method.preset, latest.method.preset);
+    expect(controller.solves, hasLength(2));
+    expect(
+      (await store.load())!.sessions.map((session) => session.id),
+      contains('lost'),
+    );
+  });
+
   test('filters history and statistics by selected session', () async {
     final repository = MemorySolveHistoryRepository();
     final sessionStore = MemoryPracticeSessionStore();

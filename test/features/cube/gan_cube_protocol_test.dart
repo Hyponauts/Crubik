@@ -7,6 +7,119 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final start in [20, 254]) {
+    for (final expires in [true, false]) {
+      test(
+        'Gen4 preserves live suffix after fallback (start $start, expiry $expires)',
+        () {
+          final decoder = GanModernPacketDecoder.gen4();
+          final receivedAt = DateTime.utc(2026);
+          final state = Uint8List(20)
+            ..[0] = 0xed
+            ..[1] = 1
+            ..[2] = start;
+          _setSolvedCubies(state, 32, 53, 69, 113);
+          decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+          state[2] = (start + 2) & 0xff;
+          decoder.decode(
+            state,
+            receivedAt,
+            hostTimestamp: const Duration(seconds: 1),
+          );
+          final live = Uint8List(20)
+            ..[0] = 1
+            ..[1] = 8
+            ..[6] = (start + 3) & 0xff
+            ..[8] = 1;
+          decoder.decode(
+            live,
+            receivedAt,
+            hostTimestamp: const Duration(seconds: 2),
+          );
+          final GanDecodedPacket fallback;
+          if (expires) {
+            fallback = decoder.expirePendingRecovery(
+              receivedAt,
+              const Duration(minutes: 2),
+            );
+          } else {
+            final unrelated = Uint8List(20)
+              ..[0] = 0xd1
+              ..[1] = 2
+              ..[2] = (start + 10) & 0xff
+              ..[3] = 0xa0;
+            decoder.decode(
+              unrelated,
+              receivedAt,
+              hostTimestamp: const Duration(seconds: 3),
+            );
+            fallback = decoder.decode(
+              unrelated,
+              receivedAt,
+              hostTimestamp: const Duration(seconds: 4),
+            );
+          }
+          expect(fallback.events.first, isA<SmartCubeDataGapEvent>());
+          expect(fallback.events[1], isA<SmartCubeStateEvent>());
+          expect(fallback.moves.single.serial, (start + 3) & 0xff);
+          expect(
+            fallback.moves.single.hostTimestamp,
+            const Duration(seconds: 2),
+          );
+          live[6] = (start + 4) & 0xff;
+          final next = decoder.decode(
+            live,
+            receivedAt,
+            hostTimestamp: const Duration(seconds: 5),
+          );
+          expect(next.moves.single.serial, (start + 4) & 0xff);
+          expect(next.commands, isEmpty);
+        },
+      );
+    }
+  }
+  test('Gen4 requests fresh state for a noncontiguous fallback suffix', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final receivedAt = DateTime.utc(2026);
+    final state = Uint8List(20)
+      ..[0] = 0xed
+      ..[1] = 1
+      ..[2] = 20;
+    _setSolvedCubies(state, 32, 53, 69, 113);
+    decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+    state[2] = 22;
+    decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 1),
+    );
+    final live = Uint8List(20)
+      ..[0] = 1
+      ..[1] = 8
+      ..[6] = 24
+      ..[8] = 1;
+    decoder.decode(live, receivedAt, hostTimestamp: const Duration(seconds: 2));
+    final fallback = decoder.expirePendingRecovery(
+      receivedAt,
+      const Duration(minutes: 2),
+    );
+    expect(fallback.moves, isEmpty);
+    expect(
+      fallback.commands,
+      contains(orderedEquals(decoder.requestFaceletsCommand)),
+    );
+    state[2] = 23;
+    decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 3),
+    );
+    final secondFallback = decoder.expirePendingRecovery(
+      receivedAt,
+      const Duration(minutes: 4),
+    );
+    expect(secondFallback.moves.single.serial, 24);
+  });
   test(
     'selects GAN Gen2, Gen3, and Gen4 definitions by discovered service',
     () {

@@ -10,6 +10,43 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'new solves persist while an export snapshot is being encoded',
+    () async {
+      final repository = MemorySolveHistoryRepository();
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+      for (var index = 0; index < 3; index++) {
+        history.add(_solve('original-$index', index));
+      }
+      await history.flush();
+      var queued = false;
+      final completionOrder = <String>[];
+      Future<void>? persistence;
+      final sink = _ObservingSink((text) {
+        if (queued || !text.contains('"solves": [')) return;
+        queued = true;
+        history.add(_solve('later', 4));
+        persistence = history.flush().then(
+          (_) => completionOrder.add('persisted'),
+        );
+      });
+
+      await history.writeExportJson(sink);
+      completionOrder.add('exported');
+      await persistence;
+
+      expect(completionOrder, ['persisted', 'exported']);
+      expect(
+        (await repository.load()).map((solve) => solve.id),
+        contains('later'),
+      );
+      expect(sink.output.toString(), isNot(contains('"later"')));
+    },
+  );
+
   test('merges a solve completed while persisted history is loading', () async {
     final repository = _DelayedSolveHistoryRepository([_solve('persisted', 1)]);
     final history = SolveHistory(
@@ -62,7 +99,7 @@ void main() {
 
       final initialization = history.initialize();
       await repository.loadStarted.future;
-      history.deleteSession('target');
+      _deleteSession(history, 'target');
       repository.completeLoad();
 
       await initialization;
@@ -91,7 +128,7 @@ void main() {
     );
     await history.initialize();
 
-    history.deleteSession('target');
+    _deleteSession(history, 'target');
     await history.flush();
 
     expect(repository.deleteSessionCalls, 1);
@@ -197,7 +234,7 @@ void main() {
 
     final export = history.exportJson();
     await repository.readStarted.future;
-    history.deleteSession('target');
+    _deleteSession(history, 'target');
     expect(history.records, isEmpty);
     repository.readGate!.complete();
 
@@ -347,11 +384,7 @@ final class _DelayedSolveHistoryRepository implements SolveHistoryRepository {
   }
 
   @override
-  Future<void> deleteSession(
-    String sessionId, {
-    Future<void> Function()? saveSessionSettings,
-  }) async {
-    await saveSessionSettings?.call();
+  Future<void> deleteSession(String sessionId) async {
     final deletedIds = {
       for (final solve in stored)
         if (solve.sessionId == sessionId) solve.id,
@@ -365,6 +398,34 @@ final class _DelayedSolveHistoryRepository implements SolveHistoryRepository {
   @override
   Future<SolveRecording?> loadRecording(String solveId) async =>
       recordingsBySolveId[solveId];
+}
+
+void _deleteSession(SolveHistory history, String id) => history.deleteSession(
+  id,
+  remainingSessions: [PracticeSession.defaultSession()],
+  selectedSessionId: defaultPracticeSessionId,
+  sessionStore: MemoryPracticeSessionStore(),
+);
+
+final class _ObservingSink implements StringSink {
+  _ObservingSink(this.onWrite);
+  final void Function(String) onWrite;
+  final output = StringBuffer();
+
+  @override
+  void write(Object? object) {
+    final value = object.toString();
+    onWrite(value);
+    output.write(value);
+  }
+
+  @override
+  void writeln([Object? object = '']) => write('$object\n');
+  @override
+  void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
+      write(objects.join(separator));
 }
 
 final class _ControlledRepository implements SolveHistoryRepository {
@@ -417,14 +478,8 @@ final class _ControlledRepository implements SolveHistoryRepository {
   }
 
   @override
-  Future<void> deleteSession(
-    String sessionId, {
-    Future<void> Function()? saveSessionSettings,
-  }) {
+  Future<void> deleteSession(String sessionId) {
     deleteSessionCalls++;
-    return _memory.deleteSession(
-      sessionId,
-      saveSessionSettings: saveSessionSettings,
-    );
+    return _memory.deleteSession(sessionId);
   }
 }

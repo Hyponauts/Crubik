@@ -32,6 +32,9 @@ class SolveEntries extends Table {
 
   DateTimeColumn get createdAt => dateTime()();
 
+  IntColumn get createdAtMicroseconds =>
+      integer().withDefault(const Constant(0))();
+
   TextColumn get inputSource => text()();
 
   IntColumn get inspectionElapsedMs => integer().nullable()();
@@ -132,7 +135,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -164,6 +167,17 @@ final class CrubikDatabase extends _$CrubikDatabase {
       if (from < 7) {
         await migrator.createIndex(solveAveragesEndSolveId);
       }
+      if (from < 8) {
+        await migrator.addColumn(
+          solveEntries,
+          solveEntries.createdAtMicroseconds,
+        );
+        await customStatement(
+          'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
+        );
+        // Older second-precision ordering could disagree with cached windows.
+        await delete(solveAverages).go();
+      }
     },
     beforeOpen: (_) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -191,12 +205,14 @@ final class DriftPracticeSessionStore implements PracticeSessionStore {
         for (final item in json['sessions']! as List<Object?>)
           PracticeSession.fromJson((item! as Map).cast<String, Object?>()),
       ];
-      final selectedId = json['selected_id']! as String;
-      if (sessions.isEmpty ||
-          !sessions.any((session) => session.id == selectedId)) {
-        return null;
-      }
-      return (sessions: sessions, selectedId: selectedId);
+      if (sessions.isEmpty) return null;
+      final selectedId = json['selected_id'];
+      return (
+        sessions: sessions,
+        selectedId: sessions.any((session) => session.id == selectedId)
+            ? selectedId as String
+            : sessions.first.id,
+      );
     } on Object {
       return null;
     }
@@ -304,15 +320,56 @@ final class DriftSolveHistoryRepository
     implements
         SolveHistoryRepository,
         SolveAnalysisRepository,
-        SolveAverageRepository {
+        SolveAverageRepository,
+        SolveExportRepository,
+        SessionHistoryRepository {
   const DriftSolveHistoryRepository(this._database);
 
   final CrubikDatabase _database;
 
   @override
+  Future<Map<String, SolveExportEvidence>> loadExportEvidence(
+    List<String> solveIds,
+  ) => _database.transaction(() async {
+    final evidence = <String, SolveExportEvidence>{};
+    for (var offset = 0; offset < solveIds.length; offset += 200) {
+      final ids = solveIds.skip(offset).take(200);
+      final recordings = await (_database.select(
+        _database.solveRecordings,
+      )..where((row) => row.solveId.isIn(ids))).get();
+      final analyses = await (_database.select(
+        _database.solveAnalyses,
+      )..where((row) => row.solveId.isIn(ids))).get();
+      final recordingsById = {
+        for (final row in recordings) row.solveId: row.payload,
+      };
+      final analysesById = {
+        for (final row in analyses) row.solveId: row.payload,
+      };
+      for (final id in ids) {
+        final recording = recordingsById[id];
+        final analysis = analysesById[id];
+        evidence[id] = SolveExportEvidence(
+          () => {
+            if (recording != null)
+              'recording': decodeSolveRecording(recording).toJson(),
+            if (analysis != null)
+              if (_decodeAnalysis(analysis) case final value?)
+                'analysis': value.toJson(),
+          },
+        );
+      }
+    }
+    return evidence;
+  });
+
+  @override
   Future<List<SolveRecord>> load() async {
     final query = _database.select(_database.solveEntries)
-      ..orderBy([(entry) => OrderingTerm.desc(entry.createdAt)]);
+      ..orderBy([
+        (entry) => OrderingTerm.desc(entry.createdAtMicroseconds),
+        (entry) => OrderingTerm.desc(entry.id),
+      ]);
     final rows = await query.get();
     return rows
         .map(
@@ -326,7 +383,10 @@ final class DriftSolveHistoryRepository
               orElse: () => SolveOutcome.completed,
             ),
             moveCount: row.moveCount,
-            createdAt: row.createdAt.toUtc(),
+            createdAt: DateTime.fromMicrosecondsSinceEpoch(
+              row.createdAtMicroseconds,
+              isUtc: true,
+            ),
             inputSource: SolveInputSource.fromSerializedValue(row.inputSource),
             inspectionElapsed: row.inspectionElapsedMs == null
                 ? null
@@ -355,14 +415,7 @@ final class DriftSolveHistoryRepository
     final query = _database.select(_database.solveAnalyses)
       ..where((entry) => entry.solveId.equals(solveId));
     final row = await query.getSingleOrNull();
-    if (row == null) return null;
-    try {
-      return SolveAnalysis.fromJson(
-        (jsonDecode(row.payload) as Map).cast<String, Object?>(),
-      );
-    } on Object {
-      return null;
-    }
+    return row == null ? null : _decodeAnalysis(row.payload);
   }
 
   @override
@@ -377,6 +430,9 @@ final class DriftSolveHistoryRepository
                 elapsedMs: solve.elapsed.inMilliseconds,
                 moveCount: solve.moveCount,
                 createdAt: solve.createdAt,
+                createdAtMicroseconds: Value(
+                  solve.createdAt.microsecondsSinceEpoch,
+                ),
                 inputSource: solve.inputSource.serializedValue,
                 timingReliable: Value(solve.isTimingReliable),
                 outcome: Value(solve.outcome.name),
@@ -409,16 +465,24 @@ final class DriftSolveHistoryRepository
     final rows = await _database.select(_database.solveAverages).get();
     return [
       for (final row in rows)
-        SolveAverageRecord(
-          kind: SolveAverageKind.values.byName(row.kind),
-          endSolveId: row.endSolveId,
-          sessionId: row.sessionId,
-          createdAt: row.createdAt.toUtc(),
-          status: SolveAverageStatus.values.byName(row.status),
-          elapsed: row.elapsedMs == null
-              ? null
-              : Duration(milliseconds: row.elapsedMs!),
-        ),
+        if (SolveAverageKind.values
+                .where((kind) => kind.name == row.kind)
+                .firstOrNull
+            case final kind?)
+          if (SolveAverageStatus.values
+                  .where((status) => status.name == row.status)
+                  .firstOrNull
+              case final status?)
+            SolveAverageRecord(
+              kind: kind,
+              endSolveId: row.endSolveId,
+              sessionId: row.sessionId,
+              createdAt: row.createdAt.toUtc(),
+              status: status,
+              elapsed: row.elapsedMs == null
+                  ? null
+                  : Duration(milliseconds: row.elapsedMs!),
+            ),
     ];
   }
 
@@ -492,17 +556,24 @@ final class DriftSolveHistoryRepository
   }
 
   @override
-  Future<void> deleteSession(
+  Future<void> deleteSession(String sessionId) =>
+      _database.transaction(() async {
+        await (_database.delete(
+          _database.solveAverages,
+        )..where((entry) => entry.sessionId.equals(sessionId))).go();
+        await (_database.delete(
+          _database.solveEntries,
+        )..where((entry) => entry.sessionId.equals(sessionId))).go();
+      });
+
+  @override
+  Future<void> deleteSessionWithSettings(
     String sessionId, {
-    Future<void> Function()? saveSessionSettings,
+    required List<PracticeSession> sessions,
+    required String selectedId,
   }) => _database.transaction(() async {
-    await (_database.delete(
-      _database.solveAverages,
-    )..where((entry) => entry.sessionId.equals(sessionId))).go();
-    await (_database.delete(
-      _database.solveEntries,
-    )..where((entry) => entry.sessionId.equals(sessionId))).go();
-    await saveSessionSettings?.call();
+    await deleteSession(sessionId);
+    await DriftPracticeSessionStore(_database).save(sessions, selectedId);
   });
 }
 
@@ -513,5 +584,15 @@ SolveMethodConfig _decodeMethod(String value) {
     );
   } on Object {
     return SolveMethodConfig.preset(SolveMethodPreset.cfop);
+  }
+}
+
+SolveAnalysis? _decodeAnalysis(String value) {
+  try {
+    return SolveAnalysis.fromJson(
+      (jsonDecode(value) as Map).cast<String, Object?>(),
+    );
+  } on Object {
+    return null;
   }
 }

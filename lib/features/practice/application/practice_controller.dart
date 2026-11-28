@@ -154,6 +154,7 @@ final class PracticeController extends ChangeNotifier {
   final Map<String, SolveAnalysis> _analyses = {};
   final Map<String, Future<SolveAnalysis?>> _analysisRequests = {};
   bool _sessionsInitialized = false;
+  bool _isResettingCubeState = false;
   final Duration preInspectionDelay;
   final Duration inspectionDuration;
   final ChangeNotifier _clockTicks = ChangeNotifier();
@@ -252,11 +253,13 @@ final class PracticeController extends ChangeNotifier {
   PracticeInputMode get inputMode => _inputMode;
   Duration get elapsed => _clock.elapsed;
   bool get attemptInProgress => _phase.isAttemptInProgress;
+  bool get isResettingCubeState => _isResettingCubeState;
   bool get canChangeScramble =>
       hasScramble &&
       !_isPreparingScramble &&
       _inputMode != PracticeInputMode.unselected &&
-      !attemptInProgress;
+      !attemptInProgress &&
+      !_isResettingCubeState;
   bool get smartCubeWorkflowActive => _inputMode == PracticeInputMode.smartCube;
   CubeMove? get lastAppliedMove => _lastAppliedMove;
   int get cubeMoveRevision => _cubeMoveRevision;
@@ -356,7 +359,9 @@ final class PracticeController extends ChangeNotifier {
   }
 
   bool get primaryActionEnabled {
-    if (!hasScramble || _isPreparingScramble) return false;
+    if (!hasScramble || _isPreparingScramble || _isResettingCubeState) {
+      return false;
+    }
     if (_inputMode == PracticeInputMode.smartCube) {
       return attemptInProgress;
     }
@@ -493,7 +498,23 @@ final class PracticeController extends ChangeNotifier {
         ..addAll(stored.sessions);
       _selectedSessionId = stored.selectedId;
     }
+    var recoveredSessions = false;
+    final knownIds = _sessions.map((session) => session.id).toSet();
+    for (final solve in _history.records) {
+      if (solve.sessionId.isEmpty || !knownIds.add(solve.sessionId)) continue;
+      _sessions.add(
+        PracticeSession(
+          id: solve.sessionId,
+          name: solve.sessionName.trim().isEmpty
+              ? 'Recovered session'
+              : solve.sessionName,
+          method: solve.method,
+        ),
+      );
+      recoveredSessions = true;
+    }
     _sessionsInitialized = true;
+    if (recoveredSessions) _persistSessions();
     if (!_disposed) notifyListeners();
   }
 
@@ -511,6 +532,11 @@ final class PracticeController extends ChangeNotifier {
     required String name,
     SolveMethodConfig? method,
   }) {
+    if (!canConfigureSession) {
+      throw StateError(
+        'Sessions cannot be created before loading or during an attempt.',
+      );
+    }
     final normalizedName = name.trim();
     if (normalizedName.isEmpty) {
       throw ArgumentError.value(name, 'name', 'Session name cannot be empty.');
@@ -561,7 +587,9 @@ final class PracticeController extends ChangeNotifier {
     if (_pendingSolveReview?.sessionId == deletedId) _pendingSolveReview = null;
     _history.deleteSession(
       deletedId,
-      saveSessionSettings: _sessionSettingsWrite(),
+      remainingSessions: _sessions,
+      selectedSessionId: _selectedSessionId,
+      sessionStore: _sessionStore,
     );
     notifyListeners();
   }
@@ -663,6 +691,29 @@ final class PracticeController extends ChangeNotifier {
     }
   }
 
+  /// Keeps physical reset reports from starting or completing an attempt.
+  Future<void> resetCubeState(Future<void> Function() reset) async {
+    if (attemptInProgress || _isResettingCubeState) {
+      throw StateError('Cube state cannot be reset during an attempt.');
+    }
+    _isResettingCubeState = true;
+    try {
+      notifyListeners();
+      await reset();
+    } finally {
+      _isResettingCubeState = false;
+      if (smartCubeWorkflowActive) {
+        _preparationMoves.clear();
+        _phase = !_hasAuthoritativeCubeState
+            ? PracticePhase.awaitingCubeState
+            : _cubeState.isSolved
+            ? PracticePhase.scrambling
+            : PracticePhase.needsSolvedCube;
+      }
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   void syncCubeState(
     CubeState state, {
     Duration? hostTimestamp,
@@ -691,7 +742,7 @@ final class PracticeController extends ChangeNotifier {
         _hasAuthoritativeCubeState = true;
     }
 
-    if (!hasScramble) {
+    if (!hasScramble || _isResettingCubeState) {
       notifyListeners();
       return;
     }
@@ -864,7 +915,8 @@ final class PracticeController extends ChangeNotifier {
   }
 
   void startSolve() {
-    if (!hasScramble ||
+    if (_isResettingCubeState ||
+        !hasScramble ||
         _inputMode != PracticeInputMode.demo ||
         _phase != PracticePhase.manualReady) {
       return;
@@ -927,7 +979,7 @@ final class PracticeController extends ChangeNotifier {
 
     final createdAt = _now();
     final session = selectedSession;
-    final solve = SolveRecord(
+    var solve = SolveRecord(
       id: createdAt.microsecondsSinceEpoch.toString(),
       scramble: _scramble!.toString(),
       elapsed: _clock.elapsed,
@@ -950,7 +1002,10 @@ final class PracticeController extends ChangeNotifier {
             recording: recording,
             analyzedAt: createdAt,
           );
-    if (analysis != null) _analyses[solve.id] = analysis;
+    if (analysis != null) {
+      _analyses[solve.id] = analysis;
+      if (analysis.isComplete) solve = solve.withMoveCount(analysis.moveCount);
+    }
     _history.add(solve, recording: recording, analysis: analysis);
     _pendingSolveReview = solve;
     _requestNextScramble(notify: false);

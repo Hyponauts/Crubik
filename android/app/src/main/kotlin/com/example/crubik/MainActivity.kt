@@ -14,6 +14,7 @@ class MainActivity : FlutterActivity() {
     private var pendingPicker: MethodChannel.Result? = null
     private var selectedDestination: Uri? = null
     private var isWriting = false
+    private var pendingWrite: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -57,6 +58,7 @@ class MainActivity : FlutterActivity() {
                                 "Export file must be in the app cache"
                             }
                             isWriting = true
+                            pendingWrite = result
                             Thread {
                                 try {
                                     val output = contentResolver.openOutputStream(destination)
@@ -64,18 +66,29 @@ class MainActivity : FlutterActivity() {
                                     output.use { stream -> source.inputStream().use { it.copyTo(stream) } }
                                     runOnUiThread {
                                         isWriting = false
-                                        selectedDestination = null
-                                        result.success(null)
+                                        if (pendingWrite === result) {
+                                            pendingWrite = null
+                                            selectedDestination = null
+                                            result.success(null)
+                                        } else {
+                                            deleteIncompleteDocument(destination)
+                                        }
                                     }
                                 } catch (error: Exception) {
                                     runOnUiThread {
                                         isWriting = false
-                                        result.error("export_destination_failed", null, null)
+                                        if (pendingWrite === result) {
+                                            pendingWrite = null
+                                            result.error("export_destination_failed", null, null)
+                                        } else {
+                                            deleteIncompleteDocument(destination)
+                                        }
                                     }
                                 }
                             }.start()
                         } catch (error: Exception) {
                             isWriting = false
+                            pendingWrite = null
                             result.error("export_prepare_failed", null, null)
                         }
                     }
@@ -85,12 +98,7 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         } else {
                             selectedDestination = null
-                            Thread {
-                                // CREATE_DOCUMENT returns a new file, not an existing one.
-                                runCatching {
-                                    DocumentsContract.deleteDocument(contentResolver, incompleteDocument)
-                                }
-                            }.start()
+                            deleteIncompleteDocument(incompleteDocument)
                             result.success(null)
                         }
                     }
@@ -104,7 +112,13 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != EXPORT_REQUEST_CODE) return
 
-        val response = pendingPicker ?: return
+        val response = pendingPicker
+        if (response == null) {
+            if (resultCode == Activity.RESULT_OK) {
+                data?.data?.let { deleteIncompleteDocument(it) }
+            }
+            return
+        }
         pendingPicker = null
         if (resultCode != Activity.RESULT_OK) {
             response.success(null)
@@ -118,6 +132,28 @@ class MainActivity : FlutterActivity() {
         }
         // Dart's system temp directory can be the sibling code_cache directory.
         response.success(cacheDir.path)
+    }
+
+    override fun onDestroy() {
+        // The Dart isolate may survive Activity replacement. Complete its
+        // callbacks rather than leaving an export awaiting this old instance.
+        pendingPicker?.error("export_interrupted", null, null)
+        pendingPicker = null
+        pendingWrite?.error("export_interrupted", null, null)
+        pendingWrite = null
+        if (!isWriting) {
+            selectedDestination?.let { deleteIncompleteDocument(it) }
+        }
+        selectedDestination = null
+        super.onDestroy()
+    }
+
+    private fun deleteIncompleteDocument(destination: Uri) {
+        val resolver = applicationContext.contentResolver
+        Thread {
+            // CREATE_DOCUMENT returns a new file, not an existing one.
+            runCatching { DocumentsContract.deleteDocument(resolver, destination) }
+        }.start()
     }
 
     companion object {

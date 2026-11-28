@@ -17,6 +17,137 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  for (final size in [const Size(740, 360), const Size(1200, 800)]) {
+    testWidgets('session form scrolls with keyboard at $size', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final practice = createTestPracticeController()..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      practice.updateSelectedSession(
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: SolveStageKind.values,
+        ),
+      );
+      await tester.tap(find.byKey(const Key('session-settings-button')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(TextField).first);
+      await tester.tap(find.byType(TextField).first);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField).first,
+        'A long session name that remains editable with the keyboard open',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.scrollUntilVisible(
+        find.text('ADD STAGE'),
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('session-settings-scroll')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(find.text('ADD STAGE').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byIcon(Icons.close).first);
+      await tester.tap(find.byIcon(Icons.close).first);
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets(
+    'desktop Analyze keeps the session control and identifies an older review',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final clock = PracticeTestClock();
+      final practice = createTestPracticeController(
+        clock: clock,
+        monotonicClock: clock,
+        preInspectionDelay: Duration.zero,
+      )..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      practice.startSolve();
+      practice.applyMove(CubeMove.parse('R'));
+      clock.value = const Duration(seconds: 5);
+      practice.stopSolve();
+      practice.createSession(name: 'Evening Practice');
+      await tester.pumpAndSettle();
+      expect(find.text('SESSION: SpeedSolving'), findsOneWidget);
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+      final button = find.byKey(const Key('session-settings-button'));
+      expect(button, findsOneWidget);
+      expect(
+        find.descendant(of: button, matching: find.text('Evening Practice')),
+        findsOneWidget,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('SESSION SETTINGS'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reset confirmation rechecks an attempt that starts behind the dialog',
+    (tester) async {
+      final practice = createTestPracticeController(
+        preInspectionDelay: Duration.zero,
+      );
+      final gateway = _SelectableGateway();
+      final connection = CubeConnectionController(gateway: gateway);
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      addTearDown(gateway.close);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await connection.connect(_SelectableGateway.device);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('connect-cube-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('reset-cube-state-button')));
+      await tester.pumpAndSettle();
+      for (final move in practice.scramble.moves) {
+        practice.applyMove(move, fromSmartCube: true);
+      }
+      expect(practice.attemptInProgress, isTrue);
+      await tester.tap(find.text('RESET'));
+      await tester.pump();
+      expect(gateway.session.resetCount, 0);
+      expect(practice.solves, isEmpty);
+      expect(practice.attemptInProgress, isTrue);
+      practice.abortAttempt();
+    },
+  );
   testWidgets('connecting a selected cube closes the connection dialog', (
     tester,
   ) async {
@@ -375,6 +506,8 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
+      await tester.ensureVisible(find.byKey(const Key('custom-stages-list')));
+      await tester.pumpAndSettle();
       for (final label in [
         'Orientation of the Last Layer (OLL)',
         'Permutation of the Last Layer (PLL)',
@@ -816,16 +949,16 @@ final class _SelectableGateway implements CubeConnectionGateway {
   final _results = StreamController<CubeDeviceCandidate>.broadcast();
   final session = _ImmediateStateSession();
 
-  void discover() => _results.add(
-    const CubeDeviceCandidate(
-      id: 'test-cube',
-      name: 'Test cube',
-      vendor: CubeVendor.gan,
-      protocolFamily: CubeProtocolFamily.gan,
-      supportStatus: CubeSupportStatus.supported,
-      adapterId: 'test',
-    ),
+  static const device = CubeDeviceCandidate(
+    id: 'test-cube',
+    name: 'Test cube',
+    vendor: CubeVendor.gan,
+    protocolFamily: CubeProtocolFamily.gan,
+    supportStatus: CubeSupportStatus.supported,
+    adapterId: 'test',
   );
+
+  void discover() => _results.add(device);
 
   @override
   Stream<CubeDeviceCandidate> get scanResults => _results.stream;

@@ -108,126 +108,134 @@ class _PracticeSessionDialogState extends State<_PracticeSessionDialog> {
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 720),
         child: Padding(
           padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.tune, color: CrubikColors.primaryAccent),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'SESSION SETTINGS',
-                      style: Theme.of(context).textTheme.titleLarge,
+          child: SingleChildScrollView(
+            key: const Key('session-settings-scroll'),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.tune, color: CrubikColors.primaryAccent),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'SESSION SETTINGS',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close),
-                    tooltip: 'Close session settings',
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              const _FieldLabel('SESSION'),
-              const SizedBox(height: 7),
-              Row(
-                children: [
-                  Expanded(
-                    child: KeyedSubtree(
-                      key: ValueKey('session-selector-${session.id}'),
-                      child: DropdownButtonFormField<String>(
-                        key: const Key('session-selector'),
-                        isExpanded: true,
-                        initialValue: session.id,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                          isDense: true,
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close),
+                      tooltip: 'Close session settings',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                const _FieldLabel('SESSION'),
+                const SizedBox(height: 7),
+                Row(
+                  children: [
+                    Expanded(
+                      child: KeyedSubtree(
+                        key: ValueKey('session-selector-${session.id}'),
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('session-selector'),
+                          isExpanded: true,
+                          initialValue: session.id,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: [
+                            for (final item in practice.sessions)
+                              DropdownMenuItem(
+                                value: item.id,
+                                child: Text(item.name),
+                              ),
+                          ],
+                          onChanged: (id) {
+                            if (id != null) practice.selectSession(id);
+                          },
                         ),
-                        items: [
-                          for (final item in practice.sessions)
-                            DropdownMenuItem(
-                              value: item.id,
-                              child: Text(item.name),
-                            ),
-                        ],
-                        onChanged: (id) {
-                          if (id != null) practice.selectSession(id);
-                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.outlined(
+                      key: const Key('create-session-button'),
+                      onPressed: _createSession,
+                      icon: const Icon(Icons.add),
+                      tooltip: 'Create session',
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton.outlined(
+                      key: const Key('delete-session-button'),
+                      onPressed: practice.sessions.length > 1
+                          ? _deleteSession
+                          : null,
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Delete session',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const _FieldLabel('NAME'),
+                const SizedBox(height: 7),
+                TextField(
+                  controller: _nameController,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onSubmitted: (name) =>
+                      practice.updateSelectedSession(name: name),
+                  onTapOutside: (_) => practice.updateSelectedSession(
+                    name: _nameController.text,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const _FieldLabel('SOLVE METHOD'),
+                const SizedBox(height: 7),
+                DropdownButtonFormField<SolveMethodPreset>(
+                  key: const Key('solve-method-selector'),
+                  isExpanded: true,
+                  initialValue: method.preset,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: [
+                    for (final preset in SolveMethodPreset.values)
+                      DropdownMenuItem(
+                        value: preset,
+                        child: Text(preset.label),
+                      ),
+                  ],
+                  onChanged: (preset) {
+                    if (preset == null) return;
+                    practice.updateSelectedSession(
+                      method: SolveMethodConfig.preset(preset),
+                    );
+                  },
+                ),
+                if (method.preset == SolveMethodPreset.custom) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 280,
+                    child: _CustomStagesEditor(
+                      stages: method.stages,
+                      onChanged: (stages) => practice.updateSelectedSession(
+                        method: SolveMethodConfig(
+                          preset: SolveMethodPreset.custom,
+                          customStages: stages,
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.outlined(
-                    key: const Key('create-session-button'),
-                    onPressed: _createSession,
-                    icon: const Icon(Icons.add),
-                    tooltip: 'Create session',
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton.outlined(
-                    key: const Key('delete-session-button'),
-                    onPressed: practice.sessions.length > 1
-                        ? _deleteSession
-                        : null,
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: 'Delete session',
-                  ),
                 ],
-              ),
-              const SizedBox(height: 16),
-              const _FieldLabel('NAME'),
-              const SizedBox(height: 7),
-              TextField(
-                controller: _nameController,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                onSubmitted: (name) =>
-                    practice.updateSelectedSession(name: name),
-                onTapOutside: (_) =>
-                    practice.updateSelectedSession(name: _nameController.text),
-              ),
-              const SizedBox(height: 16),
-              const _FieldLabel('SOLVE METHOD'),
-              const SizedBox(height: 7),
-              DropdownButtonFormField<SolveMethodPreset>(
-                key: const Key('solve-method-selector'),
-                isExpanded: true,
-                initialValue: method.preset,
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                items: [
-                  for (final preset in SolveMethodPreset.values)
-                    DropdownMenuItem(value: preset, child: Text(preset.label)),
-                ],
-                onChanged: (preset) {
-                  if (preset == null) return;
-                  practice.updateSelectedSession(
-                    method: SolveMethodConfig.preset(preset),
-                  );
-                },
-              ),
-              if (method.preset == SolveMethodPreset.custom) ...[
-                const SizedBox(height: 14),
-                Flexible(
-                  child: _CustomStagesEditor(
-                    stages: method.stages,
-                    onChanged: (stages) => practice.updateSelectedSession(
-                      method: SolveMethodConfig(
-                        preset: SolveMethodPreset.custom,
-                        customStages: stages,
-                      ),
-                    ),
-                  ),
-                ),
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -262,7 +270,12 @@ class _PracticeSessionDialogState extends State<_PracticeSessionDialog> {
         ],
       ),
     );
-    if (!mounted || name == null || name.trim().isEmpty) return;
+    if (!mounted ||
+        name == null ||
+        name.trim().isEmpty ||
+        !practice.canConfigureSession) {
+      return;
+    }
     practice.createSession(name: name);
   }
 

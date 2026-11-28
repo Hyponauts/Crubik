@@ -104,6 +104,22 @@ final class SolveRecord {
   final bool isTimingReliable;
   final SolveOutcome outcome;
 
+  SolveRecord withMoveCount(int count) => SolveRecord(
+    id: id,
+    scramble: scramble,
+    elapsed: elapsed,
+    moveCount: count,
+    createdAt: createdAt,
+    inputSource: inputSource,
+    inspectionElapsed: inspectionElapsed,
+    startTrigger: startTrigger,
+    isTimingReliable: isTimingReliable,
+    outcome: outcome,
+    sessionId: sessionId,
+    sessionName: sessionName,
+    method: method,
+  );
+
   /// A current analysis can correct the count of an older recorded solve.
   int turnCountFor(SolveAnalysis? analysis) =>
       analysis != null && analysis.isComplete && !analysis.isOutdated
@@ -118,6 +134,9 @@ final class SolveRecord {
       : turnCountFor(analysis) / (elapsed.inMilliseconds / 1000);
 
   double? get turnsPerSecond => turnsPerSecondFor(null);
+
+  bool get hasMoveMetrics =>
+      moveCount > 0 || inputSource != SolveInputSource.manual;
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -172,6 +191,12 @@ final class SolveRecord {
   );
 }
 
+/// Newest first, including a stable tie-breaker for equal timestamps.
+int compareSolveOrder(SolveRecord first, SolveRecord second) {
+  final timeOrder = second.createdAt.compareTo(first.createdAt);
+  return timeOrder != 0 ? timeOrder : second.id.compareTo(first.id);
+}
+
 abstract interface class SolveHistoryRepository {
   Future<List<SolveRecord>> load();
 
@@ -181,12 +206,16 @@ abstract interface class SolveHistoryRepository {
 
   Future<void> delete(String id);
 
-  /// Deletes a session's solves and dependent data. A persistent implementation
-  /// runs [saveSessionSettings] in the same transaction; the callback must use
-  /// the same store and connection as the history repository.
-  Future<void> deleteSession(
+  Future<void> deleteSession(String sessionId);
+}
+
+/// Persistent repositories atomically delete a session and save its replacement
+/// selection without accepting a callback that could use another connection.
+abstract interface class SessionHistoryRepository {
+  Future<void> deleteSessionWithSettings(
     String sessionId, {
-    Future<void> Function()? saveSessionSettings,
+    required List<PracticeSession> sessions,
+    required String selectedId,
   });
 }
 
@@ -194,6 +223,23 @@ abstract interface class SolveAnalysisRepository {
   Future<SolveAnalysis?> loadAnalysis(String solveId);
 
   Future<void> saveAnalysis(String solveId, SolveAnalysis analysis);
+}
+
+/// A captured, immutable export payload whose decoding may be deferred until
+/// after the history write queue has been released.
+final class SolveExportEvidence {
+  const SolveExportEvidence(this._encode);
+
+  final Map<String, Object?> Function() _encode;
+
+  Map<String, Object?> toJson() => _encode();
+}
+
+/// Captures evidence in bulk before later deletes can remove its source rows.
+abstract interface class SolveExportRepository {
+  Future<Map<String, SolveExportEvidence>> loadExportEvidence(
+    List<String> solveIds,
+  );
 }
 
 /// Keeps rolling averages and their anchor solve changes atomic with history.
@@ -300,11 +346,7 @@ final class MemorySolveHistoryRepository
   }
 
   @override
-  Future<void> deleteSession(
-    String sessionId, {
-    Future<void> Function()? saveSessionSettings,
-  }) async {
-    await saveSessionSettings?.call();
+  Future<void> deleteSession(String sessionId) async {
     final deletedIds = {
       for (final solve in _solves)
         if (solve.sessionId == sessionId) solve.id,

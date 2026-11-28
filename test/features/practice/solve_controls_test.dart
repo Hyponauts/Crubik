@@ -9,6 +9,7 @@ import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
+import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/presentation/widgets/solve_controls.dart';
 import 'package:crubik/features/practice/presentation/widgets/solve_analysis_panel.dart';
 import 'package:crubik/features/practice/presentation/sessions_view.dart';
@@ -23,6 +24,67 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  testWidgets(
+    'Overview axis includes partially available components and comparison means',
+    (tester) async {
+      final repository = MemorySolveHistoryRepository();
+      final solves = [
+        for (var index = 0; index < 3; index++)
+          SolveRecord(
+            id: 'partial-$index',
+            scramble: 'R',
+            elapsed: const Duration(seconds: 5),
+            moveCount: 1,
+            createdAt: DateTime.utc(2026, 1, index + 1),
+          ),
+      ];
+      for (var index = 0; index < solves.length; index++) {
+        final solve = solves[index];
+        await repository.add(solve);
+        await repository.saveAnalysis(
+          solve.id,
+          SolveAnalysis(
+            analyzerVersion: currentSolveAnalyzerVersion,
+            method: solve.method,
+            protocolFamily: 'gan',
+            createdAt: solve.createdAt,
+            isComplete: true,
+            stages: [
+              SolveStageAnalysis(
+                kind: SolveStageKind.cross,
+                recognitionTime: index == 0
+                    ? null
+                    : Duration(seconds: index == 2 ? 4 : 1),
+                executionTime: index == 2 ? null : const Duration(seconds: 2),
+                totalTime: const Duration(seconds: 5),
+                moves: [CubeMove.parse('R')],
+                regripCount: null,
+                skipped: false,
+              ),
+            ],
+          ),
+        );
+      }
+      final practice = createTestPracticeController(repository: repository);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CrubikTheme.dark,
+          home: Scaffold(
+            body: SolveAnalysisPanel(practice: practice, solve: solves.last),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final axis = find.byKey(const Key('overview-axis'));
+      expect(
+        find.descendant(of: axis, matching: find.text('5s')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('renders ready and finish states in isolation', (tester) async {
     final clock = PracticeTestClock();
     final practice = createTestPracticeController(
@@ -442,6 +504,37 @@ void main() {
       expect(calls, ['chooseDestination', 'writeChosen']);
       expect(sourcePath, isNotNull);
       expect(File(sourcePath!).existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'an interrupted Android picker fails and allows another export',
+    () async {
+      final practice = createTestPracticeController();
+      addTearDown(practice.dispose);
+      const channel = MethodChannel('crubik/solve_export');
+      var attempts = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async {
+        if (attempts++ == 0) {
+          throw PlatformException(code: 'export_interrupted');
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await expectLater(
+        saveSolveExportFile(practice),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'export_interrupted',
+          ),
+        ),
+      );
+      expect(await saveSolveExportFile(practice), isFalse);
     },
   );
 

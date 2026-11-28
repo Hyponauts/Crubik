@@ -15,6 +15,7 @@ import 'solve_export_file_stub.dart'
 import 'widgets/practice_panel.dart';
 import 'widgets/practice_formatters.dart';
 import 'widgets/solve_analysis_panel.dart';
+import 'widgets/session_settings.dart';
 
 class SessionsView extends StatefulWidget {
   const SessionsView({required this.practice, this.mobile = false, super.key});
@@ -120,6 +121,7 @@ class _SessionsViewState extends State<SessionsView>
               children: [
                 _AnalyzeHeader(
                   practice: practice,
+                  showSessionControl: !widget.mobile,
                   exportLabel: widget.mobile
                       ? 'EXPORT SESSION'
                       : 'COPY SESSION JSON',
@@ -299,10 +301,15 @@ class _RecentAverages extends StatelessWidget {
 }
 
 class _AnalyzeHeader extends StatelessWidget {
-  const _AnalyzeHeader({required this.practice, required this.exportLabel});
+  const _AnalyzeHeader({
+    required this.practice,
+    required this.exportLabel,
+    required this.showSessionControl,
+  });
 
   final PracticeController practice;
   final String exportLabel;
+  final bool showSessionControl;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -319,6 +326,10 @@ class _AnalyzeHeader extends StatelessWidget {
         practice: practice,
         label: exportLabel,
       ),
+      if (showSessionControl) ...[
+        const SizedBox(width: 12),
+        PracticeSessionButton(practice: practice),
+      ],
     ],
   );
 }
@@ -362,6 +373,8 @@ class _SolveExportButtonState extends State<_SolveExportButton> {
     } catch (error) {
       if (!mounted) return;
       final reason = switch (error) {
+        PlatformException(code: 'export_interrupted') =>
+          'Export was interrupted. Please try again.',
         PlatformException(code: 'export_picker_failed') =>
           'Could not open the Android file picker.',
         PlatformException(code: 'export_destination_failed') =>

@@ -124,6 +124,16 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
             historical: widget.historical,
             onDelete: () => unawaited(_deleteSolve()),
           ),
+          if (solve.sessionId != widget.practice.selectedSession.id)
+            Text(
+              'SESSION: ${solve.sessionName}',
+              key: const Key('review-saved-session'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: CrubikColors.muted),
+            ),
           const SizedBox(height: 6),
           Container(height: 1, color: CrubikColors.border),
         ],
@@ -389,9 +399,10 @@ class _AverageOverview extends StatelessWidget {
     }
     final maximum = stages
         .map(
-          (stage) =>
-              (stage.recognitionTime?.inMicroseconds ?? 0) +
-              (stage.executionTime?.inMicroseconds ?? 0),
+          (stage) => _stackedTimingMicroseconds(
+            stage.recognitionTime,
+            stage.executionTime,
+          ),
         )
         .reduce(math.max);
     final axis = _ChartAxis.forMaximum(maximum / 1000000);
@@ -772,8 +783,14 @@ class _OverviewTab extends StatelessWidget {
     final maximumMicroseconds = analysis.stages
         .map(
           (stage) => [
-            stage.stepTime?.inMicroseconds ?? 0,
-            stageAverages[stage.kind]?.stepTime?.inMicroseconds ?? 0,
+            _stackedTimingMicroseconds(
+              stage.recognitionTime,
+              stage.executionTime,
+            ),
+            _stackedTimingMicroseconds(
+              stageAverages[stage.kind]?.recognitionTime,
+              stageAverages[stage.kind]?.executionTime,
+            ),
           ].reduce((current, value) => value > current ? value : current),
         )
         .fold<int>(1, (current, value) => value > current ? value : current);
@@ -803,6 +820,9 @@ class _OverviewTab extends StatelessWidget {
     );
   }
 }
+
+int _stackedTimingMicroseconds(Duration? recognition, Duration? execution) =>
+    (recognition?.inMicroseconds ?? 0) + (execution?.inMicroseconds ?? 0);
 
 class _ChartLegend extends StatelessWidget {
   const _ChartLegend({required this.items});

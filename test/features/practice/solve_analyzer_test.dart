@@ -11,6 +11,65 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (scramble, moves) in [
+    ("D R'", ['R', 'R', "R'", "D'"]),
+    ('D R', ["R'", "R'", 'R', "D'"]),
+  ]) {
+    test('keeps a raw boundary between repeated turns for $scramble', () {
+      final solve = SolveRecord(
+        id: 'raw-boundary',
+        scramble: scramble,
+        elapsed: const Duration(milliseconds: 500),
+        moveCount: 3,
+        createdAt: DateTime.utc(2026),
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: const [
+            SolveStageKind.firstLayer,
+            SolveStageKind.lastLayerPermuted,
+          ],
+        ),
+      );
+      final recording = SolveRecording(
+        protocolFamily: CubeProtocolFamily.gan,
+        cubeTimestampsAvailable: false,
+        orientationAvailable: false,
+        events: [
+          for (var index = 0; index < moves.length; index++)
+            RecordedMove(
+              sequence: index,
+              serial: index,
+              hostOffset: Duration(milliseconds: [100, 300, 400, 500][index]),
+              move: CubeMove.parse(moves[index]),
+              recovered: false,
+            ),
+        ],
+      );
+      final analysis = const SolveAnalyzer(
+        orientation: SolveOrientation(crossFace: CubeFace.up),
+      ).analyze(solve: solve, recording: recording);
+
+      expect(analysis.isComplete, isTrue);
+      expect(analysis.stages.first.moves.map((move) => move.notation), [
+        moves.first,
+      ]);
+      expect(
+        analysis.stages.first.totalTime,
+        const Duration(milliseconds: 100),
+      );
+      expect(
+        analysis.stages.last.recognitionTime,
+        const Duration(milliseconds: 200),
+      );
+      expect(
+        analysis.stages.last.executionTime,
+        const Duration(milliseconds: 200),
+      );
+      expect(analysis.moveCount, 4);
+      expect(solve.withMoveCount(analysis.moveCount).moveCount, 4);
+    });
+  }
+
   test('presets end in their named last-layer stage', () {
     expect(
       SolveMethodConfig.preset(SolveMethodPreset.cfop).stages.last,

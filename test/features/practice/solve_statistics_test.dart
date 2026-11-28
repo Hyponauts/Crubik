@@ -6,6 +6,36 @@ import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('manual solves keep their time but do not add zero move samples', () {
+    final manual = _solve('manual', seconds: 8, turns: 0);
+    final recorded = _solve('recorded', seconds: 4, turns: 8);
+    final metrics = SolveStatistics.averageMetrics(
+      includedSolves: [manual, recorded],
+      sameMethodSolves: [manual, recorded],
+      analysesById: const {},
+    );
+    expect(metrics.turns, 8);
+    expect(metrics.turnsPerSecond, 2);
+    final empty = SolveStatistics.averageMetrics(
+      includedSolves: [manual],
+      sameMethodSolves: [manual],
+      analysesById: const {},
+    );
+    expect(empty.turns, isNull);
+    expect(empty.turnsPerSecond, isNull);
+    expect(manual.elapsed, const Duration(seconds: 8));
+    expect(
+      SolveRecord(
+        id: 'zero',
+        scramble: 'R',
+        elapsed: const Duration(seconds: 1),
+        moveCount: 0,
+        createdAt: DateTime.utc(2026),
+        inputSource: SolveInputSource.manualMoves,
+      ).hasMoveMetrics,
+      isTrue,
+    );
+  });
   test(
     'average TPS is the mean of per-solve TPS, not pooled turns per time',
     () {

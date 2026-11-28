@@ -16,6 +16,52 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  test(
+    'reset rejects an active attempt and blocks starts while pending',
+    () async {
+      final controller = createTestPracticeController(
+        preInspectionDelay: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+      controller.activateSmartCubeInput();
+      controller.syncCubeState(CubeState.solved());
+      final pending = Completer<void>();
+      var resetCalls = 0;
+      final reset = controller.resetCubeState(() {
+        resetCalls++;
+        return pending.future;
+      });
+      for (final move in controller.scramble.moves) {
+        controller.applyMove(move, fromSmartCube: true);
+      }
+      expect(controller.attemptInProgress, isFalse);
+      expect(controller.isResettingCubeState, isTrue);
+      controller.syncCubeState(CubeState.solved());
+      pending.complete();
+      await reset;
+      expect(controller.isResettingCubeState, isFalse);
+      expect(controller.solves, isEmpty);
+      for (final move in controller.scramble.moves) {
+        controller.applyMove(move, fromSmartCube: true);
+      }
+      expect(controller.attemptInProgress, isTrue);
+      await expectLater(
+        controller.resetCubeState(() async {
+          resetCalls++;
+        }),
+        throwsStateError,
+      );
+      expect(resetCalls, 1);
+      controller.abortAttempt();
+      await expectLater(
+        controller.resetCubeState(() async {
+          throw StateError('failed');
+        }),
+        throwsStateError,
+      );
+      expect(controller.isResettingCubeState, isFalse);
+    },
+  );
   test('round trips every solve input source through JSON', () {
     final sources = [
       ...SolveInputSource.values,
@@ -1231,12 +1277,7 @@ final class _DelayedSolveHistoryRepository implements SolveHistoryRepository {
   Future<void> delete(String id) async {}
 
   @override
-  Future<void> deleteSession(
-    String sessionId, {
-    Future<void> Function()? saveSessionSettings,
-  }) async {
-    await saveSessionSettings?.call();
-  }
+  Future<void> deleteSession(String sessionId) async {}
 
   @override
   Future<SolveRecording?> loadRecording(String solveId) async => null;

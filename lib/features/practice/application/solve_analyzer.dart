@@ -58,13 +58,10 @@ final class SolveAnalyzer {
     }
 
     final descriptors = solve.method.stages.map(descriptorFor).toList();
-    final countableSolve = CountableSolve.fromMoves(
-      recording.moves.map((move) => move.move),
-    );
     final initialState = state.copy();
     final statesAfterMove = <CubeState>[];
-    for (final move in countableSolve.moves) {
-      state.apply(move);
+    for (final move in recording.moves) {
+      state.apply(move.move);
       statesAfterMove.add(state.copy());
     }
     final regripTimes = recording.orientationAvailable
@@ -83,7 +80,6 @@ final class SolveAnalyzer {
       if (!reachesEveryStage) continue;
       final candidate = _buildStages(
         recording,
-        countableSolve,
         initialState,
         statesAfterMove,
         descriptors,
@@ -110,7 +106,6 @@ final class SolveAnalyzer {
 
   List<SolveStageAnalysis>? _buildStages(
     SolveRecording recording,
-    CountableSolve countableSolve,
     CubeState initialState,
     List<CubeState> statesAfterMove,
     List<StateDescriptor> descriptors,
@@ -149,7 +144,6 @@ final class SolveAnalyzer {
       stages.add(
         _analyzeStage(
           recording,
-          countableSolve,
           descriptors[index].kind,
           firstMoveIndex,
           boundary,
@@ -178,18 +172,18 @@ final class SolveAnalyzer {
 
   SolveStageAnalysis _analyzeStage(
     SolveRecording recording,
-    CountableSolve countableSolve,
     SolveStageKind kind,
-    int firstMoveIndex,
-    int lastMoveIndex,
+    int firstRawMoveIndex,
+    int lastRawMoveIndex,
     List<Duration>? regripTimes,
   ) {
-    final moves = countableSolve.moves.sublist(
-      firstMoveIndex,
-      lastMoveIndex + 1,
-    );
-    final firstRawMoveIndex = countableSolve.rawMoveSpans[firstMoveIndex].first;
-    final lastRawMoveIndex = countableSolve.rawMoveSpans[lastMoveIndex].last;
+    // Fold turns only inside a stage: an intermediate quarter-turn state can
+    // complete a milestone even when the next observation repeats that turn.
+    final moves = CountableSolve.fromMoves(
+      recording.moves
+          .sublist(firstRawMoveIndex, lastRawMoveIndex + 1)
+          .map((event) => event.move),
+    ).moves;
     final recognition = firstRawMoveIndex == 0
         ? recording.firstMoveFromSolveStart.duration
         : recording.intervalForMove(firstRawMoveIndex).duration;
