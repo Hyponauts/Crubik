@@ -297,7 +297,12 @@ class _ReadyActionContent extends StatelessWidget {
 
     return Semantics(
       label: 'Ready. Start solve. Spacebar also starts timing.',
-      child: dense
+      child:
+          dense &&
+              MediaQuery.textScalerOf(context).scale(1) >=
+                  CrubikLayout.largeTextScale
+          ? SizedBox(width: double.infinity, child: button)
+          : dense
           ? Row(
               children: [
                 Expanded(child: status),

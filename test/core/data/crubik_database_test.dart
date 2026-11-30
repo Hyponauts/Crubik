@@ -152,6 +152,7 @@ void main() {
     await history.initialize();
     expect(history.records, hasLength(5));
     expect(history.averages.single.endSolveId, 'anchor');
+    await history.flush();
     expect((await repository.loadAverages()).single.kind, SolveAverageKind.ao5);
     expect(await database.select(database.solveAverages).get(), hasLength(1));
   });

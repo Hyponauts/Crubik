@@ -126,8 +126,12 @@ final class SolveRecord {
       ? analysis.moveCount
       : moveCount;
 
+  int? measuredTurnCountFor(SolveAnalysis? analysis) =>
+      hasMoveMetrics ? turnCountFor(analysis) : null;
+
   double? turnsPerSecondFor(SolveAnalysis? analysis) =>
-      outcome != SolveOutcome.completed ||
+      !hasMoveMetrics ||
+          outcome != SolveOutcome.completed ||
           !isTimingReliable ||
           elapsed.inMilliseconds == 0
       ? null

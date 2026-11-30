@@ -8,6 +8,8 @@ import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/application/solve_recording_builder.dart';
+import 'package:crubik/features/practice/application/solve_analyzer.dart';
+import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +17,43 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/practice_controller_factory.dart';
 
 void main() {
+  test('pose reduction keeps two distinct settled regrip episodes', () {
+    final builder = SolveRecordingBuilder();
+    builder.observeOrientation(_pose(0, 0));
+    builder.start(Duration.zero);
+    final angles = [35.0, 35.0, 35.0, 70.0, 70.0, 70.0];
+    for (var index = 0; index < angles.length; index++) {
+      builder.observeOrientation(_pose(angles[index], (index + 1) * 100));
+    }
+    builder.recordMove(
+      SmartCubeMoveEvent(
+        move: CubeMove.parse('R'),
+        serial: 1,
+        receivedAt: DateTime.utc(2026),
+        hostTimestamp: const Duration(seconds: 1),
+      ),
+    );
+    final recording = builder.finish()!;
+    final analysis = const SolveAnalyzer().analyze(
+      solve: SolveRecord(
+        id: 'poses',
+        scramble: "R'",
+        elapsed: const Duration(seconds: 1),
+        moveCount: 1,
+        createdAt: DateTime.utc(2026),
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: [SolveStageKind.lastLayerPermuted],
+        ),
+      ),
+      recording: recording,
+    );
+    expect(analysis.isComplete, isTrue);
+    expect(analysis.stages.single.regripCount, 2);
+    expect(analysis.stages.single.recognitionTime, const Duration(seconds: 1));
+    expect(analysis.stages.single.executionTime, Duration.zero);
+    expect(recording.orientationReduction, adaptiveQuaternionPlateauReduction);
+  });
   test(
     'derives honest intervals for cube, host, recovered, and gap timing',
     () {
@@ -117,9 +156,13 @@ void main() {
 
       expect(recording.protocolFamily, CubeProtocolFamily.gan);
       expect(recording.orientationAvailable, isTrue);
-      expect(recording.orientationReduction, adaptiveQuaternionReduction);
+      expect(
+        recording.orientationReduction,
+        adaptiveQuaternionPlateauReduction,
+      );
       expect(poses.map((pose) => pose.hostOffset.inMilliseconds), [
         -50,
+        10,
         20,
         30,
         50,

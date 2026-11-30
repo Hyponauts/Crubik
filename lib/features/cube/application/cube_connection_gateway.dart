@@ -52,6 +52,9 @@ abstract interface class SmartCubeSession {
 /// Optional hardware operation for cubes whose firmware can reset its
 /// internal facelet state to solved. The caller must confirm physical state.
 abstract interface class ResettableSmartCubeSession {
+  /// Completes only after a fresh solved-state response requested after the
+  /// reset write. Earlier reports must not confirm the operation; fast replies
+  /// arriving before the request's write future completes must still be kept.
   Future<void> resetStateToSolved();
 }
 

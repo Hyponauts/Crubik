@@ -659,7 +659,7 @@ class _SolveRow extends StatelessWidget {
             const SizedBox(width: 8),
             _SolveMetric(
               label: 'TURNS',
-              value: solve.turnCountFor(analysis).toString(),
+              value: solve.measuredTurnCountFor(analysis)?.toString() ?? '—',
             ),
             const SizedBox(width: 10),
             _SolveMetric(

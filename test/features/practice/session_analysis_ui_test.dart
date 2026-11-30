@@ -10,6 +10,7 @@ import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
+import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +18,203 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  for (final size in [const Size(568, 320), const Size(360, 640)]) {
+    testWidgets('review charts fit a constrained viewport $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final clock = PracticeTestClock();
+      final practice = createTestPracticeController(
+        clock: clock,
+        monotonicClock: clock,
+        preInspectionDelay: Duration.zero,
+      );
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      practice.updateSelectedSession(
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: size.width > size.height
+              ? [SolveStageKind.lastLayerPermuted]
+              : SolveStageKind.values,
+        ),
+      );
+      practice.activateSmartCubeInput();
+      practice.syncCubeState(CubeState.solved());
+      for (final move in [
+        ...practice.scramble.moves,
+        ...practice.scramble.inverse.moves,
+      ]) {
+        clock.value += const Duration(milliseconds: 100);
+        practice.applyMove(move, fromSmartCube: true);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final expand = find.byKey(const Key('expand-compact-chart'));
+      if (size.width > size.height) {
+        expect(expand.hitTestable(), findsOneWidget);
+        await tester.tap(expand);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('overview-axis')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('Close chart'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('TPS').last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'manual move metrics stay unavailable in review, Stats and history',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final clock = PracticeTestClock();
+      final practice = createTestPracticeController(
+        clock: clock,
+        monotonicClock: clock,
+        preInspectionDelay: Duration.zero,
+        inspectionDuration: Duration.zero,
+      )..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      practice.startSolve();
+      clock.value = const Duration(seconds: 8);
+      practice.stopSolve();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('finish-moves'))).data,
+        '—',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('finish-tps'))).data,
+        '—',
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('Unavailable turns')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('STATS'));
+      await tester.pumpAndSettle();
+      final turns = find
+          .ancestor(of: find.text('TURNS').last, matching: find.byType(Column))
+          .first;
+      expect(
+        find.descendant(of: turns, matching: find.text('—')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+      final row = find.byKey(Key('solve-row-${practice.solves.single.id}'));
+      expect(
+        find.descendant(of: row, matching: find.text('—')),
+        findsNWidgets(2),
+      );
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'an outdated stored analysis is visibly marked if recording is absent',
+    (tester) async {
+      final repository = await _repositoryWithAnalysedSolves(count: 1);
+      final solve = (await repository.load()).single;
+      final old = (await repository.loadAnalysis(solve.id))!;
+      await repository.saveAnalysis(
+        solve.id,
+        SolveAnalysis(
+          analyzerVersion: currentSolveAnalyzerVersion - 1,
+          method: old.method,
+          protocolFamily: old.protocolFamily,
+          createdAt: old.createdAt,
+          isComplete: true,
+          stages: old.stages,
+        ),
+      );
+      final practice = createTestPracticeController(repository: repository)
+        ..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('solve-row-${solve.id}')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('outdated-analysis-warning')),
+        findsOneWidget,
+      );
+      expect(find.text('OUTDATED ANALYSIS'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'comparison refresh ignores an older request after a member is deleted',
+    (tester) async {
+      final memory = await _repositoryWithAnalysedSolves(
+        varyingRecognition: true,
+      );
+      final repository = _GatedAnalysisRepository(memory, 'average-solve-1');
+      final practice = createTestPracticeController(repository: repository)
+        ..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('solve-row-average-solve-5')));
+      await tester.pumpAndSettle();
+      expect(repository.started.isCompleted, isTrue);
+      practice.deleteSolve('average-solve-1');
+      await tester.pumpAndSettle();
+      String? tooltip() => tester
+          .widget<Tooltip>(find.byKey(const Key('stage-bar-cross')))
+          .message;
+      expect(tooltip(), contains('Recognition Ao100 0.350s'));
+      repository.gate.complete();
+      await tester.pumpAndSettle();
+      expect(tooltip(), contains('Recognition Ao100 0.350s'));
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final size in [const Size(740, 360), const Size(1200, 800)]) {
     testWidgets('session form scrolls with keyboard at $size', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -140,8 +338,10 @@ void main() {
         practice.applyMove(move, fromSmartCube: true);
       }
       expect(practice.attemptInProgress, isTrue);
-      await tester.tap(find.text('RESET'));
-      await tester.pump();
+      expect(find.text('RESET').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('RESET').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Reset cube state?'), findsNothing);
       expect(gateway.session.resetCount, 0);
       expect(practice.solves, isEmpty);
       expect(practice.attemptInProgress, isTrue);
@@ -794,6 +994,20 @@ void main() {
     expect(find.byKey(Key('solve-row-${secondSolve.id}')), findsOneWidget);
     expect(find.byKey(const Key('historical-solve-analysis')), findsOneWidget);
     expect(tester.takeException(), isNull);
+    expect(
+      find.descendant(
+        of: find.byKey(Key('solve-row-${firstSolve.id}')),
+        matching: find.byIcon(Icons.keyboard_arrow_right),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(Key('solve-row-${secondSolve.id}')),
+        matching: find.byIcon(Icons.keyboard_arrow_down),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('session settings remain available during solve review', (
@@ -868,6 +1082,38 @@ void main() {
     expect(find.byKey(const Key('finish-card')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
+
+final class _GatedAnalysisRepository
+    implements SolveHistoryRepository, SolveAnalysisRepository {
+  _GatedAnalysisRepository(this.memory, this.blockedId);
+  final MemorySolveHistoryRepository memory;
+  final String blockedId;
+  final gate = Completer<void>();
+  final started = Completer<void>();
+  @override
+  Future<SolveAnalysis?> loadAnalysis(String id) async {
+    if (id == blockedId) {
+      if (!started.isCompleted) started.complete();
+      await gate.future;
+    }
+    return memory.loadAnalysis(id);
+  }
+
+  @override
+  Future<List<SolveRecord>> load() => memory.load();
+  @override
+  Future<void> saveAnalysis(String id, SolveAnalysis analysis) =>
+      memory.saveAnalysis(id, analysis);
+  @override
+  Future<SolveRecording?> loadRecording(String id) => memory.loadRecording(id);
+  @override
+  Future<void> add(SolveRecord solve, {SolveRecording? recording}) =>
+      memory.add(solve, recording: recording);
+  @override
+  Future<void> delete(String id) => memory.delete(id);
+  @override
+  Future<void> deleteSession(String id) => memory.deleteSession(id);
 }
 
 final class _SilentGateway implements CubeConnectionGateway {

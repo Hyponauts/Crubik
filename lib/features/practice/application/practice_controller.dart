@@ -154,6 +154,9 @@ final class PracticeController extends ChangeNotifier {
   final Map<String, SolveAnalysis> _analyses = {};
   final Map<String, Future<SolveAnalysis?>> _analysisRequests = {};
   bool _sessionsInitialized = false;
+  PracticeSession? _attemptSession;
+  ({List<PracticeSession> sessions, String selectedId, bool persist})?
+  _deferredSessionSettings;
   bool _isResettingCubeState = false;
   final Duration preInspectionDelay;
   final Duration inspectionDuration;
@@ -266,6 +269,7 @@ final class PracticeController extends ChangeNotifier {
   SolveRecord? get pendingSolveReview => _pendingSolveReview;
   Listenable get clockTicks => _clockTicks;
   Object? get persistenceError => _history.persistenceError;
+  int get historyRevision => _history.revision;
 
   Duration get preInspectionRemaining {
     if (_phase != PracticePhase.inspectionDelay) return Duration.zero;
@@ -492,17 +496,13 @@ final class PracticeController extends ChangeNotifier {
     ]);
     final stored =
         results[1] as ({List<PracticeSession> sessions, String selectedId})?;
-    if (stored != null) {
-      _sessions
-        ..clear()
-        ..addAll(stored.sessions);
-      _selectedSessionId = stored.selectedId;
-    }
+    final sessions = List<PracticeSession>.of(stored?.sessions ?? _sessions);
+    final selectedId = stored?.selectedId ?? _selectedSessionId;
     var recoveredSessions = false;
-    final knownIds = _sessions.map((session) => session.id).toSet();
+    final knownIds = sessions.map((session) => session.id).toSet();
     for (final solve in _history.records) {
       if (solve.sessionId.isEmpty || !knownIds.add(solve.sessionId)) continue;
-      _sessions.add(
+      sessions.add(
         PracticeSession(
           id: solve.sessionId,
           name: solve.sessionName.trim().isEmpty
@@ -513,8 +513,18 @@ final class PracticeController extends ChangeNotifier {
       );
       recoveredSessions = true;
     }
+    final attemptSession = _attemptSession;
+    if (attemptSession != null && knownIds.add(attemptSession.id)) {
+      sessions.add(attemptSession);
+      recoveredSessions = true;
+    }
     _sessionsInitialized = true;
-    if (recoveredSessions) _persistSessions();
+    _deferredSessionSettings = (
+      sessions: sessions,
+      selectedId: selectedId,
+      persist: recoveredSessions,
+    );
+    if (!attemptInProgress) _restoreSessionSettings();
     if (!_disposed) notifyListeners();
   }
 
@@ -978,7 +988,7 @@ final class PracticeController extends ChangeNotifier {
     _ticker = null;
 
     final createdAt = _now();
-    final session = selectedSession;
+    final session = _attemptSession ?? selectedSession;
     var solve = SolveRecord(
       id: createdAt.microsecondsSinceEpoch.toString(),
       scramble: _scramble!.toString(),
@@ -1064,6 +1074,7 @@ final class PracticeController extends ChangeNotifier {
     _clock.reset();
     _clearAttemptTiming();
     _attemptInputMode = _inputMode;
+    _attemptSession = selectedSession;
     final startedAt = _monotonicClock.now;
     if (preInspectionDelay == Duration.zero) {
       _beginInspection(startedAt: startedAt);
@@ -1277,6 +1288,8 @@ final class PracticeController extends ChangeNotifier {
     _solveStartedAt = null;
     _isTimingReliable = true;
     _attemptInputMode = null;
+    _attemptSession = null;
+    _restoreSessionSettings();
   }
 
   void _cancelPreInspectionDelay() {
@@ -1284,7 +1297,20 @@ final class PracticeController extends ChangeNotifier {
     _ticker = null;
     _preInspectionDeadline = null;
     _attemptInputMode = null;
+    _attemptSession = null;
+    _restoreSessionSettings();
     _recordingBuilder.discardAttempt();
+  }
+
+  void _restoreSessionSettings() {
+    final restored = _deferredSessionSettings;
+    if (restored == null) return;
+    _deferredSessionSettings = null;
+    _sessions
+      ..clear()
+      ..addAll(restored.sessions);
+    _selectedSessionId = restored.selectedId;
+    if (restored.persist) _persistSessions();
   }
 
   void deleteSolve(String id) {

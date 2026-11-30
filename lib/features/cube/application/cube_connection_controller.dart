@@ -432,17 +432,9 @@ final class CubeConnectionController extends ChangeNotifier {
     }
     final resettableSession = session as ResettableSmartCubeSession;
 
-    final confirmed = Completer<void>();
-    final subscription = events.listen((event) {
-      if (!identical(_session, session) || confirmed.isCompleted) return;
-      if (event case SmartCubeStateEvent(:final state) when state.isSolved) {
-        confirmed.complete();
-      }
-    });
     _diagnostics.add('protocol.reset.started');
     try {
       await resettableSession.resetStateToSolved();
-      await confirmed.future.timeout(const Duration(seconds: 4));
       if (!identical(_session, session)) {
         throw const CubeConnectionFailure(
           CubeConnectionFailureCode.connectionFailed,
@@ -456,8 +448,6 @@ final class CubeConnectionController extends ChangeNotifier {
         CubeConnectionFailureCode.handshakeFailed,
         'The cube did not confirm a solved state. Try again.',
       );
-    } finally {
-      await subscription.cancel();
     }
   }
 

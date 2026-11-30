@@ -49,11 +49,15 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
   late final TabController _tabs;
   SolveAnalysis? _analysis;
   Map<SolveStageKind, SolveStageTimingAverage> _stageAverages = const {};
+  int _comparisonRequest = 0;
+  int? _comparisonRevision;
+  bool _loadingAnalysis = false;
 
   @override
   void initState() {
     super.initState();
     _tabs = TabController(length: 6, vsync: this);
+    widget.practice.addListener(_historyChanged);
     _loadAnalysis();
     _loadStageAverages();
   }
@@ -61,28 +65,43 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
   @override
   void didUpdateWidget(covariant SolveAnalysisPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.solve.id != widget.solve.id) {
+    final controllerChanged = oldWidget.practice != widget.practice;
+    if (controllerChanged) {
+      oldWidget.practice.removeListener(_historyChanged);
+      widget.practice.addListener(_historyChanged);
+      _comparisonRevision = null;
+    }
+    if (controllerChanged || oldWidget.solve.id != widget.solve.id) {
       _analysis = null;
       _stageAverages = const {};
       _tabs.index = 0;
       _loadAnalysis();
       _loadStageAverages();
     }
+    _historyChanged();
   }
 
   @override
   void dispose() {
+    widget.practice.removeListener(_historyChanged);
     _tabs.dispose();
     super.dispose();
   }
 
   void _loadAnalysis() {
     final solveId = widget.solve.id;
-    _analysis = widget.practice.analysisForCached(solveId);
+    final practice = widget.practice;
+    _analysis = practice.analysisForCached(solveId);
+    _loadingAnalysis = true;
     unawaited(
-      widget.practice.analysisFor(widget.solve).then((analysis) {
-        if (mounted && widget.solve.id == solveId) {
-          setState(() => _analysis = analysis);
+      practice.analysisFor(widget.solve).then((analysis) {
+        if (mounted &&
+            widget.practice == practice &&
+            widget.solve.id == solveId) {
+          setState(() {
+            _analysis = analysis;
+            _loadingAnalysis = false;
+          });
         }
       }),
     );
@@ -90,6 +109,8 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
 
   void _loadStageAverages() {
     final solveId = widget.solve.id;
+    final request = ++_comparisonRequest;
+    _comparisonRevision = widget.practice.historyRevision;
     unawaited(
       widget.practice
           .stageTimingAverages(
@@ -97,11 +118,19 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
             method: widget.solve.method,
           )
           .then((averages) {
-            if (mounted && widget.solve.id == solveId) {
+            if (mounted &&
+                widget.solve.id == solveId &&
+                request == _comparisonRequest) {
               setState(() => _stageAverages = averages);
             }
           }),
     );
+  }
+
+  void _historyChanged() {
+    if (_comparisonRevision != widget.practice.historyRevision) {
+      _loadStageAverages();
+    }
   }
 
   Future<void> _deleteSolve() async {
@@ -117,6 +146,16 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (analysis?.isOutdated ?? false)
+          Text(
+            _loadingAnalysis
+                ? 'OUTDATED ANALYSIS — UPDATING…'
+                : 'OUTDATED ANALYSIS',
+            key: const Key('outdated-analysis-warning'),
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: CrubikColors.primaryAccent),
+          ),
         if (!widget.embedded) ...[
           _SolveSummary(
             solve: solve,
@@ -421,13 +460,13 @@ class _AverageOverview extends StatelessWidget {
             shortLabel: stage.kind.shortLabel,
             tooltip:
                 '${stage.kind.label}\nRecognition ${_preciseDuration(stage.recognitionTime)}\nExecution ${_preciseDuration(stage.executionTime)}\n${stage.sampleCount} solves',
-            barBuilder: (height) => _StackedTimingBar(
+            barBuilder: (height, scale) => _StackedTimingBar(
               recognitionMicroseconds:
                   stage.recognitionTime?.inMicroseconds ?? 0,
               executionMicroseconds: stage.executionTime?.inMicroseconds ?? 0,
               maximumMicroseconds: axis.maximum * 1000000,
               availableHeight: height,
-              width: 18,
+              width: 18 * scale,
               recognitionColor: _recognitionColor,
               executionColor: _executionColor,
               showBorder: true,
@@ -599,7 +638,7 @@ class _SolveSummary extends StatelessWidget {
       label: historical
           ? 'Solve from ${formatSolveDateTime(solve.createdAt)}'
           : 'Solve complete. Time ${formatSolveResult(solve, unavailableLabel: 'unavailable')}. '
-                '${solve.turnCountFor(analysis)} turns. TPS ${solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? 'unavailable'}.',
+                '${solve.measuredTurnCountFor(analysis)?.toString() ?? 'Unavailable'} turns. TPS ${solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? 'unavailable'}.',
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -663,7 +702,7 @@ class _SolveSummary extends StatelessWidget {
           _SummaryMetric(
             icon: Icons.sync_alt,
             label: 'TURNS',
-            value: solve.turnCountFor(analysis).toString(),
+            value: solve.measuredTurnCountFor(analysis)?.toString() ?? '—',
             valueKey: const Key('finish-moves'),
           ),
           const SizedBox(width: 4),
@@ -972,7 +1011,50 @@ class _StageColumnChart extends StatelessWidget {
   final Key? axisKey;
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxHeight >= 120) return _plot(context);
+      return Semantics(
+        button: true,
+        label: 'Expand chart',
+        child: InkWell(
+          key: const Key('expand-compact-chart'),
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (context) => Dialog(
+              insetPadding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: 720,
+                height: math.min(500, MediaQuery.sizeOf(context).height - 32),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                          tooltip: 'Close chart',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(context),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                      Expanded(child: _plot(context)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          child: const Center(
+            child: Text('EXPAND CHART', style: TextStyle(fontSize: 9)),
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _plot(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(2, 6, 2, 2),
     child: Column(
       children: [
@@ -1022,11 +1104,13 @@ class _ChartStageColumn extends StatelessWidget {
     required this.tooltip,
     required this.barBuilder,
     this.tooltipKey,
+    this.barWidth = 18,
   });
 
   final String shortLabel;
   final String tooltip;
-  final Widget Function(double availableHeight) barBuilder;
+  final Widget Function(double availableHeight, double widthScale) barBuilder;
+  final double barWidth;
   final Key? tooltipKey;
 
   @override
@@ -1046,7 +1130,10 @@ class _ChartStageColumn extends StatelessWidget {
               child: LayoutBuilder(
                 builder: (context, constraints) => Align(
                   alignment: Alignment.bottomCenter,
-                  child: barBuilder(constraints.maxHeight),
+                  child: barBuilder(
+                    constraints.maxHeight,
+                    (constraints.maxWidth / barWidth).clamp(0.0, 1.0),
+                  ),
                 ),
               ),
             ),
@@ -1102,7 +1189,8 @@ class _StageBar extends StatelessWidget {
       tooltipKey: Key('stage-bar-${stage.kind.serializedValue}'),
       shortLabel: stage.kind.shortLabel,
       tooltip: tooltip,
-      barBuilder: (height) => Row(
+      barWidth: average == null ? 18 : 24,
+      barBuilder: (height, scale) => Row(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -1112,7 +1200,7 @@ class _StageBar extends StatelessWidget {
             executionMicroseconds: execution,
             maximumMicroseconds: maximumMicroseconds,
             availableHeight: height,
-            width: 18,
+            width: 18 * scale,
             recognitionColor: _recognitionColor,
             executionColor: _executionColor,
             showBorder: true,
@@ -1124,7 +1212,7 @@ class _StageBar extends StatelessWidget {
               executionMicroseconds: averageExecution,
               maximumMicroseconds: maximumMicroseconds,
               availableHeight: height,
-              width: 6,
+              width: 6 * scale,
               recognitionColor: _averageRecognitionColor,
               executionColor: _averageExecutionColor,
               showBorder: false,
@@ -1160,10 +1248,11 @@ class _StackedTimingBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final total = recognitionMicroseconds + executionMicroseconds;
+    final minimumHeight = math.min(2.0, availableHeight);
     final height = total == 0
-        ? 2.0
+        ? minimumHeight
         : (availableHeight * total / maximumMicroseconds).clamp(
-            2.0,
+            minimumHeight,
             availableHeight,
           );
     return Container(
@@ -1465,7 +1554,11 @@ class _StatsTab extends StatelessWidget {
         'EXECUTION',
         _duration(analysis?.totalExecutionTime),
       ),
-      (Icons.sync_alt, 'TURNS', solve.turnCountFor(analysis).toString()),
+      (
+        Icons.sync_alt,
+        'TURNS',
+        solve.measuredTurnCountFor(analysis)?.toString() ?? '—',
+      ),
       (Icons.speed, 'TPS', _decimal(solve.turnsPerSecondFor(analysis))),
       (
         Icons.fast_forward_outlined,
@@ -1600,7 +1693,8 @@ class _StageTpsChart extends StatelessWidget {
             tooltip:
                 '${stage.label}\nTPS ${_decimal(stage.value)}'
                 '${stage.average == null ? '' : '\nTPS Ao100 ${_decimal(stage.average)}'}',
-            barBuilder: (height) => Row(
+            barWidth: stage.average == null ? 18 : 24,
+            barBuilder: (height, scale) => Row(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -1609,7 +1703,7 @@ class _StageTpsChart extends StatelessWidget {
                   value: stage.value ?? 0,
                   maximum: axis.maximum,
                   availableHeight: height,
-                  width: 18,
+                  width: 18 * scale,
                   color: _tpsColor,
                   showBorder: true,
                 ),
@@ -1619,7 +1713,7 @@ class _StageTpsChart extends StatelessWidget {
                     value: stage.average!,
                     maximum: axis.maximum,
                     availableHeight: height,
-                    width: 6,
+                    width: 6 * scale,
                     color: averageColor,
                   ),
               ],

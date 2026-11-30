@@ -535,6 +535,7 @@ void main() {
         ),
       );
       expect(await saveSolveExportFile(practice), isFalse);
+      expect(attempts, 2);
     },
   );
 

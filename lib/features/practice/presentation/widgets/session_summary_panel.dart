@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
 import '../../../../core/theme/app_theme.dart';
 import '../../application/practice_controller.dart';
 import '../../domain/solve_average.dart';
@@ -22,50 +23,69 @@ class SessionSummaryPanel extends StatelessWidget {
     return PracticePanel(
       key: const Key('session-summary-panel'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      child: Table(
-        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-        columnWidths: const {
-          0: FlexColumnWidth(0.8),
-          1: FlexColumnWidth(),
-          2: FlexColumnWidth(),
-          3: FlexColumnWidth(),
-          4: FlexColumnWidth(),
-        },
-        children: [
-          TableRow(
-            children: [
-              const SizedBox.shrink(),
-              _Cell('SINGLE', style: labelStyle),
-              _Cell('AO5', style: labelStyle),
-              _Cell('AO12', style: labelStyle),
-              _Cell('AO100', style: labelStyle),
-            ],
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: math.max(
+              constraints.maxWidth,
+              260 * MediaQuery.textScalerOf(context).scale(1),
+            ),
+            child: Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              columnWidths: const {
+                0: FlexColumnWidth(0.8),
+                1: FlexColumnWidth(),
+                2: FlexColumnWidth(),
+                3: FlexColumnWidth(),
+                4: FlexColumnWidth(),
+              },
+              children: [
+                TableRow(
+                  children: [
+                    const SizedBox.shrink(),
+                    _Cell('SINGLE', style: labelStyle),
+                    _Cell('AO5', style: labelStyle),
+                    _Cell('AO12', style: labelStyle),
+                    _Cell('AO100', style: labelStyle),
+                  ],
+                ),
+                TableRow(
+                  children: [
+                    _Cell(
+                      'LAST',
+                      style: labelStyle,
+                      alignment: Alignment.centerLeft,
+                    ),
+                    _SingleCell(practice.solves.firstOrNull),
+                    _AverageCell(
+                      practice.averagesFor(SolveAverageKind.ao5).firstOrNull,
+                    ),
+                    _AverageCell(
+                      practice.averagesFor(SolveAverageKind.ao12).firstOrNull,
+                    ),
+                    _AverageCell(
+                      practice.averagesFor(SolveAverageKind.ao100).firstOrNull,
+                    ),
+                  ],
+                ),
+                TableRow(
+                  children: [
+                    _Cell(
+                      'BEST',
+                      style: labelStyle,
+                      alignment: Alignment.centerLeft,
+                    ),
+                    _TimeCell(practice.bestTime, accent: true),
+                    _TimeCell(practice.bestAverageOfFive, accent: true),
+                    _TimeCell(practice.bestAverageOfTwelve, accent: true),
+                    _TimeCell(practice.bestAverageOfOneHundred, accent: true),
+                  ],
+                ),
+              ],
+            ),
           ),
-          TableRow(
-            children: [
-              _Cell('LAST', style: labelStyle, alignment: Alignment.centerLeft),
-              _SingleCell(practice.solves.firstOrNull),
-              _AverageCell(
-                practice.averagesFor(SolveAverageKind.ao5).firstOrNull,
-              ),
-              _AverageCell(
-                practice.averagesFor(SolveAverageKind.ao12).firstOrNull,
-              ),
-              _AverageCell(
-                practice.averagesFor(SolveAverageKind.ao100).firstOrNull,
-              ),
-            ],
-          ),
-          TableRow(
-            children: [
-              _Cell('BEST', style: labelStyle, alignment: Alignment.centerLeft),
-              _TimeCell(practice.bestTime, accent: true),
-              _TimeCell(practice.bestAverageOfFive, accent: true),
-              _TimeCell(practice.bestAverageOfTwelve, accent: true),
-              _TimeCell(practice.bestAverageOfOneHundred, accent: true),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -141,15 +161,9 @@ class _Cell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
-    child: SizedBox(
-      height: 15,
-      child: Align(
-        alignment: alignment,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(value, maxLines: 1, style: style),
-        ),
-      ),
+    child: Align(
+      alignment: alignment,
+      child: Text(value, maxLines: 1, style: style?.copyWith(height: 1.2)),
     ),
   );
 }

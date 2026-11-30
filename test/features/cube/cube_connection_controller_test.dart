@@ -620,9 +620,13 @@ void main() {
     final session = gateway.sessionFor(device.id);
     expect(controller.canResetCubeState, isTrue);
 
-    final resetting = controller.resetCubeStateToSolved();
+    var completed = false;
+    final resetting = controller.resetCubeStateToSolved().then(
+      (_) => completed = true,
+    );
     await pumpEventQueue();
     expect(session.resetCount, 1);
+    expect(completed, isFalse);
     session.addEvent(
       SmartCubeStateEvent(
         state: CubeState.solved()..apply(CubeMove.parse('R')),
@@ -633,6 +637,7 @@ void main() {
     );
     await pumpEventQueue();
     expect(controller.latestStateEvent?.state.isSolved, isFalse);
+    expect(completed, isFalse);
     session.addEvent(
       SmartCubeStateEvent(
         state: CubeState.solved(),
@@ -988,6 +993,10 @@ final class _FakeSmartCubeSession
   @override
   Future<void> resetStateToSolved() async {
     resetCount++;
+    await events
+        .where((event) => event is SmartCubeStateEvent && event.state.isSolved)
+        .first
+        .timeout(const Duration(seconds: 4));
   }
 
   @override

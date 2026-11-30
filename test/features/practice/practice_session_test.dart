@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:crubik/features/cube/domain/cube_model.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
@@ -8,6 +9,67 @@ import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final smart in [false, true]) {
+    test(
+      'an attempt keeps its displayed session while settings load (smart $smart)',
+      () async {
+        final store = _DelayedSessionStore();
+        final controller = PracticeController(
+          nextScramble: () => CubeScramble.parse('R U'),
+          sessionStore: store,
+          preInspectionDelay: Duration.zero,
+        );
+        addTearDown(controller.dispose);
+        final loading = controller.initialize();
+        if (smart) {
+          controller.activateSmartCubeInput();
+          controller.syncCubeState(CubeState.solved());
+          for (final move in controller.scramble.moves) {
+            controller.applyMove(move, fromSmartCube: true);
+          }
+          controller.applyMove(
+            CubeMove.parse("U'"),
+            fromSmartCube: true,
+            hostTimestamp: const Duration(seconds: 1),
+          );
+        } else {
+          controller.activateDemoInput();
+          controller.startSolve();
+          controller.applyMove(CubeMove.parse('R'));
+        }
+        final active = controller.selectedSession;
+        final restored = PracticeSession(
+          id: 'restored',
+          name: 'Restored LBL',
+          method: SolveMethodConfig.preset(SolveMethodPreset.layerByLayer),
+        );
+        store.loaded.complete((sessions: [restored], selectedId: restored.id));
+        await loading;
+        expect(controller.selectedSession, same(active));
+        if (smart) {
+          controller.applyMove(
+            CubeMove.parse("R'"),
+            fromSmartCube: true,
+            hostTimestamp: const Duration(seconds: 2),
+          );
+        } else {
+          controller.stopSolve();
+        }
+        expect(controller.pendingSolveReview!.sessionId, active.id);
+        expect(
+          controller.pendingSolveReview!.method.preset,
+          active.method.preset,
+        );
+        expect(controller.selectedSession.id, restored.id);
+        expect(
+          controller.sessions.map((session) => session.id),
+          contains(active.id),
+        );
+        await controller.flushPersistence();
+        expect(store.saved?.selectedId, restored.id);
+      },
+    );
+  }
   test(
     'rejects session creation before initialization and during an attempt',
     () async {
@@ -169,6 +231,19 @@ void main() {
       expect(entry['session_id'], other.id);
     }
   });
+}
+
+final class _DelayedSessionStore implements PracticeSessionStore {
+  final loaded =
+      Completer<({List<PracticeSession> sessions, String selectedId})?>();
+  ({List<PracticeSession> sessions, String selectedId})? saved;
+  @override
+  Future<({List<PracticeSession> sessions, String selectedId})?> load() =>
+      loaded.future;
+  @override
+  Future<void> save(List<PracticeSession> sessions, String selectedId) async {
+    saved = (sessions: List.of(sessions), selectedId: selectedId);
+  }
 }
 
 SolveRecord _solve(String id, PracticeSession session, int seconds) =>

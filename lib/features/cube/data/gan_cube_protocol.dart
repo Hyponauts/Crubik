@@ -402,7 +402,8 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
   SmartCubeStateEvent? _pendingState;
   int _recoveryStalls = 0;
 
-  bool get hasPendingRecovery => _pendingState != null;
+  bool get hasPendingRecovery =>
+      _pendingState != null || _moveBuffer.isNotEmpty;
 
   GanDecodedPacket expirePendingRecovery(
     DateTime receivedAt,
@@ -410,7 +411,18 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
   ) {
     final pending = _pendingState;
     if (pending == null) {
-      return const GanDecodedPacket(kind: GanPacketKind.ignored);
+      return GanDecodedPacket(
+        kind: GanPacketKind.state,
+        events: [
+          if (_moveBuffer.isNotEmpty)
+            SmartCubeDataGapEvent(
+              reason: SmartCubeDataGapReason.recoveryTimeout,
+              receivedAt: receivedAt,
+              hostTimestamp: hostTimestamp,
+            ),
+        ],
+        commands: [if (_moveBuffer.isNotEmpty) requestFaceletsCommand],
+      );
     }
     return _acceptFallbackState(
       pending,
@@ -526,6 +538,10 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     final base = _layout.dataStart;
     final cubeTimestamp = message.getBitWord(base, 32, littleEndian: true);
     final serial = message.getBitWord(base + 32, 16, littleEndian: true);
+    final distance = (serial - _lastSerial) & 0xffff;
+    if (distance == 0 || distance > 0x7fff) {
+      return const GanDecodedPacket(kind: GanPacketKind.ignored);
+    }
     _serial = serial;
     final direction = message.getBitWord(base + 48, 2);
     final faceCode = message.getBitWord(base + 50, 6);
@@ -572,7 +588,7 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     }
     final decoded = _evictMoveBuffer(
       kind: GanPacketKind.moveHistory,
-      requestMissing: false,
+      requestMissing: true,
     );
     final pending = _pendingState;
     if (pending == null) {
@@ -582,16 +598,19 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     if (decoded.moves.isEmpty) _recoveryStalls++;
     if (_recoveryStalls < 2) {
       final head = _moveBuffer.firstOrNull;
-      final startSerial = head?.serial ?? ((pending.serial + 1) & 0xff);
+      final startSerial = head?.serial ?? ((pending.serial + 1) & 0xffff);
       final count = head == null
-          ? ((pending.serial - _lastSerial) & 0xff) + 1
-          : (head.serial - _lastSerial) & 0xff;
+          ? ((pending.serial - _lastSerial) & 0xffff) + 1
+          : (head.serial - _lastSerial) & 0xffff;
       return GanDecodedPacket(
         kind: GanPacketKind.moveHistory,
         events: decoded.events,
         commands: [
           ...decoded.commands,
-          _requestMoveHistory(startSerial, count),
+          if (count <= 255)
+            _requestMoveHistory(startSerial, count)
+          else
+            requestFaceletsCommand,
         ],
       );
     }
@@ -617,9 +636,9 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     List<Uint8List> commands = const [],
   }) {
     // The snapshot covers only its own serial, not newer buffered turns.
-    final coveredDistance = (state.serial - _lastSerial) & 0xff;
+    final coveredDistance = (state.serial - _lastSerial) & 0xffff;
     _moveBuffer.removeWhere(
-      (move) => ((move.serial - _lastSerial) & 0xff) <= coveredDistance,
+      (move) => ((move.serial - _lastSerial) & 0xffff) <= coveredDistance,
     );
     _pendingState = null;
     _recoveryStalls = 0;
@@ -665,12 +684,24 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       _lastSerial = _serial;
       return GanDecodedPacket(kind: GanPacketKind.state, events: [state]);
     }
-    final difference = (_serial - _lastSerial) & 0xff;
+    final difference = (_serial - _lastSerial) & 0xffff;
+    if (difference > 0x7fff) {
+      return const GanDecodedPacket(kind: GanPacketKind.ignored);
+    }
+    if (difference >= 255) {
+      return _acceptFallbackState(
+        state,
+        kind: GanPacketKind.state,
+        reason: SmartCubeDataGapReason.missedMoves,
+        receivedAt: receivedAt,
+        hostTimestamp: hostTimestamp,
+      );
+    }
     if (difference > 0) {
       if (_pendingState?.serial != state.serial) _recoveryStalls = 0;
       _pendingState = state;
       final bufferHead = _moveBuffer.firstOrNull;
-      final startSerial = bufferHead?.serial ?? ((_serial + 1) & 0xff);
+      final startSerial = bufferHead?.serial ?? ((_serial + 1) & 0xffff);
       return GanDecodedPacket(
         kind: GanPacketKind.state,
         commands: [_requestMoveHistory(startSerial, difference + 1)],
@@ -683,7 +714,13 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       return GanDecodedPacket(
         kind: GanPacketKind.state,
         commands: [
-          _requestMoveHistory(head.serial, (head.serial - _lastSerial) & 0xff),
+          if (((head.serial - _lastSerial) & 0xffff) <= 255)
+            _requestMoveHistory(
+              head.serial,
+              (head.serial - _lastSerial) & 0xffff,
+            )
+          else
+            requestFaceletsCommand,
         ],
       );
     }
@@ -709,7 +746,7 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     final commands = <Uint8List>[];
     void appendReachedState() {
       final pending = _pendingState;
-      if (pending != null && ((pending.serial - _lastSerial) & 0xff) == 0) {
+      if (pending != null && pending.serial == _lastSerial) {
         _pendingState = null;
         _recoveryStalls = 0;
         events.add(pending);
@@ -721,10 +758,18 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       final head = _moveBuffer.first;
       final difference = _lastSerial == -1
           ? 1
-          : (head.serial - _lastSerial) & 0xff;
+          : (head.serial - _lastSerial) & 0xffff;
+      if (difference == 0 || difference > 0x7fff) {
+        _moveBuffer.removeAt(0);
+        continue;
+      }
       if (difference > 1) {
         if (requestMissing) {
-          commands.add(_requestMoveHistory(head.serial, difference));
+          commands.add(
+            difference <= 255
+                ? _requestMoveHistory(head.serial, difference)
+                : requestFaceletsCommand,
+          );
         }
         break;
       }
@@ -736,17 +781,30 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
   }
 
   void _injectRecoveredMove(SmartCubeMoveEvent move) {
+    // History carries only the low byte. Resolve it against the nearest
+    // outstanding live serial, never across an ambiguous full 8-bit cycle.
+    final end = _moveBuffer.firstOrNull?.serial ?? _serial;
+    if (((end - _lastSerial) & 0xffff) > 255) return;
+    final serial = (end - ((end - move.serial) & 0xff)) & 0xffff;
+    final recovered = SmartCubeMoveEvent(
+      move: move.move,
+      serial: serial,
+      receivedAt: move.receivedAt,
+      hostTimestamp: move.hostTimestamp,
+      cubeTimestamp: move.cubeTimestamp,
+      recovered: move.recovered,
+    );
     if (_moveBuffer.isNotEmpty) {
       final head = _moveBuffer.first;
-      if (_moveBuffer.any((buffered) => buffered.serial == move.serial)) return;
-      if (!_isSerialInRange(_lastSerial, head.serial, move.serial)) return;
-      if (move.serial == ((head.serial - 1) & 0xff)) {
-        _moveBuffer.insert(0, move);
+      if (_moveBuffer.any((buffered) => buffered.serial == serial)) return;
+      if (!_isSerialInRange(_lastSerial, head.serial, serial)) return;
+      if (serial == ((head.serial - 1) & 0xffff)) {
+        _moveBuffer.insert(0, recovered);
       }
       return;
     }
-    if (_isSerialInRange(_lastSerial, _serial, move.serial, closedEnd: true)) {
-      _moveBuffer.insert(0, move);
+    if (_isSerialInRange(_lastSerial, _serial, serial, closedEnd: true)) {
+      _moveBuffer.insert(0, recovered);
     }
   }
 
@@ -757,17 +815,20 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     bool closedStart = false,
     bool closedEnd = false,
   }) {
-    return ((end - start) & 0xff) >= ((serial - start) & 0xff) &&
-        (closedStart || ((start - serial) & 0xff) > 0) &&
-        (closedEnd || ((end - serial) & 0xff) > 0);
+    return ((end - start) & 0xffff) >= ((serial - start) & 0xffff) &&
+        (closedStart || ((start - serial) & 0xffff) > 0) &&
+        (closedEnd || ((end - serial) & 0xffff) > 0);
   }
 
   Uint8List _requestMoveHistory(int serial, int count) {
-    var alignedSerial = serial;
+    var alignedSerial = serial & 0xff;
     var alignedCount = count;
     if (alignedSerial.isEven) alignedSerial = (alignedSerial - 1) & 0xff;
     if (alignedCount.isOdd) alignedCount++;
-    alignedCount = alignedCount.clamp(0, alignedSerial + 1);
+    alignedCount = alignedCount.clamp(
+      0,
+      alignedSerial == 255 ? 254 : alignedSerial + 1,
+    );
     final command = Uint8List(_layout.commandLength);
     command.setRange(0, 6, [
       ..._layout.moveHistoryCommandPrefix,

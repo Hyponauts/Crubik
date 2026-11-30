@@ -34,6 +34,9 @@ final class SolveHistory {
   bool _initializing = false;
   bool _mutatedDuringInitialization = false;
   Object? _persistenceError;
+  int _revision = 0;
+
+  int get revision => _revision;
 
   List<SolveRecord> get records => List.unmodifiable(_records);
   List<SolveAverageRecord> get averages => List.unmodifiable(_averages);
@@ -196,7 +199,8 @@ final class SolveHistory {
         final persistedAverages = await averageRepository.loadAverages();
         final expectedCount = _expectedAverageCount(_records);
         final expectedAnchors = _expectedAverageAnchors(_records);
-        if (persistedAverages.length == expectedCount &&
+        if (!_mutatedDuringInitialization &&
+            persistedAverages.length == expectedCount &&
             persistedAverages.every(
               (average) => expectedAnchors.contains(average.id),
             )) {
@@ -208,13 +212,9 @@ final class SolveHistory {
             ..clear()
             ..addAll(_calculateAllAverages(_records));
           final rebuilt = List<SolveAverageRecord>.of(_averages);
-          if (_mutatedDuringInitialization) {
-            _schedulePersistence(
-              () => averageRepository.replaceAllAverages(rebuilt),
-            );
-          } else {
-            await averageRepository.replaceAllAverages(rebuilt);
-          }
+          _schedulePersistence(
+            () => averageRepository.replaceAllAverages(rebuilt),
+          );
         }
       } else {
         _averages
@@ -222,6 +222,7 @@ final class SolveHistory {
           ..addAll(_calculateAllAverages(_records));
       }
       _sortAverages();
+      _revision++;
       return persisted;
     } finally {
       _initializing = false;
@@ -246,6 +247,7 @@ final class SolveHistory {
       insertionIndex++;
     }
     _records.insert(insertionIndex, solve);
+    _revision++;
     final sessionSolves = _records
         .where((record) => record.sessionId == solve.sessionId)
         .toList();
@@ -314,6 +316,7 @@ final class SolveHistory {
       }
       return;
     }
+    _revision++;
     final oldSessionSolves = _records
         .where((record) => record.sessionId == solve.sessionId)
         .toList();
@@ -379,6 +382,7 @@ final class SolveHistory {
     required PracticeSessionStore sessionStore,
   }) {
     final sessions = List<PracticeSession>.unmodifiable(remainingSessions);
+    _revision++;
     if (_initializing || _initializationFuture == null) {
       _mutatedDuringInitialization = true;
       _deletedSessionsDuringInitialization.add(sessionId);

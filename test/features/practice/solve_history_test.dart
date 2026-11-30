@@ -6,10 +6,94 @@ import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/practice/application/solve_history.dart';
 import 'package:crubik/features/practice/domain/practice_session.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
+import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'a failed derived cache write is retried without poisoning startup',
+    () async {
+      final repository = _AverageRepository()..failCacheWrite = true;
+      for (var index = 1; index <= 6; index++) {
+        await repository.memory.add(_solve('S$index', index));
+      }
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+      await history.initialize();
+      await history.flush();
+      expect(history.persistenceError, isNotNull);
+      repository.failCacheWrite = false;
+      history.add(_solve('new', 7));
+      await history.flush();
+      expect(history.persistenceError, isNull);
+      expect(
+        (await repository.load()).map((solve) => solve.id),
+        contains('new'),
+      );
+      expect(repository.cacheWrites, greaterThanOrEqualTo(2));
+    },
+  );
+
+  test(
+    'startup mutations rebuild windows even when anchor IDs are unchanged',
+    () async {
+      final repository = _AverageRepository();
+      for (var index = 1; index <= 6; index++) {
+        await repository.memory.add(
+          SolveRecord(
+            id: 'S$index',
+            scramble: 'R',
+            elapsed: Duration(seconds: index * 10),
+            moveCount: 1,
+            createdAt: DateTime.utc(2026).add(Duration(seconds: index)),
+          ),
+        );
+      }
+      final seed = SolveHistory(
+        repository: repository.memory,
+        now: () => DateTime.utc(2026),
+      );
+      await seed.initialize();
+      await seed.flush();
+      repository.loadGate = Completer<void>();
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+      final loading = history.initialize();
+      await repository.loadStarted.future;
+      history.delete('S1');
+      history.add(
+        SolveRecord(
+          id: 'T',
+          scramble: 'R',
+          elapsed: const Duration(seconds: 100),
+          moveCount: 1,
+          createdAt: DateTime.utc(2025),
+        ),
+      );
+      repository.loadGate!.complete();
+      await loading;
+      await history.flush();
+      final average = history.averages.firstWhere(
+        (average) => average.endSolveId == 'S5',
+      );
+      expect(average.elapsed, const Duration(seconds: 40));
+      expect(history.windowFor(average)!.record.elapsed, average.elapsed);
+      final reopened = SolveHistory(
+        repository: repository.memory,
+        now: () => DateTime.utc(2026),
+      );
+      await reopened.initialize();
+      expect(
+        reopened.averages.firstWhere((entry) => entry.id == average.id).elapsed,
+        average.elapsed,
+      );
+    },
+  );
   test(
     'new solves persist while an export snapshot is being encoded',
     () async {
@@ -350,6 +434,57 @@ SolveRecord _solve(String id, int second, {String? sessionId}) => SolveRecord(
   createdAt: DateTime.utc(2026, 1, 1).add(Duration(seconds: second)),
   sessionId: sessionId ?? defaultPracticeSessionId,
 );
+
+final class _AverageRepository
+    implements SolveHistoryRepository, SolveAverageRepository {
+  final memory = MemorySolveHistoryRepository();
+  Completer<void>? loadGate;
+  final loadStarted = Completer<void>();
+  bool failCacheWrite = false;
+  int cacheWrites = 0;
+  @override
+  Future<List<SolveRecord>> load() async {
+    final records = await memory.load();
+    if (!loadStarted.isCompleted) loadStarted.complete();
+    await loadGate?.future;
+    return records;
+  }
+
+  @override
+  Future<List<SolveAverageRecord>> loadAverages() => memory.loadAverages();
+  @override
+  Future<void> replaceAllAverages(List<SolveAverageRecord> averages) async {
+    cacheWrites++;
+    if (failCacheWrite) throw StateError('Cache unavailable');
+    await memory.replaceAllAverages(averages);
+  }
+
+  @override
+  Future<void> add(SolveRecord solve, {SolveRecording? recording}) =>
+      memory.add(solve, recording: recording);
+  @override
+  Future<void> addWithAverages(
+    SolveRecord solve, {
+    SolveRecording? recording,
+    required List<SolveAverageRecord> averages,
+  }) => memory.addWithAverages(solve, recording: recording, averages: averages);
+  @override
+  Future<void> delete(String id) => memory.delete(id);
+  @override
+  Future<void> deleteSession(String id) => memory.deleteSession(id);
+  @override
+  Future<SolveRecording?> loadRecording(String id) => memory.loadRecording(id);
+  @override
+  Future<void> deleteWithAverages(
+    String id, {
+    required Set<String> affectedEndSolveIds,
+    required List<SolveAverageRecord> replacements,
+  }) => memory.deleteWithAverages(
+    id,
+    affectedEndSolveIds: affectedEndSolveIds,
+    replacements: replacements,
+  );
+}
 
 final class _DelayedSolveHistoryRepository implements SolveHistoryRepository {
   _DelayedSolveHistoryRepository(List<SolveRecord> solves)

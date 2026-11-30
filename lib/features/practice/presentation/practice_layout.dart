@@ -460,20 +460,21 @@ class _CompactCubePanel extends StatelessWidget {
           final maximumDimension = constraints.maxWidth;
           final availableDimension = constraints.maxHeight - 48;
           final dimension = availableDimension
-              .clamp(96.0, maximumDimension)
+              .clamp(0.0, maximumDimension)
               .toDouble();
           return Column(
             children: [
-              PracticeSectionHeader(
-                'LIVE CUBE',
-                key: const Key('cube-stage-header'),
-                labelKey: const Key('cube-stage-label'),
-                trailing: _CubeConnectionStatus(
-                  key: const Key('cube-connection-status'),
-                  practice: practice,
-                  connection: connection,
+              if (constraints.maxHeight >= 64)
+                PracticeSectionHeader(
+                  'LIVE CUBE',
+                  key: const Key('cube-stage-header'),
+                  labelKey: const Key('cube-stage-label'),
+                  trailing: _CubeConnectionStatus(
+                    key: const Key('cube-connection-status'),
+                    practice: practice,
+                    connection: connection,
+                  ),
                 ),
-              ),
               Expanded(
                 child: Center(
                   child: Cube3DView(
