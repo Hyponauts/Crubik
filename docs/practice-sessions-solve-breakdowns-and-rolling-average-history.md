@@ -17,6 +17,16 @@ The feature must let users answer three questions: **Which session am I practici
 
 **Terminology:** a *session* is a named history scope, a *method* is its ordered set of stage milestones, and an *attempt* is a saved solve record even if the result is DNF. An average's *anchor* is the newest attempt in its consecutive window. A *recording* is raw evidence; an *analysis* is a derived interpretation of that evidence.
 
+### Why use separate sessions?
+
+Sessions separate practice goals, not just solving methods. Useful examples are:
+
+1. **Try a new solving method without mixing its results into established statistics.** Keep the existing CFOP history and create a separate session for Layer by Layer or another supported method. Each session has its own Last/Best and rolling-average histories.
+2. **Practice algorithms that are still being learned.** Use familiar, memorized algorithms in the main session and allow newly learned algorithms in a training session. Both sessions can use the same method; their separation keeps learning-related pauses from obscuring regular performance.
+3. **Let someone else try the cube.** Create a guest session so another person's attempts do not change the owner's practice statistics. No additional account or online setup is required.
+
+Changing a method inside an existing session is also allowed, but does not create a fresh time history. Its rolling times can include attempts with different methods; the detailed breakdown filters to comparable method snapshots. Create another session when the time statistics themselves should remain separate.
+
 ## 2. User Flows, UX, and UI Changes
 
 ### Start or switch a practice session
@@ -204,6 +214,14 @@ Dart writes one solve at a time to a temporary JSON file in the cache directory 
 - **Legacy timestamp precision:** v8 makes ordering stable with exact timestamps and an ID tie-breaker. Subsecond precision already lost in older rows cannot be recovered.
 - **Analysis scope:** only the two opposite U/D Cross orientations are candidates. Recognition and regrip counts are telemetry-derived estimates. Custom describes full-solve segmentation, not an arbitrary partial-solve training target.
 - **Outcome controls:** the data model and average calculations support DNF and DNS; the UI does not yet provide general controls to assign penalties or edit outcomes. Recovery timeout is a specific automatic DNF path.
+
+### Possible future development: stage-range training sessions
+
+This is a future extension, **not functionality implemented by this PR**. A session could define an initial and a final cube-state milestone in addition to its method. For example, **completed F2L → completed OLL** would start with the first two layers already solved and finish when last-layer orientation is complete, without requiring PLL.
+
+The session would generate scrambles that produce an appropriate starting state, time only the selected range, and show statistics for the stages within that range. With CFOP 4-look LL, this example would measure EOLL and OCLL; with ordinary CFOP it would measure OLL. F2L is the starting condition, not an extra timed stage in this example. Available start/end milestones and valid ranges would depend on the selected method rather than presenting unrelated phases.
+
+Such a feature needs an explicit range contract, a corresponding constrained-state scramble generator, and completion checks that accept the selected endpoint. The range would also need to be saved with each attempt and considered when grouping averages and comparisons, so full solves and partial drills are not silently mixed. The existing Custom method only changes full-solve segmentation: its last configured stage still requires a fully solved cube. Selecting fewer Custom rows does not currently create this drill.
 
 ## 5. Automated Testing
 
