@@ -7,6 +7,34 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final snapshotSerial in [20, 21]) {
+    test('Gen4 ignores snapshot $snapshotSerial while recovering to 22', () {
+      final decoder = GanModernPacketDecoder.gen4();
+      final now = DateTime.utc(2026);
+      GanDecodedPacket decode(Uint8List packet) =>
+          decoder.decode(packet, now, hostTimestamp: Duration.zero);
+      Uint8List history(int serial) => Uint8List(20)
+        ..[0] = 0xd1
+        ..[1] = 2
+        ..[2] = serial
+        ..[3] = 0xaf; // One valid turn followed by an invalid face.
+
+      decode(_gen4State(20));
+      decode(_gen4State(22));
+      expect(decode(history(21)).moves.map((move) => move.serial), [21]);
+      expect(decode(_gen4State(snapshotSerial)).kind, GanPacketKind.ignored);
+
+      final recovered = decode(history(22));
+      expect(recovered.moves.map((move) => move.serial), [22]);
+      expect(
+        recovered.events.whereType<SmartCubeStateEvent>().single.serial,
+        22,
+      );
+      expect(recovered.events.whereType<SmartCubeDataGapEvent>(), isEmpty);
+      expect(decoder.hasPendingRecovery, isFalse);
+    });
+  }
+
   test('Gen4 keeps requesting a gap beyond the accepted pending state', () {
     final decoder = GanModernPacketDecoder.gen4();
     final now = DateTime.utc(2026);

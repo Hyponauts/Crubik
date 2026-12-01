@@ -12,7 +12,8 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | --- | --- |
 | 3×3 / 3×3×3 | The three-layer Rubik's Cube puzzle currently modeled by Crubik. |
 | Face / layer | A face is one of the cube's six outer sides. A layer is the set of pieces moved together by a face turn; the middle layer lies between opposite outer layers. |
-| Facelet / cubie | A facelet is one colored square. A cubie is a piece: a center has one visible facelet, an edge two, and a corner three. A 3×3 has six centers, twelve edges, and eight corners. |
+| Piece / cubie | Two names for the same physical part of the puzzle: a center, an edge, or a corner. A 3×3 has six centers, twelve edges, and eight corners. |
+| Facelet | One visible colored square on a piece. A center has one facelet, an edge has two, and a corner has three. A facelet is not a piece. |
 | Cube state / solved state | The arrangement and orientation of the puzzle's pieces, distinct from how the whole cube is held. In the solved state every piece agrees with the center-defined color scheme. |
 | Cubie coordinates | A representation using corner/edge permutations and orientations instead of all 54 facelets. Crubik validates these coordinates when converting generated or reported states. |
 | Piece orientation / permutation | Orientation describes a piece's twist or flip; permutation describes which position each piece occupies. Neither is the whole cube's pose in space. |

@@ -669,10 +669,23 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
     DateTime receivedAt,
     Duration hostTimestamp,
   ) {
-    _serial = message.getBitWord(_layout.dataStart, 16, littleEndian: true);
+    final serial = message.getBitWord(
+      _layout.dataStart,
+      16,
+      littleEndian: true,
+    );
+    final difference = (serial - _lastSerial) & 0xffff;
+    final pending = _pendingState;
+    if (_lastSerial != -1 &&
+        (difference > 0x7fff ||
+            (pending != null &&
+                difference < ((pending.serial - _lastSerial) & 0xffff)))) {
+      return const GanDecodedPacket(kind: GanPacketKind.ignored);
+    }
+
     final state = _decodeCubeState(
       message,
-      serial: _serial,
+      serial: serial,
       receivedAt: receivedAt,
       hostTimestamp: hostTimestamp,
       cornerPermutationStart: _layout.cornerPermutationStart,
@@ -680,13 +693,10 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       edgePermutationStart: _layout.edgePermutationStart,
       edgeOrientationStart: _layout.edgeOrientationStart,
     );
+    _serial = serial;
     if (_lastSerial == -1) {
-      _lastSerial = _serial;
+      _lastSerial = serial;
       return GanDecodedPacket(kind: GanPacketKind.state, events: [state]);
-    }
-    final difference = (_serial - _lastSerial) & 0xffff;
-    if (difference > 0x7fff) {
-      return const GanDecodedPacket(kind: GanPacketKind.ignored);
     }
     if (difference >= 255) {
       return _acceptFallbackState(
@@ -701,7 +711,7 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       if (_pendingState?.serial != state.serial) _recoveryStalls = 0;
       _pendingState = state;
       final bufferHead = _moveBuffer.firstOrNull;
-      final startSerial = bufferHead?.serial ?? ((_serial + 1) & 0xffff);
+      final startSerial = bufferHead?.serial ?? ((serial + 1) & 0xffff);
       return GanDecodedPacket(
         kind: GanPacketKind.state,
         commands: [_requestMoveHistory(startSerial, difference + 1)],
@@ -783,7 +793,8 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
   void _injectRecoveredMove(SmartCubeMoveEvent move) {
     // History carries only the low byte. Resolve it against the nearest
     // outstanding live serial, never across an ambiguous full 8-bit cycle.
-    final end = _moveBuffer.firstOrNull?.serial ?? _serial;
+    final end =
+        _moveBuffer.firstOrNull?.serial ?? _pendingState?.serial ?? _serial;
     if (((end - _lastSerial) & 0xffff) > 255) return;
     final serial = (end - ((end - move.serial) & 0xff)) & 0xffff;
     final recovered = SmartCubeMoveEvent(
@@ -803,7 +814,7 @@ final class GanModernPacketDecoder implements GanPacketDecoder {
       }
       return;
     }
-    if (_isSerialInRange(_lastSerial, _serial, serial, closedEnd: true)) {
+    if (_isSerialInRange(_lastSerial, end, serial, closedEnd: true)) {
       _moveBuffer.insert(0, recovered);
     }
   }

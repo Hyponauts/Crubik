@@ -1093,11 +1093,12 @@ final class _GatedAnalysisRepository
   final started = Completer<void>();
   @override
   Future<SolveAnalysis?> loadAnalysis(String id) async {
+    final analysis = await memory.loadAnalysis(id);
     if (id == blockedId) {
       if (!started.isCompleted) started.complete();
       await gate.future;
     }
-    return memory.loadAnalysis(id);
+    return analysis;
   }
 
   @override

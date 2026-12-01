@@ -11,6 +11,33 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('flush during startup waits for the average cache rebuild', () async {
+    final cacheGate = Completer<void>();
+    final repository = _AverageRepository()
+      ..loadGate = Completer<void>()
+      ..cacheGate = cacheGate;
+    for (var index = 1; index <= 5; index++) {
+      await repository.memory.add(_solve('S$index', index));
+    }
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    final loading = history.initialize();
+    await repository.loadStarted.future;
+
+    var flushed = false;
+    final flushing = history.flush().then((_) => flushed = true);
+    repository.loadGate!.complete();
+    await loading;
+    await pumpEventQueue();
+    expect(flushed, isFalse);
+
+    cacheGate.complete();
+    await flushing;
+    expect((await repository.loadAverages()).single.endSolveId, 'S5');
+  });
+
   test(
     'a failed derived cache write is retried without poisoning startup',
     () async {
@@ -439,6 +466,7 @@ final class _AverageRepository
     implements SolveHistoryRepository, SolveAverageRepository {
   final memory = MemorySolveHistoryRepository();
   Completer<void>? loadGate;
+  Completer<void>? cacheGate;
   final loadStarted = Completer<void>();
   bool failCacheWrite = false;
   int cacheWrites = 0;
@@ -456,6 +484,7 @@ final class _AverageRepository
   Future<void> replaceAllAverages(List<SolveAverageRecord> averages) async {
     cacheWrites++;
     if (failCacheWrite) throw StateError('Cache unavailable');
+    await cacheGate?.future;
     await memory.replaceAllAverages(averages);
   }
 

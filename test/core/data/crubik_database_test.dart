@@ -747,9 +747,46 @@ void main() {
           "INSERT INTO app_settings VALUES ('recent_cube_device_id', 'legacy-cube-id')",
         );
       }
+      if (version == 4) {
+        legacy.execute('''
+          CREATE TRIGGER fail_backfill BEFORE UPDATE ON solve_entries
+          BEGIN SELECT RAISE(ABORT, 'interrupted backfill'); END
+        ''');
+      }
       legacy
         ..userVersion = version
         ..dispose();
+
+      if (version == 4) {
+        final interrupted = CrubikDatabase(NativeDatabase(file));
+        try {
+          await expectLater(
+            DriftSolveHistoryRepository(interrupted).load(),
+            throwsA(
+              isA<sqlite.SqliteException>().having(
+                (error) => error.message,
+                'message',
+                contains('interrupted backfill'),
+              ),
+            ),
+          );
+        } finally {
+          await interrupted.close();
+        }
+        final reopened = sqlite.sqlite3.open(file.path);
+        try {
+          expect(reopened.userVersion, 4);
+          expect(
+            reopened
+                .select("PRAGMA table_info('solve_entries')")
+                .map((column) => column['name']),
+            isNot(contains('session_id')),
+          );
+          reopened.execute('DROP TRIGGER fail_backfill');
+        } finally {
+          reopened.dispose();
+        }
+      }
 
       final database = CrubikDatabase(NativeDatabase(file));
       addTearDown(database.close);

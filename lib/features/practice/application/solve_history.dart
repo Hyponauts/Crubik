@@ -422,15 +422,16 @@ final class SolveHistory {
     });
   }
 
-  /// Attempts writes queued before this call; failures stay in [persistenceError].
+  /// Attempts queued writes, including the startup rebuild if still loading.
+  /// Failures stay in [persistenceError].
   Future<void> flush() {
+    if (_initializing) {
+      // Join the queue after startup so a flush cannot pull newer writes
+      // ahead of an export snapshot already waiting in that queue.
+      return _initializationFuture!.then((_) => flush());
+    }
     final writeSequence = _lastWriteSequence;
-    final initialization = _initializationFuture;
-
-    return _serialize(() async {
-      if (initialization != null) await initialization;
-      await _persistPending(writeSequence);
-    });
+    return _serialize(() => _persistPending(writeSequence));
   }
 
   void _schedulePersistence(Future<void> Function() operation) {

@@ -14,6 +14,43 @@ import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('does not send a queued reset after the GAN session closes', () async {
+    final cipher = GanCubeCipher(macSalt: cubeMacSalt(_macAddress));
+    final facelets = Uint8List(20);
+    _setBits(facelets, 0, 4, 0x04);
+    _setBits(facelets, 4, 8, 10);
+    _setSolvedCubies(facelets, 12, 33, 47, 91);
+    final central = _FakeBleCentral(
+      services: const [ganGen2Service],
+      responsePacket: cipher.encrypt(facelets),
+    );
+    addTearDown(central.close);
+    final session = await const GanCubeAdapter().connect(
+      central,
+      _supportedGanCandidate(),
+      monotonicClock: StopwatchMonotonicClock(),
+    );
+    addTearDown(session.close);
+    await session.start();
+
+    final writeStarted = Completer<void>();
+    final writeGate = Completer<void>();
+    central.onWrite = () async {
+      if (!writeStarted.isCompleted) writeStarted.complete();
+      await writeGate.future;
+    };
+    final inFlight = session.requestState();
+    await writeStarted.future;
+    final reset = (session as ResettableSmartCubeSession).resetStateToSolved();
+    final failed = expectLater(reset, throwsA(isA<CubeConnectionFailure>()));
+    await session.close();
+    writeGate.complete();
+    await inFlight;
+    await failed;
+
+    expect(central.writes, hasLength(3));
+  });
+
   for (final failWrites in [false, true]) {
     test(
       'timeout sends recovery commands through the shared error path (failure $failWrites)',

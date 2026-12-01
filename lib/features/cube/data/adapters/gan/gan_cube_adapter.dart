@@ -278,6 +278,12 @@ final class _GanCubeSession extends BleSmartCubeSession
     // History recovery and state requests can be issued by adjacent packets.
     // BLE writes must stay ordered even when their callers do not await them.
     final write = _commandTail.then((_) {
+      if (isClosed) {
+        throw const CubeConnectionFailure(
+          CubeConnectionFailureCode.connectionFailed,
+          'The cube session closed before the command was sent.',
+        );
+      }
       onDispatch?.call();
       return central.write(
         deviceId,

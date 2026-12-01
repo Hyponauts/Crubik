@@ -212,6 +212,7 @@ Dart writes one solve at a time to a temporary JSON file in the cache directory 
 
 - **Export latency:** a real Android session with 77 solves exported successfully after the cache fix, but export was still slow and has not been profiled by phase. Successful file creation is not evidence of acceptable throughput.
 - **Legacy timestamp precision:** v8 makes ordering stable with exact timestamps and an ID tie-breaker. Subsecond precision already lost in older rows cannot be recovered.
+- **Pending deletion and export cleanup:** a deleted session is hidden immediately while its atomic database write is queued. If storage remains unavailable and the app exits before a retry succeeds, it can reappear on restart. Android export removes an incomplete destination on a best-effort basis; a provider that refuses deletion or a terminated process can leave a partial document.
 - **Analysis scope:** only the two opposite U/D Cross orientations are candidates. Recognition and regrip counts are telemetry-derived estimates. Custom describes full-solve segmentation, not an arbitrary partial-solve training target.
 - **Outcome controls:** the data model and average calculations support DNF and DNS; the UI does not yet provide general controls to assign penalties or edit outcomes. Recovery timeout is a specific automatic DNF path.
 

@@ -139,7 +139,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onUpgrade: (migrator, from, to) async {
+    onUpgrade: (migrator, from, to) => transaction(() async {
       if (from < 2) {
         await migrator.addColumn(
           solveEntries,
@@ -178,7 +178,10 @@ final class CrubikDatabase extends _$CrubikDatabase {
         // Older second-precision ordering could disagree with cached windows.
         await delete(solveAverages).go();
       }
-    },
+      // Drift stamps the version after onUpgrade. Commit it with the schema
+      // so a restart between those steps cannot rerun completed DDL.
+      await customStatement('PRAGMA user_version = $to');
+    }),
     beforeOpen: (_) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
