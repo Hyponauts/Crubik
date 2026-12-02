@@ -11,32 +11,48 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Term | Meaning |
 | --- | --- |
 | 3×3 / 3×3×3 | The three-layer Rubik's Cube puzzle currently modeled by Crubik. |
-| Face / layer | A face is one of the cube's six outer sides. A layer is the set of pieces moved together by a face turn; the middle layer lies between opposite outer layers. |
+| Face | One of the cube's six outer sides, made up of nine visible facelets. |
+| Layer | A slice of pieces through the cube. A face turn rotates the outer layer behind that face; the middle layer lies between two opposite outer layers. |
 | Piece / cubie | Two names for the same physical part of the puzzle: a center, an edge, or a corner. A 3×3 has six centers, twelve edges, and eight corners. |
 | Facelet | One visible colored square on a piece. A center has one facelet, an edge has two, and a corner has three. A facelet is not a piece. |
-| Cube state / solved state | The arrangement and orientation of the puzzle's pieces, distinct from how the whole cube is held. In the solved state every piece agrees with the center-defined color scheme. |
+| Cube state | The arrangement and orientation of the puzzle's pieces, distinct from how the whole cube is held. |
+| Solved state | The cube state where every piece agrees with the center-defined color scheme. |
 | Cubie coordinates | A representation using corner/edge permutations and orientations instead of all 54 facelets. Crubik validates these coordinates when converting generated or reported states. |
-| Piece orientation / permutation | Orientation describes a piece's twist or flip; permutation describes which position each piece occupies. Neither is the whole cube's pose in space. |
-| Reachable state / parity | A reachable state can be obtained from a solved cube using legal face turns. Corner twists must sum to 0 modulo 3, edge flips to 0 modulo 2, and corner and edge permutations must have equal parity (both even or both odd). These constraints prevent impossible states such as a single flipped edge. |
+| Piece orientation | The twist of a corner or the flip of an edge, distinct from the whole cube's orientation in space. |
+| Permutation | The assignment of pieces to positions, separate from their twists or flips. |
+| Reachable state | A state obtainable from a solved cube using legal face turns. Corner twists must sum to 0 modulo 3, edge flips to 0 modulo 2, and corner and edge permutations must have equal parity. These constraints rule out states such as a single flipped edge. |
+| Parity | Whether a permutation takes an even or odd number of swaps. In a reachable 3×3 state, the corner and edge permutations must both be even or both be odd. |
 | Move notation | `U`, `R`, `F`, `D`, `L`, and `B` name the up, right, front, down, left, and back face turns, clockwise when looking directly at that face. A prime reverses the turn (`R'`); `2` means a half turn (`R2`). |
-| Quarter turn / half turn | A 90° / 180° face turn. Devices may report a half turn as two consecutive quarter-turn observations. |
-| Algorithm / solution | An algorithm is an ordered move sequence. A solution is a sequence taking a given state to solved; it need not be the shortest possible sequence. |
-| Scramble / target state | A scramble takes a solved cube to the state from which an attempt begins. The target state is that intended starting arrangement; it is not the eventual solved state. |
+| Quarter turn | A 90° turn of a face. |
+| Half turn | A 180° turn of a face. Devices may report it as two consecutive quarter turns. |
+| Algorithm | An ordered sequence of moves. |
+| Solution | A move sequence that takes a given cube state to solved. It need not be the shortest possible sequence. |
+| Scramble | A move sequence that takes a solved cube to the state from which an attempt begins. |
+| Target state | The intended state after applying the scramble, not the solved state reached at the end of the attempt. |
 | Random-state scramble | Choose a reachable target state first, solve it, then reverse and invert that solution to obtain a scramble. This differs from simply choosing a fixed number of random moves. |
-| WCA / TNoodle / WCA-style | WCA is the World Cube Association; TNoodle is its scrambling software. Crubik's local generator follows TNoodle's 3×3 random-state approach and distance filter, but its output is practice data, not official competition scramble material. A 20-move minimum is not a property of that approach. |
-| Turns / face-turn count / countable solve | Crubik counts a half turn as one turn, as in the face-turn or half-turn metric (FTM/HTM). `CountableSolve` pairs adjacent identical quarter turns (`R R` or `R' R'` → `R2`) without changing raw evidence. Analysis folds within a stage, not across stage boundaries; it does not cancel inverse turns or optimize the algorithm. |
+| World Cube Association (WCA) | The organization that governs official speedcubing competitions. |
+| TNoodle | The WCA's scrambling software. |
+| WCA-style scramble | A Crubik practice scramble generated locally using TNoodle's 3×3 random-state approach and distance filter. It is not official competition material, and the approach does not require a 20-move minimum. |
+| Face-turn metric (FTM) / half-turn metric (HTM) | Two names for counting each face turn as one move, whether it is a quarter turn or a half turn. |
+| Turns | Crubik's displayed face-turn count for a solve or stage. |
+| Countable solve | A move sequence prepared for counting. `CountableSolve` pairs adjacent identical quarter turns (`R R` or `R' R'` → `R2`) without changing raw evidence. Analysis folds within a stage, not across stage boundaries; it does not cancel inverse turns or optimize the algorithm. |
 | AUF | Adjustment of the U face, usually a final alignment turn. Crubik's solved-position checks include alignment; there is no separate AUF statistics row. |
 
 ### Methods and stages
 
 | Term | Meaning |
 | --- | --- |
-| Method / preset / Custom | A solving method defines ordered milestones. A preset supplies a built-in sequence; Custom selects and reorders supported milestones. Current Custom methods still end only when the cube is fully solved. |
-| Stage / step / milestone | A stage is the recorded interval ending at a configured cube-state milestone. Steps is the table showing these intervals. A milestone identifies an achieved state, not which algorithm the cuber used. |
+| Method | A solving approach represented in Crubik by an ordered sequence of milestones. |
+| Preset | A built-in sequence of milestones for a solving method. |
+| Custom | A method configuration where the user selects and reorders supported milestones. The final stage still requires a fully solved cube. |
+| Stage | The part of a solve ending at a configured cube-state milestone. The Steps table shows the recorded intervals for each stage. |
+| Milestone | A cube-state condition that marks progress. It identifies an achieved state, not the algorithm the cuber used. |
 | Cross | Four first-layer edges solved and aligned with the side centers. Crubik currently evaluates only the U/D Cross faces: U is white and D is yellow in the model's fixed color scheme, regardless of how the cuber holds the cube. |
 | F2L | First Two Layers: solving the first-layer corners and middle-layer edges, commonly by pairing and inserting them. |
-| F2L pair / slot | A corner–edge pair belongs in one of four slots. Crubik's F2L 1–4 rows represent the first through fourth pair completed, not four fixed slot identities. |
-| First Layer (FL) / Second Layer (SL) | FL means the Cross and first-layer corners are solved. SL means the first two layers are complete. These are cumulative checks; SL is equivalent to completed F2L. |
+| F2L pair | A matching first-layer corner and middle-layer edge. Crubik's F2L 1–4 rows show when the first through fourth pairs were completed, not which slots they occupy. |
+| F2L slot | One of the four positions where a matching corner–edge pair belongs. |
+| First Layer (FL) | The milestone reached when the Cross and first-layer corners are solved. |
+| Second Layer (SL) | The milestone reached when the first two layers are solved, equivalent to completed F2L. |
 | Last Layer (LL) | The remaining outer layer opposite the first-layer Cross. Its edges and corners can be oriented and permuted in separate steps. |
 | Orientation of the Last Layer (OLL) | Orient all last-layer pieces so that its outer face is one color while preserving solved F2L. Positions within the last layer need not yet be solved. |
 | Permutation of the Last Layer (PLL) | Move the last-layer pieces to their solved positions. Crubik's PLL endpoint is the fully solved, aligned cube. |
@@ -46,25 +62,39 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | EPLL | Last-layer edges permuted: Crubik requires solved F2L and oriented last-layer edges in exact solved positions. It does not independently require corner permutation. |
 | COLL | Corners of the Last Layer: an algorithm set that orients and permutes corners while preserving edge orientation. Not a current selectable Crubik stage; it must not be used as another name for OCLL. |
 | CFOP | Cross → F2L → OLL → PLL. Crubik records each of the four F2L pairs separately. Also known as the Fridrich method. |
-| Look / CFOP 2-look OLL / CFOP 4-look LL | A look is a recognition/algorithm step. CFOP 2-look OLL uses EOLL → OCLL → full PLL (three last-layer looks overall). CFOP 4-look LL uses EOLL → OCLL → CPLL → EPLL. |
+| Look | A step in which the cuber recognizes a case and applies an algorithm. |
+| CFOP 2-look OLL | A preset with EOLL → OCLL → full PLL: two looks for orientation and three looks for the last layer overall. |
+| CFOP 4-look LL | A preset with EOLL → OCLL → CPLL → EPLL: four looks for the last layer. |
 | Layer by Layer (LBL) | A family of beginner methods solving layers successively. Crubik's preset is Cross → FL → SL → EOLL → OCLL → CPLL → EPLL; other tutorials may use different last-layer orders. |
-| Case / skipped stage | A case is a recognizable arrangement addressed by an algorithm; Crubik does not currently identify cases. A skipped stage is a milestone already satisfied initially or at the same move as an earlier milestone, not proof of an intentionally skipped algorithm. |
+| Case | A recognizable arrangement addressed by an algorithm. Crubik does not currently identify cases. |
+| Skipped stage | A stage whose milestone is already satisfied initially or at the same move as an earlier milestone. This does not prove the cuber intentionally skipped an algorithm. |
 
 ### Attempts and statistics
 
 | Term | Meaning |
 | --- | --- |
 | Session | A named practice history with a current method. Each solve saves its session ID, name, and method so later settings changes do not rewrite its context. |
-| Solve / attempt / Single | One attempt to solve the puzzle; Single is the history and result for an individual attempt, including unsuccessful outcomes. |
+| Attempt | One effort to solve the puzzle, regardless of outcome. |
+| Solve record | The saved result and context for an attempt, including its time when available. |
+| Single | The history view and result for an individual attempt, including unsuccessful outcomes. |
 | Inspection | Time to examine the scrambled cube before the timed solve. It is recorded separately when observed. |
-| Recognition / execution | Recognition estimates the pause before a stage's first move. Execution covers the intervals from its first through final move. These are telemetry-derived timings, not direct measurements of thought or uninterrupted turning. |
-| Step time / total time | Step time is recognition plus execution. In Steps, total time is cumulative elapsed host time at the stage boundary, not another name for step duration. |
+| Recognition | A telemetry-based estimate of the pause before a stage's first move, not a direct measure of how long the cuber spends thinking. |
+| Execution | The elapsed intervals from a stage's first move through its final move, including any pauses between those moves. |
+| Step time | The duration of one stage: recognition plus execution. |
+| Total time | In the Steps table, the cumulative time on the host clock from solve start to the end of that stage. |
 | TPS | Turns per second. Stage TPS uses the full step duration, including recognition; whole-solve TPS uses reliable elapsed solve time. Aggregate TPS is a mean of available individual TPS values, not total turns divided by total duration. |
 | Regrip | A change of hand grip in cubing. Crubik estimates distinct whole-cube orientation-change episodes, not actual hand contacts; a grip change with no sensed rotation cannot be counted. Without usable orientation telemetry this value is unavailable, not zero. |
-| Rolling average / anchor / trimming | An average over consecutive attempts in one session, anchored to its newest member. Trimming drops the fastest and slowest members by whole-solve time before computing the mean; individual stage metrics are not trimmed independently. |
-| Ao5 / Ao12 / Ao100 | Average of 5 / 12 / 100 consecutive attempts after discarding 1 / 1 / 5 results from each end. The mean uses 3 / 10 / 90 retained attempts. A full window is required for a history entry. |
-| DNF / DNS / unavailable | Did Not Finish / Did Not Start are outcomes ranked as worst for trimming. More than 1 DNF/DNS makes Ao5/Ao12 DNF; more than 5 makes Ao100 DNF. Unavailable timing or telemetry is missing evidence, not a zero or an automatic DNF. |
-| Last / Best | Last is the newest result, including DNF or unavailable. Best is the fastest valid result in that session. |
+| Rolling average | An average over consecutive attempts in one session. A full window is required for a history entry. |
+| Anchor | The newest attempt in a rolling-average window. |
+| Trimming | Dropping the best and worst results by whole-solve result before computing the mean. Individual stage metrics are not trimmed independently. |
+| Ao5 | Average of five consecutive attempts, dropping one result from each end and averaging the remaining three. |
+| Ao12 | Average of twelve consecutive attempts, dropping one result from each end and averaging the remaining ten. |
+| Ao100 | Average of one hundred consecutive attempts, dropping five results from each end and averaging the remaining ninety. |
+| Did Not Finish (DNF) | The result of an unfinished or disqualified attempt. Crubik currently also records a GAN Gen3/Gen4 recovery timeout during an active solve as DNF (see [#66](https://github.com/Hyponauts/Crubik/issues/66)). DNF and DNS rank as worst during trimming. More than one such result makes Ao5 or Ao12 DNF; more than five makes Ao100 DNF. |
+| Did Not Start (DNS) | A result for an attempt that did not start. It is treated like DNF when computing rolling averages. |
+| Unavailable | Missing or unreliable timing or telemetry, not a zero. A completed attempt with unreliable timing makes any Ao window containing it unavailable, even if it would be trimmed, unless the window already has enough DNF/DNS results to be DNF. |
+| Last | The newest result in the session for the given statistic, even if it is DNF or unavailable. |
+| Best | The fastest valid result in the session for the given statistic. |
 | Ao stage breakdown | An expanded Ao entry uses its time-trimmed members. Stage averages use current, complete analyses from the anchor's method and omit missing values per metric. |
 | Ao100 comparison bars | Use up to 100 of the session's latest attempts, not a window anchored to the viewed solve. Trim 5% from each end, rounded to whole attempts, then filter by method and available analysis. The viewed solve may contribute if it survives trimming and has data for that metric. This comparison is not a saved Ao100 result. |
 
@@ -83,37 +113,55 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Term | Meaning |
 | --- | --- |
 | Protocol | The packet formats and commands Crubik uses to communicate with a cube. |
-| Packet / fixture | A packet is a block of data sent by a cube. A fixture is fixed test data, such as a sample packet with an expected decoding result. |
-| BLE / advertisement | BLE is Bluetooth Low Energy. An advertisement is a broadcast used to discover nearby devices before connecting. |
+| Packet | A block of data sent by a cube. |
+| Fixture | Fixed test data, such as a sample packet with an expected decoding result. |
+| Bluetooth Low Energy (BLE) | The wireless technology Crubik uses to discover and connect to supported smart cubes. |
+| Advertisement | A broadcast used to discover nearby devices before connecting. |
 | Bluetooth service | A group of functions offered by a device, such as sending moves or reporting battery level. |
-| Adapter / gateway | An adapter translates a vendor's packets into common app events. A gateway provides the app's interface for finding and connecting to devices. |
-| Normalized event / vendor-neutral | A normalized event uses the app's common format for moves, states, orientation, features, or gaps. Vendor-neutral code can use that format without knowing which vendor sent the packet. |
-| AES / MAC address | AES is the encryption algorithm used by the cube protocols. A MAC address is a device's Bluetooth address; some protocols use it when creating an encryption key. |
+| Adapter | Translates a vendor's packets into common app events. |
+| Gateway | Provides the app's interface for finding and connecting to devices. |
+| Normalized event | An event in the app's common format for moves, states, orientation, features, or gaps. |
+| Vendor-neutral | Independent of a specific vendor. Vendor-neutral code can process normalized events without knowing which vendor sent the packet. |
+| AES | The encryption algorithm used by the cube protocols. |
+| MAC address | A device's Bluetooth address. Some cube protocols use it when creating an encryption key. |
 | Capability | A feature a cube reports or demonstrates, such as orientation sensing. |
 | Data gap | A marker for missing or unreliable observations, so later analysis does not assume the recording is complete. |
-| Recovery / resynchronization | Recovery retrieves missed moves. Resynchronization uses a fresh cube-state report to correct the app's view of the cube. |
-| Sequence counter / rollover | A packet or move number used to track order and detect missing data. Rollover is when it reaches its maximum value and wraps to zero. |
+| Recovery | Retrieving missed moves so they can be applied or recorded. |
+| Resynchronization | Using a fresh cube-state report to correct the app's view of the cube. This does not reconstruct the missed moves. |
+| Sequence counter | A packet or move number used to track order and detect missing data. |
+| Rollover | When a sequence counter wraps from its maximum value back to zero. |
 
 ## Orientation, timing, and practice
 
 | Term | Meaning |
 | --- | --- |
-| Orientation / pose | How the whole cube is rotated in space, separate from turns of its faces. Pose samples record this orientation over time. |
+| Cube orientation | How the whole cube is rotated in space, separate from turns of its faces. |
+| Pose sample | A sample of the whole cube's orientation at a particular time. |
 | Quaternion | Four numbers used to describe a 3D orientation without relying on three separate rotation angles. Equivalent quaternions can have opposite signs; consistent signs avoid artificial jumps between samples. |
 | Keyframe | An orientation sample kept for later replay or analysis. |
 | ODR-step velocity | A rotation-speed value expressed per sensor sampling step. ODR means output data rate: how often the sensor produces a sample. |
 | Monotonic clock | A clock that measures elapsed time without jumping when the system's date or time changes. |
-| Host timestamp / cube timestamp | A host timestamp records when the app received data; it is not necessarily when the physical turn happened. A cube timestamp comes from the device's own clock. |
+| Host timestamp | The time on the app's clock when it received data, which is not necessarily when the physical turn happened. |
+| Cube timestamp | A time measured by the cube's own clock and reported to the app. |
 | Offset | A time relative to solve start. A negative offset means before the start. |
-| Derived data / clock regression | Derived data is calculated from recorded observations, such as move intervals. Clock regression estimates how the cube's clock relates to the host clock. It does not replace the original timestamps. Cube-specific metrics are defined in Rubik's Cube Domain above. |
+| Derived data | Values calculated from recorded observations, such as move intervals, rather than stored as original evidence. |
+| Clock regression | A way to estimate how the cube's clock relates to the host clock without replacing the original timestamps. |
 
 ## Code structure and storage
 
 | Term | Meaning |
 | --- | --- |
 | Domain model | A representation of a cube, move, solve, or other practice concept that does not depend on UI, Bluetooth, or database code. |
-| Contract / interface | The operations and behavior a component promises to provide. Different implementations, including test fakes, can provide the same interface. |
-| State machine / lifecycle | A state machine defines phases and allowed transitions, such as inspection to solving. A lifecycle covers how a component or recording starts, runs, and finishes. |
-| Persistence / repository / Drift | Persistence saves data across app restarts. A repository provides access to saved records. Drift is the library used to work with Crubik's SQLite database. |
-| Schema / migration / transaction | A schema defines database tables and fields. A migration updates an older database. A transaction saves related changes together: either all succeed or none do. |
-| Serialization / lazy loading | Serializing operations means running them in order. Serializing data means converting it into a format such as JSON. Lazy loading means reading data only when it is needed. |
+| Contract | What callers can rely on a component to do, including its behavioral guarantees. |
+| Interface | The set of operations a component exposes. Different implementations, including test fakes, can provide the same interface. |
+| State machine | A model of phases and allowed transitions, such as inspection to solving. |
+| Lifecycle | How a component or recording starts, runs, and finishes. |
+| Persistence | Keeping data across app restarts. |
+| Repository | An interface for reading and writing saved records. |
+| Drift | The Dart library Crubik uses to work with SQLite. |
+| Schema | The structure of a database, including its tables, fields, and constraints. |
+| Migration | An update that brings an older database to a newer schema. |
+| Transaction | A set of database changes that succeeds or fails as a unit. |
+| Data serialization | Converting data into a format such as JSON. |
+| Serialized operations | Operations run in order instead of concurrently. |
+| Lazy loading | Reading data only when it is needed. |
