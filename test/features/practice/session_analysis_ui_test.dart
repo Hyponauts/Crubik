@@ -118,19 +118,28 @@ void main() {
       );
       await tester.tap(find.text('STATS'));
       await tester.pumpAndSettle();
-      final turns = find
-          .ancestor(of: find.text('TURNS').last, matching: find.byType(Column))
-          .first;
-      expect(
-        find.descendant(of: turns, matching: find.text('—')),
-        findsOneWidget,
-      );
+      for (final label in ['TURNS', 'TPS']) {
+        final metric = find
+            .ancestor(of: find.text(label).last, matching: find.byType(Column))
+            .first;
+        final value = tester.widget<Text>(
+          find.descendant(of: metric, matching: find.text('—')),
+        );
+        expect(value.semanticsLabel, 'Unavailable');
+      }
       await tester.tap(find.text('Analyze').last);
       await tester.pumpAndSettle();
       final row = find.byKey(Key('solve-row-${practice.solves.single.id}'));
+      final unavailableValues = find.descendant(
+        of: row,
+        matching: find.text('—'),
+      );
+      expect(unavailableValues, findsNWidgets(2));
       expect(
-        find.descendant(of: row, matching: find.text('—')),
-        findsNWidgets(2),
+        tester
+            .widgetList<Text>(unavailableValues)
+            .map((value) => value.semanticsLabel),
+        everyElement('Unavailable'),
       );
       expect(tester.takeException(), isNull);
       semantics.dispose();

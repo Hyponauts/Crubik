@@ -703,6 +703,7 @@ class _SolveMetric extends StatelessWidget {
         Text(
           value,
           maxLines: 1,
+          semanticsLabel: value == '—' ? 'Unavailable' : null,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             fontFeatures: const [FontFeature.tabularFigures()],
             fontWeight: FontWeight.w600,

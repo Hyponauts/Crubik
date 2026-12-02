@@ -1602,6 +1602,7 @@ class _StatsGrid extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: Text(
                 value.$3,
+                semanticsLabel: value.$3 == '—' ? 'Unavailable' : null,
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
