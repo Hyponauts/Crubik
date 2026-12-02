@@ -33,7 +33,7 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | --- | --- |
 | Method / preset / Custom | A solving method defines ordered milestones. A preset supplies a built-in sequence; Custom selects and reorders supported milestones. Current Custom methods still end only when the cube is fully solved. |
 | Stage / step / milestone | A stage is the recorded interval ending at a configured cube-state milestone. Steps is the table showing these intervals. A milestone identifies an achieved state, not which algorithm the cuber used. |
-| Cross | Four first-layer edges solved and aligned with the side centers. Crubik currently compares the two opposite white/yellow Cross orientations, not all six possible Cross colors. |
+| Cross | Four first-layer edges solved and aligned with the side centers. Crubik currently evaluates only the U/D Cross faces: U is white and D is yellow in the model's fixed color scheme, regardless of how the cuber holds the cube. |
 | F2L | First Two Layers: solving the first-layer corners and middle-layer edges, commonly by pairing and inserting them. |
 | F2L pair / slot | A corner–edge pair belongs in one of four slots. Crubik's F2L 1–4 rows represent the first through fourth pair completed, not four fixed slot identities. |
 | First Layer (FL) / Second Layer (SL) | FL means the Cross and first-layer corners are solved. SL means the first two layers are complete. These are cumulative checks; SL is equivalent to completed F2L. |
@@ -65,7 +65,8 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Ao5 / Ao12 / Ao100 | Average of 5 / 12 / 100 consecutive attempts after discarding 1 / 1 / 5 results from each end. The mean uses 3 / 10 / 90 retained attempts. A full window is required for a history entry. |
 | DNF / DNS / unavailable | Did Not Finish / Did Not Start are outcomes ranked as worst for trimming. More than 1 DNF/DNS makes Ao5/Ao12 DNF; more than 5 makes Ao100 DNF. Unavailable timing or telemetry is missing evidence, not a zero or an automatic DNF. |
 | Last / Best | Last is the newest result, including DNF or unavailable. Best is the fastest valid result in that session. |
-| Ao stage breakdown / Ao100 comparison | An expanded Ao entry uses its time-trimmed members; stage data additionally requires the anchor's method and current, complete analysis. Each metric omits absent values separately. Comparison bars use up to the latest 100 session attempts with a 5%-per-end trim rounded to whole attempts; with fewer than 100 they are a recent comparison, not a saved full Ao100. |
+| Ao stage breakdown | An expanded Ao entry uses its time-trimmed members. Stage averages use current, complete analyses from the anchor's method and omit missing values per metric. |
+| Ao100 comparison bars | Use up to 100 of the session's latest attempts, not a window anchored to the viewed solve. Trim 5% from each end, rounded to whole attempts, then filter by method and available analysis. The viewed solve may contribute if it survives trimming and has data for that metric. This comparison is not a saved Ao100 result. |
 
 ## Evidence and compatibility
 
