@@ -159,16 +159,18 @@ void main() {
     }
   });
 
-  test('stage timing averages trim the newest 100 session analyses', () async {
+  test('stage timing averages respect the comparison window', () async {
     final repository = MemorySolveHistoryRepository();
     final createdAt = DateTime.utc(2026);
-    for (var index = 0; index <= 100; index++) {
+    for (var index = 0; index <= 101; index++) {
       final solve = SolveRecord(
         id: 'solve-$index',
         scramble: 'R U',
         elapsed: const Duration(seconds: 10),
         moveCount: 2,
         createdAt: createdAt.add(Duration(minutes: index)),
+        outcome: index == 100 ? SolveOutcome.dnf : SolveOutcome.completed,
+        isTimingReliable: index < 100,
       );
       await repository.add(solve);
       await repository.saveAnalysis(
@@ -208,6 +210,18 @@ void main() {
       const Duration(milliseconds: 51, microseconds: 500),
     );
     expect(cross.executionTime, const Duration(milliseconds: 103));
+
+    final recent = await controller.stageTimingAverages(
+      sessionId: defaultPracticeSessionId,
+      maximumSolveCount: 3,
+    );
+
+    final recentCross = recent[SolveStageKind.cross]!;
+    expect(recentCross.sampleCount, 2);
+    expect(
+      recentCross.recognitionTime,
+      const Duration(milliseconds: 99, microseconds: 500),
+    );
   });
 
   test('can be disposed while solve history is still loading', () async {
