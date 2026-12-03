@@ -1441,7 +1441,11 @@ void main() {
     expect(practice.currentMoves, [CubeMove.parse('R')]);
 
     await tester.tap(find.byKey(const Key('timer-toggle')));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('Abort solve?'), findsOneWidget);
+    expect(practice.phase, PracticePhase.solving);
+    await tester.tap(find.text('Discard').hitTestable());
+    await tester.pumpAndSettle();
     expect(practice.solves, isEmpty);
     expect(practice.phase, PracticePhase.needsSolvedCube);
     expect(

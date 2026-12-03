@@ -7,6 +7,7 @@ import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/practice_session.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
+import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
@@ -16,6 +17,77 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  test(
+    'explicit abort saves an eligible DNF and the partial recording',
+    () async {
+      var now = DateTime.utc(2026, 12, 3);
+      final clock = PracticeTestClock(wallTime: () => now);
+      final repository = MemorySolveHistoryRepository();
+      for (var index = 1; index <= 5; index++) {
+        await repository.add(
+          SolveRecord(
+            id: 'old-$index',
+            scramble: 'R',
+            elapsed: Duration(seconds: 10 + index),
+            moveCount: 0,
+            createdAt: now.subtract(Duration(minutes: 6 - index)),
+            outcome: index == 5 ? SolveOutcome.unknown : SolveOutcome.completed,
+            isTimingReliable: index < 5,
+          ),
+        );
+      }
+      final practice = createTestPracticeController(
+        repository: repository,
+        now: () => now,
+        clock: MonotonicSolveClock(clock),
+        monotonicClock: clock,
+        preInspectionDelay: Duration.zero,
+      );
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      expect(practice.averagesFor(SolveAverageKind.ao5), isEmpty);
+      expect(practice.lastTime, const Duration(seconds: 14));
+      _prepareConnectedCube(practice, now);
+      final scramble = practice.scramble.toString();
+      now = now.add(const Duration(seconds: 1));
+      practice.applyMove(
+        CubeMove.parse('R'),
+        fromSmartCube: true,
+        recovered: true,
+        hostTimestamp: clock.now,
+      );
+      final token = practice.activeSolveToken!;
+      now = now.add(const Duration(seconds: 4));
+
+      practice.abortSolve(token, saveAsDnf: true);
+      practice.abortSolve(token, saveAsDnf: true);
+      await practice.flushPersistence();
+
+      final dnf = practice.solves.first;
+      expect(practice.solves, hasLength(6));
+      expect(dnf.outcome, SolveOutcome.dnf);
+      expect(dnf.isTimingReliable, isFalse);
+      expect(dnf.elapsed, const Duration(seconds: 4));
+      expect(dnf.scramble, scramble);
+      expect(dnf.inputSource, SolveInputSource.smartCube);
+      expect(
+        (await repository.loadRecording(dnf.id))!.moves.single.move.notation,
+        'R',
+      );
+      final average = practice.averagesFor(SolveAverageKind.ao5).single;
+      expect(average.endSolveId, dnf.id);
+      expect(
+        practice.windowForAverage(average)!.excludedWorst.single.id,
+        dnf.id,
+      );
+      final exported = jsonDecode(await practice.exportJson()) as Map;
+      final exportedDnf = (exported['solves'] as List).first as Map;
+      expect(exportedDnf['outcome'], 'dnf');
+      expect(exportedDnf['elapsed_ms'], isNull);
+      expect(exportedDnf['recorded_elapsed_ms'], 4000);
+    },
+  );
+
   test(
     'reset rejects an active attempt and blocks starts while pending',
     () async {

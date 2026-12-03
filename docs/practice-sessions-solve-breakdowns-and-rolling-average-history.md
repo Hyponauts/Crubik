@@ -37,6 +37,8 @@ Open **Session Settings** from the header, select an existing session or create 
 
 Follow the scramble and start an attempt. At completion, **Solve Complete** shows the result and analysis tabs while the next scramble is prepared. The user can review the result, dismiss the card without deleting the solve, or delete the result after confirmation. The next attempt does not require closing the review first.
 
+During a timed solve, **Abort** offers **Cancel**, **Discard**, and **Save as DNF**. Cancel leaves the timer and recording running. Discard creates no history entry. Save as DNF retains the attempt, timer reading, and available evidence. If the cube finishes while the prompt is open, the completed result wins and the prompt closes. Cancelling readiness or inspection before timing starts does not create a result.
+
 ### Inspect or export session history
 
 Open **Analyze**, choose **Single** or an Ao tab, and expand an entry. In an Ao entry, use **Solves** to see included and trimmed attempts. Selecting a member opens its Single row; switching back restores the expanded Ao entry. A bright telemetry icon means that member contributed to the stage breakdown, and Info shows the number of contributors. Single shows separate indicators for recording presence and verified time. **Export Session** saves only the selected session. On Android it opens the system file picker; other platforms copy JSON to the clipboard.
@@ -214,7 +216,7 @@ Dart writes one solve at a time to a temporary JSON file in the cache directory 
 - **Legacy timestamp precision:** v8 makes ordering stable with exact timestamps and an ID tie-breaker. Subsecond precision already lost in older rows cannot be recovered.
 - **Pending deletion and export cleanup:** a deleted session is hidden immediately while its atomic database write is queued. If storage remains unavailable and the app exits before a retry succeeds, it can reappear on restart. Android export removes an incomplete destination on a best-effort basis; a provider that refuses deletion or a terminated process can leave a partial document.
 - **Analysis scope:** only the two opposite U/D Cross orientations are candidates. Recognition and regrip counts are telemetry-derived estimates. Custom describes full-solve segmentation, not an arbitrary partial-solve training target.
-- **Outcome controls:** the data model and average calculations support DNF and DNS; the UI does not yet provide general controls to assign penalties or edit outcomes. A recovery timeout records an interrupted attempt, not an automatic DNF.
+- **Outcome controls:** the user can save a timed abort as DNF, but there are no general controls to assign penalties, record DNS, or edit outcomes after an attempt. A recovery timeout records an interrupted attempt, not an automatic DNF.
 
 ### Possible future development: stage-range training sessions
 

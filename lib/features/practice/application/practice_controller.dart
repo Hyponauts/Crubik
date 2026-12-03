@@ -178,6 +178,7 @@ final class PracticeController extends ChangeNotifier {
   Duration? _inspectionDeadline;
   Duration? _inspectionElapsed;
   Duration? _solveStartedAt;
+  Object? _activeSolveToken;
   bool _isTimingReliable = true;
   SolveStartTrigger? _startTrigger;
   CubeMove? _lastAppliedMove;
@@ -269,6 +270,8 @@ final class PracticeController extends ChangeNotifier {
   PracticeInputMode get inputMode => _inputMode;
   Duration get elapsed => _clock.elapsed;
   bool get attemptInProgress => _phase.isAttemptInProgress;
+  Object? get activeSolveToken =>
+      _phase == PracticePhase.solving ? _activeSolveToken : null;
   bool get isResettingCubeState => _isResettingCubeState;
   bool get canChangeScramble =>
       hasScramble &&
@@ -961,6 +964,26 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Confirms an abort only for the solve that opened the prompt. Live input
+  /// may have completed that solve or already started another one.
+  void abortSolve(Object token, {required bool saveAsDnf}) {
+    if (!identical(activeSolveToken, token)) return;
+    if (!saveAsDnf) {
+      abortAttempt();
+      return;
+    }
+
+    _completeSolve(
+      inputSource: _attemptInputMode == PracticeInputMode.smartCube
+          ? SolveInputSource.smartCube
+          : _currentMoves.isEmpty
+          ? SolveInputSource.manual
+          : SolveInputSource.manualMoves,
+      completedAtHostTimestamp: _monotonicClock.now,
+      outcome: SolveOutcome.dnf,
+    );
+  }
+
   void abortAttempt() {
     if (!attemptInProgress) return;
     final attemptInputMode = _attemptInputMode;
@@ -1025,8 +1048,9 @@ final class PracticeController extends ChangeNotifier {
           );
     if (analysis != null) {
       _analyses[solve.id] = analysis;
-      if (analysis.isComplete)
+      if (analysis.isComplete) {
         solve = solve.copyWith(moveCount: analysis.moveCount);
+      }
     }
     _history.add(solve, recording: recording, analysis: analysis);
     _pendingSolveReview = solve;
@@ -1133,6 +1157,7 @@ final class PracticeController extends ChangeNotifier {
       _startTrigger = SolveStartTrigger.firstMove;
     }
     _solveStartedAt = solveStartedAt;
+    _activeSolveToken = Object();
     _clock.startAt(solveStartedAt);
     _phase = PracticePhase.solving;
     if (_attemptInputMode == PracticeInputMode.smartCube) {
@@ -1298,6 +1323,7 @@ final class PracticeController extends ChangeNotifier {
     _inspectionElapsed = null;
     _startTrigger = null;
     _solveStartedAt = null;
+    _activeSolveToken = null;
     _isTimingReliable = true;
     _attemptInputMode = null;
     _attemptSession = null;

@@ -12,6 +12,71 @@ bool showsPracticeAccessory(PracticeController practice) =>
     (practice.inputMode == PracticeInputMode.demo &&
         practice.phase == PracticePhase.manualReady);
 
+void handlePracticeTimerAction(
+  BuildContext context,
+  PracticeController practice,
+) {
+  if (!practice.primaryActionEnabled) return;
+  if (practice.phase == PracticePhase.solving &&
+      PracticePhasePresentation.attemptAborts(practice)) {
+    requestSolveAbort(context, practice);
+  } else {
+    practice.toggleTimer();
+  }
+}
+
+enum _AbortChoice { discard, saveAsDnf }
+
+Future<void> requestSolveAbort(
+  BuildContext context,
+  PracticeController practice,
+) async {
+  final token = practice.activeSolveToken;
+  if (token == null || ModalRoute.isCurrentOf(context) != true) return;
+
+  final choice = await showDialog<_AbortChoice>(
+    context: context,
+    builder: (context) => ListenableBuilder(
+      listenable: practice,
+      builder: (context, _) {
+        final stillActive = identical(practice.activeSolveToken, token);
+        if (!stillActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
+              Navigator.pop(context);
+            }
+          });
+        }
+        return AlertDialog(
+          title: const Text('Abort solve?'),
+          content: const Text('Discard this attempt or save it as DNF.'),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: stillActive
+                  ? () => Navigator.pop(context, _AbortChoice.discard)
+                  : null,
+              child: const Text('Discard'),
+            ),
+            FilledButton(
+              onPressed: stillActive
+                  ? () => Navigator.pop(context, _AbortChoice.saveAsDnf)
+                  : null,
+              child: const Text('Save as DNF'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  if (!context.mounted || choice == null) return;
+  practice.abortSolve(token, saveAsDnf: choice == _AbortChoice.saveAsDnf);
+}
+
 class PracticeAccessoryPanel extends StatelessWidget {
   const PracticeAccessoryPanel({
     required this.practice,
@@ -120,7 +185,24 @@ class PracticeAttemptActionBar extends StatelessWidget {
     return SizedBox(
       key: const Key('focus-action-bar'),
       width: double.infinity,
-      child: primary,
+      child:
+          practice.phase == PracticePhase.solving &&
+              !PracticePhasePresentation.attemptAborts(practice)
+          ? Row(
+              children: [
+                Expanded(child: primary),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  key: const Key('abort-solve'),
+                  onPressed: () => requestSolveAbort(context, practice),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                  ),
+                  child: const Text('ABORT'),
+                ),
+              ],
+            )
+          : primary,
     );
   }
 }
@@ -179,7 +261,9 @@ class _PrimaryActionButton extends StatelessWidget {
     final aborting = PracticePhasePresentation.attemptAborts(practice);
     return FilledButton.icon(
       key: const Key('timer-toggle'),
-      onPressed: practice.primaryActionEnabled ? practice.toggleTimer : null,
+      onPressed: practice.primaryActionEnabled
+          ? () => handlePracticeTimerAction(context, practice)
+          : null,
       style: FilledButton.styleFrom(
         backgroundColor: aborting
             ? CrubikColors.danger

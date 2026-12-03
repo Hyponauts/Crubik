@@ -7,17 +7,114 @@ import 'package:crubik/features/cube/domain/cube_model.dart';
 import 'package:crubik/features/cube/domain/cube_connection_diagnostics.dart';
 import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
+import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  for (final (viewport, saveAsDnf) in [
+    (const Size(320, 568), false),
+    (const Size(1200, 800), true),
+  ]) {
+    testWidgets('Abort can cancel or confirm on $viewport', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewport;
+      addTearDown(tester.view.reset);
+      final clock = PracticeTestClock();
+      final practice = createTestPracticeController(
+        clock: clock,
+        monotonicClock: clock,
+        preInspectionDelay: Duration.zero,
+        inspectionDuration: Duration.zero,
+      )..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('timer-toggle')));
+      await tester.pumpAndSettle();
+      final abort = find.byKey(const Key('abort-solve'));
+      await tester.tap(abort.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Abort solve?'), findsOneWidget);
+
+      clock.value = const Duration(seconds: 5);
+      await tester.tap(find.text('Cancel').hitTestable());
+      await tester.pumpAndSettle();
+      expect(practice.phase, PracticePhase.solving);
+      expect(practice.elapsed, const Duration(seconds: 5));
+      expect(practice.solves, isEmpty);
+
+      await tester.tap(abort.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text(saveAsDnf ? 'Save as DNF' : 'Discard').hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Abort solve?'), findsNothing);
+      expect(practice.attemptInProgress, isFalse);
+      if (saveAsDnf) {
+        expect(practice.solves.single.outcome, SolveOutcome.dnf);
+        expect(practice.solves.single.elapsed, const Duration(seconds: 5));
+      } else {
+        expect(practice.solves, isEmpty);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('smart solve can finish while the Abort dialog is open', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final practice = PracticeController(
+      nextScramble: () => CubeScramble.parse('R U'),
+      preInspectionDelay: Duration.zero,
+    );
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+    practice.activateSmartCubeInput();
+    practice.syncCubeState(CubeState.solved());
+    for (final move in practice.scramble.moves) {
+      practice.applyMove(move, fromSmartCube: true);
+    }
+    practice.applyMove(CubeMove.parse("U'"), fromSmartCube: true);
+    await tester.pumpAndSettle();
+    final token = practice.activeSolveToken!;
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(find.text('Abort solve?'), findsOneWidget);
+    expect(practice.phase, PracticePhase.solving);
+
+    practice.applyMove(CubeMove.parse("R'"), fromSmartCube: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Abort solve?'), findsNothing);
+    practice.abortSolve(token, saveAsDnf: true);
+    expect(practice.solves.single.outcome, SolveOutcome.completed);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final size in [const Size(568, 320), const Size(360, 640)]) {
     testWidgets('review charts fit a constrained viewport $size', (
       tester,
