@@ -21,6 +21,7 @@ String formatSolveResult(SolveRecord solve, {String unavailableLabel = '—'}) =
     switch (solve.outcome) {
       SolveOutcome.dnf => 'DNF',
       SolveOutcome.dns => 'DNS',
+      SolveOutcome.unknown => 'Unknown outcome',
       SolveOutcome.completed when solve.isTimingReliable =>
         formatPracticeDuration(solve.elapsed),
       _ => unavailableLabel,

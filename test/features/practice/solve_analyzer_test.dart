@@ -66,7 +66,7 @@ void main() {
         const Duration(milliseconds: 200),
       );
       expect(analysis.moveCount, 4);
-      expect(solve.withMoveCount(analysis.moveCount).moveCount, 4);
+      expect(solve.copyWith(moveCount: analysis.moveCount).moveCount, 4);
     });
   }
 

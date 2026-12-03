@@ -451,7 +451,8 @@ void main() {
         jsonDecode(await history.exportJson()) as Map<String, Object?>;
     final exportedSolve =
         (export['solves']! as List<Object?>).single as Map<String, Object?>;
-    expect(export['version'], 5);
+    expect(export['version'], 6);
+    expect((await repository.load()).single.hasRecording, isTrue);
     expect(exportedSolve['recording'], recording.toJson());
   });
 
@@ -657,7 +658,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6, 7]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7, 8]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -677,11 +678,14 @@ void main() {
       final outcomeColumn = version >= 6
           ? ", outcome TEXT NOT NULL DEFAULT 'completed'"
           : '';
+      final microsecondsColumn = version >= 8
+          ? ', created_at_microseconds INTEGER NOT NULL DEFAULT 0'
+          : '';
       legacy.execute("""
         CREATE TABLE solve_entries (
           id TEXT NOT NULL PRIMARY KEY, scramble TEXT NOT NULL, elapsed_ms INTEGER NOT NULL,
           move_count INTEGER NOT NULL, created_at INTEGER NOT NULL, input_source TEXT NOT NULL
-          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn
+          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn $microsecondsColumn
         )
       """);
       legacy.execute(
@@ -735,6 +739,11 @@ void main() {
       if (version >= 7) {
         legacy.execute(
           'CREATE INDEX solve_averages_end_solve_id ON solve_averages (end_solve_id)',
+        );
+      }
+      if (version == 8) {
+        legacy.execute(
+          'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
         );
       }
       if (version >= 2) {
@@ -794,7 +803,7 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 8);
+      expect(database.schemaVersion, 9);
       expect(restored.createdAt, DateTime.utc(2025));
       expect(await repository.loadAverages(), isEmpty);
       expect(restored.id, 'legacy-solve');

@@ -22,7 +22,21 @@ enum SolveStartTrigger {
   }
 }
 
-enum SolveOutcome { completed, dnf, dns }
+enum SolveOutcome {
+  completed,
+  dnf,
+  dns,
+  unknown;
+
+  bool get isFailure => this == dnf || this == dns;
+
+  static SolveOutcome fromSerializedValue(String? value) => value == null
+      ? completed
+      : values.firstWhere(
+          (outcome) => outcome.name == value,
+          orElse: () => unknown,
+        );
+}
 
 /// The normalized source that completed a solve.
 ///
@@ -78,6 +92,7 @@ final class SolveRecord {
     this.inspectionElapsed,
     this.startTrigger,
     this.isTimingReliable = true,
+    this.hasRecording = false,
     this.outcome = SolveOutcome.completed,
     this.sessionId = defaultPracticeSessionId,
     this.sessionName = 'SpeedSolving',
@@ -87,7 +102,7 @@ final class SolveRecord {
   final String id;
   final String scramble;
 
-  /// The host timer reading; meaningful only when [isTimingReliable] is true.
+  /// The observed elapsed time, which may end at an abort or interruption.
   final Duration elapsed;
 
   /// Face-turn count for new solves; older saved summaries retain their count.
@@ -102,18 +117,26 @@ final class SolveRecord {
 
   /// False when recovery or a state report leaves a solve boundary unobserved.
   final bool isTimingReliable;
+  final bool hasRecording;
   final SolveOutcome outcome;
 
-  SolveRecord withMoveCount(int count) => SolveRecord(
+  bool get hasVerifiedTime =>
+      outcome == SolveOutcome.completed && isTimingReliable;
+
+  /// A confirmed failure occupies a window slot regardless of timing evidence.
+  bool get isAverageEligible => hasVerifiedTime || outcome.isFailure;
+
+  SolveRecord copyWith({int? moveCount, bool? hasRecording}) => SolveRecord(
     id: id,
     scramble: scramble,
     elapsed: elapsed,
-    moveCount: count,
+    moveCount: moveCount ?? this.moveCount,
     createdAt: createdAt,
     inputSource: inputSource,
     inspectionElapsed: inspectionElapsed,
     startTrigger: startTrigger,
     isTimingReliable: isTimingReliable,
+    hasRecording: hasRecording ?? this.hasRecording,
     outcome: outcome,
     sessionId: sessionId,
     sessionName: sessionName,
@@ -130,10 +153,7 @@ final class SolveRecord {
       hasMoveMetrics ? turnCountFor(analysis) : null;
 
   double? turnsPerSecondFor(SolveAnalysis? analysis) =>
-      !hasMoveMetrics ||
-          outcome != SolveOutcome.completed ||
-          !isTimingReliable ||
-          elapsed.inMilliseconds == 0
+      !hasMoveMetrics || !hasVerifiedTime || elapsed.inMilliseconds == 0
       ? null
       : turnCountFor(analysis) / (elapsed.inMilliseconds / 1000);
 
@@ -145,9 +165,8 @@ final class SolveRecord {
   Map<String, Object?> toJson() => {
     'id': id,
     'scramble': scramble,
-    'elapsed_ms': outcome == SolveOutcome.completed && isTimingReliable
-        ? elapsed.inMilliseconds
-        : null,
+    'elapsed_ms': hasVerifiedTime ? elapsed.inMilliseconds : null,
+    'recorded_elapsed_ms': elapsed.inMilliseconds,
     'timing_reliable': isTimingReliable,
     'outcome': outcome.name,
     'move_count': moveCount,
@@ -163,13 +182,16 @@ final class SolveRecord {
   factory SolveRecord.fromJson(Map<String, Object?> json) => SolveRecord(
     id: json['id']! as String,
     scramble: json['scramble']! as String,
-    elapsed: Duration(milliseconds: (json['elapsed_ms'] as int?) ?? 0),
+    elapsed: Duration(
+      milliseconds:
+          (json['recorded_elapsed_ms'] as int?) ??
+          (json['elapsed_ms'] as int?) ??
+          0,
+    ),
     isTimingReliable:
         (json['timing_reliable'] as bool?) ?? json['elapsed_ms'] != null,
-    outcome: SolveOutcome.values.firstWhere(
-      (value) => value.name == json['outcome'],
-      orElse: () => SolveOutcome.completed,
-    ),
+    outcome: SolveOutcome.fromSerializedValue(json['outcome'] as String?),
+    hasRecording: json['recording'] is Map,
     moveCount: json['move_count']! as int,
     createdAt: DateTime.parse(json['created_at']! as String),
     inputSource: SolveInputSource.fromSerializedValue(
@@ -328,7 +350,7 @@ final class MemorySolveHistoryRepository
   @override
   Future<void> add(SolveRecord solve, {SolveRecording? recording}) async {
     _solves.removeWhere((stored) => stored.id == solve.id);
-    _solves.add(solve);
+    _solves.add(solve.copyWith(hasRecording: recording != null));
     if (recording == null) {
       _recordingsBySolveId.remove(solve.id);
     } else {

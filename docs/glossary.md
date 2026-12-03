@@ -84,19 +84,19 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Total time | In the Steps table, the cumulative time on the host clock from solve start to the end of that stage. |
 | TPS | Turns per second. Stage TPS uses the full step duration, including recognition; whole-solve TPS uses reliable elapsed solve time. Aggregate TPS is a mean of available individual TPS values, not total turns divided by total duration. |
 | Regrip | A change of hand grip in cubing. Crubik estimates distinct whole-cube orientation-change episodes, not actual hand contacts; a grip change with no sensed rotation cannot be counted. Without usable orientation telemetry this value is unavailable, not zero. |
-| Rolling average | An average over consecutive attempts in one session. A full window is required for a history entry. |
+| Rolling average | An average over consecutive eligible attempts in one session (verified finishing time, DNF, or DNS). A full window is required for a history entry. |
 | Anchor | The newest attempt in a rolling-average window. |
 | Trimming | Dropping the best and worst results by whole-solve result before computing the mean. Individual stage metrics are not trimmed independently. |
-| Ao5 | Average of five consecutive attempts, dropping one result from each end and averaging the remaining three. |
-| Ao12 | Average of twelve consecutive attempts, dropping one result from each end and averaging the remaining ten. |
-| Ao100 | Average of one hundred consecutive attempts, dropping five results from each end and averaging the remaining ninety. |
-| Did Not Finish (DNF) | The result of an unfinished or disqualified attempt. Crubik currently also records a GAN Gen3/Gen4 recovery timeout during an active solve as DNF (see [#66](https://github.com/Hyponauts/Crubik/issues/66)). DNF and DNS rank as worst during trimming. More than one such result makes Ao5 or Ao12 DNF; more than five makes Ao100 DNF. |
+| Ao5 | Average of five consecutive eligible attempts, dropping one result from each end and averaging the remaining three. |
+| Ao12 | Average of twelve consecutive eligible attempts, dropping one result from each end and averaging the remaining ten. |
+| Ao100 | Average of one hundred consecutive eligible attempts, dropping five results from each end and averaging the remaining ninety. |
+| Did Not Finish (DNF) | The result of an unfinished or disqualified attempt. Loss of telemetry does not establish a DNF. DNF and DNS rank as worst during trimming. More than one such result makes Ao5 or Ao12 DNF; more than five makes Ao100 DNF. |
 | Did Not Start (DNS) | A result for an attempt that did not start. It is treated like DNF when computing rolling averages. |
-| Unavailable | Missing or unreliable timing or telemetry, not a zero. A completed attempt with unreliable timing makes any Ao window containing it unavailable, even if it would be trimmed, unless the window already has enough DNF/DNS results to be DNF. |
-| Last | The newest result in the session for the given statistic, even if it is DNF or unavailable. |
+| Unavailable | Missing or unreliable timing or telemetry, not a zero. An unverified solve time does not occupy an Ao slot. A verified time can count even when stage analysis is unavailable. |
+| Last | The newest eligible result in the session for the given statistic, including a confirmed DNF or DNS. |
 | Best | The fastest valid result in the session for the given statistic. |
 | Ao stage breakdown | An expanded Ao entry uses its time-trimmed members. Stage averages use current, complete analyses from the anchor's method and omit missing values per metric. |
-| Ao100 comparison bars | Use up to 100 of the session's latest attempts, not a window anchored to the viewed solve. Trim 5% from each end, rounded to whole attempts, then filter by method and available analysis. The viewed solve may contribute if it survives trimming and has data for that metric. This comparison is not a saved Ao100 result. |
+| Ao100 comparison bars | Use up to 100 of the session's latest Ao-eligible attempts, not a window anchored to the viewed solve. Trim 5% from each end, rounded to whole attempts, then filter by method and available analysis. The viewed solve may contribute if it survives trimming and has data for that metric. This comparison is not a saved Ao100 result. |
 
 ## Evidence and compatibility
 

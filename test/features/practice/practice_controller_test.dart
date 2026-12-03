@@ -500,7 +500,7 @@ void main() {
   });
 
   test(
-    'exports version 5 solve history while retaining manual metadata',
+    'exports version 6 solve history while retaining manual metadata',
     () async {
       final exportedAt = DateTime.utc(2026, 1, 1, 12);
       final clock = PracticeTestClock(wallTime: () => exportedAt);
@@ -523,7 +523,7 @@ void main() {
       final solve = solves.single! as Map<String, Object?>;
 
       expect(payload['format'], 'crubik-solve-history');
-      expect(payload['version'], 5);
+      expect(payload['version'], 6);
       expect(solve['elapsed_ms'], 12345);
       expect(solve['move_count'], 1);
       expect(solve['input_source'], 'manual');
@@ -964,12 +964,12 @@ void main() {
   });
 
   test(
-    'only unresolved telemetry recovery times out an active solve as DNF',
-    () {
+    'a recovery timeout saves an interrupted attempt without inventing a DNF',
+    () async {
       final now = DateTime.utc(2026);
       final clock = PracticeTestClock(wallTime: () => now);
       final controller = createTestPracticeController(
-        clock: clock,
+        clock: MonotonicSolveClock(clock),
         now: () => now,
         preInspectionDelay: Duration.zero,
         scrambleGenerator: TestScrambleGenerator(random: Random(7)),
@@ -1000,8 +1000,18 @@ void main() {
           hostTimestamp: const Duration(minutes: 2, seconds: 1),
         ),
       );
-      expect(controller.solves.single.outcome, SolveOutcome.dnf);
-      expect(controller.pendingSolveReview?.outcome, SolveOutcome.dnf);
+      final solve = controller.solves.single;
+      expect(solve.outcome, SolveOutcome.unknown);
+      expect(solve.isTimingReliable, isFalse);
+      expect(solve.isAverageEligible, isFalse);
+      expect(solve.hasRecording, isTrue);
+      expect(controller.pendingSolveReview?.outcome, SolveOutcome.unknown);
+      final export = jsonDecode(await controller.exportJson()) as Map;
+      final recorded = (export['solves'] as List).single as Map;
+      expect(recorded['elapsed_ms'], isNull);
+      expect(recorded['recorded_elapsed_ms'], 120000);
+      expect(recorded['outcome'], 'unknown');
+      expect(recorded['recording'], isNotNull);
     },
   );
 

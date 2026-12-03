@@ -16,6 +16,7 @@ import 'widgets/practice_panel.dart';
 import 'widgets/practice_formatters.dart';
 import 'widgets/solve_analysis_panel.dart';
 import 'widgets/session_settings.dart';
+import 'widgets/solve_evidence_icon.dart';
 
 class SessionsView extends StatefulWidget {
   const SessionsView({required this.practice, this.mobile = false, super.key});
@@ -666,6 +667,34 @@ class _SolveRow extends StatelessWidget {
               label: 'TPS',
               value:
                   solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? '—',
+            ),
+            const SizedBox(width: 4),
+            Column(
+              children: [
+                SolveEvidenceIcon(
+                  key: Key('single-telemetry-${solve.id}'),
+                  icon: solve.hasRecording ? Icons.sensors : Icons.sensors_off,
+                  label: solve.hasRecording
+                      ? 'Telemetry recorded'
+                      : 'No telemetry recorded',
+                  highlighted: solve.hasRecording,
+                ),
+                const SizedBox(height: 4),
+                SolveEvidenceIcon(
+                  key: Key('single-timing-${solve.id}'),
+                  icon: solve.hasVerifiedTime
+                      ? Icons.timer_outlined
+                      : solve.outcome.isFailure
+                      ? Icons.timer_off_outlined
+                      : Icons.warning_amber_rounded,
+                  label: solve.hasVerifiedTime
+                      ? 'Verified solve time'
+                      : solve.outcome.isFailure
+                      ? 'No finishing time for this result'
+                      : 'Unverified solve time',
+                  highlighted: solve.hasVerifiedTime,
+                ),
+              ],
             ),
             const SizedBox(width: 4),
             IconButton(

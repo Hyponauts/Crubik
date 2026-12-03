@@ -232,10 +232,17 @@ final class PracticeController extends ChangeNotifier {
       for (var index = 0; index < window.includedSolves.length; index++)
         window.includedSolves[index].id: analyses[index],
     };
+    final telemetryContributors = {
+      for (final solve in sameMethodSolves)
+        if (analysesById[solve.id] case final analysis?
+            when analysis.isComplete && !analysis.isOutdated)
+          solve.id: analysis,
+    };
     return SolveAverageDetails(
       eligibleSolveCount: sameMethodSolves.length,
+      telemetryContributorIds: telemetryContributors.keys.toSet(),
       stages: SolveStatistics.averageStages(
-        sameMethodSolves.map((solve) => analysesById[solve.id]),
+        telemetryContributors.values,
         order: anchor.method.stages,
       ),
       metrics: SolveStatistics.averageMetrics(
@@ -249,6 +256,12 @@ final class PracticeController extends ChangeNotifier {
   List<SolveRecord> get solves => List.unmodifiable(
     _history.records.where((solve) => solve.sessionId == _selectedSessionId),
   );
+  SolveRecord? get lastEligibleSolve => _history.records
+      .where(
+        (solve) =>
+            solve.sessionId == _selectedSessionId && solve.isAverageEligible,
+      )
+      .firstOrNull;
   List<PracticeSession> get sessions => List.unmodifiable(_sessions);
   PracticeSession get selectedSession =>
       _sessions.firstWhere((session) => session.id == _selectedSessionId);
@@ -379,13 +392,8 @@ final class PracticeController extends ChangeNotifier {
   bool get hasSolves => solves.isNotEmpty;
 
   Duration? get lastTime {
-    final solve = solves.firstOrNull;
-    if (solve == null ||
-        solve.outcome != SolveOutcome.completed ||
-        !solve.isTimingReliable) {
-      return null;
-    }
-    return solve.elapsed;
+    final solve = lastEligibleSolve;
+    return solve != null && solve.hasVerifiedTime ? solve.elapsed : null;
   }
 
   Duration? get bestTime => _bestTime(solves);
@@ -442,12 +450,14 @@ final class PracticeController extends ChangeNotifier {
   }) async {
     assert(maximumSolveCount > 0);
     final recentSolves = _history.records
-        .where((solve) => solve.sessionId == sessionId)
+        .where(
+          (solve) => solve.sessionId == sessionId && solve.isAverageEligible,
+        )
         .take(maximumSolveCount)
         .toList();
     final included = maximumSolveCount == SolveAverageKind.ao100.windowSize
         ? SolveAverageWindow.comparisonSolves(recentSolves)
-        : recentSolves;
+        : recentSolves.where((solve) => solve.hasVerifiedTime);
     final comparable = method == null
         ? included
         : included.where(
@@ -691,7 +701,7 @@ final class PracticeController extends ChangeNotifier {
             _completeSolve(
               inputSource: SolveInputSource.smartCube,
               completedAtHostTimestamp: event.hostTimestamp,
-              outcome: SolveOutcome.dnf,
+              outcome: SolveOutcome.unknown,
             );
           }
         } else if (_phase == PracticePhase.inspectionDelay ||
@@ -989,6 +999,7 @@ final class PracticeController extends ChangeNotifier {
 
     final createdAt = _now();
     final session = _attemptSession ?? selectedSession;
+    final recording = _recordingBuilder.finish();
     var solve = SolveRecord(
       id: createdAt.microsecondsSinceEpoch.toString(),
       scramble: _scramble!.toString(),
@@ -999,12 +1010,12 @@ final class PracticeController extends ChangeNotifier {
       inspectionElapsed: _inspectionElapsed,
       startTrigger: _startTrigger,
       isTimingReliable: _isTimingReliable,
+      hasRecording: recording != null,
       outcome: outcome,
       sessionId: session.id,
       sessionName: session.name,
       method: session.method,
     );
-    final recording = _recordingBuilder.finish();
     final analysis = recording == null
         ? null
         : _analyzer.analyze(
@@ -1014,7 +1025,8 @@ final class PracticeController extends ChangeNotifier {
           );
     if (analysis != null) {
       _analyses[solve.id] = analysis;
-      if (analysis.isComplete) solve = solve.withMoveCount(analysis.moveCount);
+      if (analysis.isComplete)
+        solve = solve.copyWith(moveCount: analysis.moveCount);
     }
     _history.add(solve, recording: recording, analysis: analysis);
     _pendingSolveReview = solve;
@@ -1370,12 +1382,7 @@ final class PracticeController extends ChangeNotifier {
 }
 
 Duration? _bestTime(List<SolveRecord> solves) {
-  final reliable = solves
-      .where(
-        (solve) =>
-            solve.outcome == SolveOutcome.completed && solve.isTimingReliable,
-      )
-      .toList();
+  final reliable = solves.where((solve) => solve.hasVerifiedTime).toList();
   if (reliable.isEmpty) return null;
   return reliable
       .map((solve) => solve.elapsed)
@@ -1383,12 +1390,7 @@ Duration? _bestTime(List<SolveRecord> solves) {
 }
 
 Duration? _meanTime(List<SolveRecord> solves) {
-  final reliable = solves
-      .where(
-        (solve) =>
-            solve.outcome == SolveOutcome.completed && solve.isTimingReliable,
-      )
-      .toList();
+  final reliable = solves.where((solve) => solve.hasVerifiedTime).toList();
   if (reliable.isEmpty) return null;
   final microseconds = reliable.fold<int>(
     0,

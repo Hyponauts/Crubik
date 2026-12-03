@@ -135,6 +135,8 @@ void main() {
         matching: find.text('—'),
       );
       expect(unavailableValues, findsNWidgets(2));
+      expect(find.byTooltip('No telemetry recorded'), findsOneWidget);
+      expect(find.byTooltip('Verified solve time'), findsOneWidget);
       expect(
         tester
             .widgetList<Text>(unavailableValues)
@@ -579,7 +581,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
-    final repository = await _repositoryWithAnalysedSolves();
+    final repository = await _repositoryWithAnalysedSolves(
+      withoutAnalysis: {3},
+    );
     final practice = createTestPracticeController(repository: repository)
       ..activateDemoInput();
     final connection = CubeConnectionController(gateway: _SilentGateway());
@@ -605,6 +609,19 @@ void main() {
     expect(find.byKey(const Key('average-member-solves')), findsOneWidget);
     expect(find.text('BEST OUT'), findsOneWidget);
     expect(find.text('WORST OUT'), findsOneWidget);
+    expect(
+      find.byTooltip('Telemetry used in stage averages'),
+      findsNWidgets(2),
+    );
+    expect(find.byTooltip('No telemetry recorded'), findsNWidgets(3));
+    await tester.tap(find.descendant(of: detail, matching: find.text('INFO')));
+    await tester.pumpAndSettle();
+    expect(find.text('STAGE DATA FROM'), findsOneWidget);
+    expect(find.text('2 SOLVES'), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: detail, matching: find.text('SOLVES')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('average-member-average-solve-1')));
     await tester.pumpAndSettle();
 
@@ -1161,6 +1178,7 @@ final class _SilentGateway implements CubeConnectionGateway {
 Future<MemorySolveHistoryRepository> _repositoryWithAnalysedSolves({
   int count = 5,
   bool varyingRecognition = false,
+  Set<int> withoutAnalysis = const {},
 }) async {
   final repository = MemorySolveHistoryRepository();
   final method = SolveMethodConfig.preset(SolveMethodPreset.cfop);
@@ -1174,6 +1192,7 @@ Future<MemorySolveHistoryRepository> _repositoryWithAnalysedSolves({
       method: method,
     );
     await repository.add(solve);
+    if (withoutAnalysis.contains(index)) continue;
     await repository.saveAnalysis(
       solve.id,
       SolveAnalysis(

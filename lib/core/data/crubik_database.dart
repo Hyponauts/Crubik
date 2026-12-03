@@ -135,7 +135,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -175,7 +175,9 @@ final class CrubikDatabase extends _$CrubikDatabase {
         await customStatement(
           'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
         );
-        // Older second-precision ordering could disagree with cached windows.
+      }
+      if (from < 9) {
+        // The window membership rules now exclude attempts without verified times.
         await delete(solveAverages).go();
       }
       // Drift stamps the version after onUpgrade. Commit it with the schema
@@ -368,23 +370,33 @@ final class DriftSolveHistoryRepository
 
   @override
   Future<List<SolveRecord>> load() async {
-    final query = _database.select(_database.solveEntries)
-      ..orderBy([
-        (entry) => OrderingTerm.desc(entry.createdAtMicroseconds),
-        (entry) => OrderingTerm.desc(entry.id),
-      ]);
+    final entries = _database.solveEntries;
+    final recordings = _database.solveRecordings;
+    final hasRecording = recordings.solveId.isNotNull();
+    final query =
+        _database.select(entries).join([
+            leftOuterJoin(
+              recordings,
+              recordings.solveId.equalsExp(entries.id),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([hasRecording])
+          ..orderBy([
+            OrderingTerm.desc(entries.createdAtMicroseconds),
+            OrderingTerm.desc(entries.id),
+          ]);
     final rows = await query.get();
     return rows
-        .map(
-          (row) => SolveRecord(
+        .map((result) {
+          final row = result.readTable(entries);
+          return SolveRecord(
             id: row.id,
             scramble: row.scramble,
             elapsed: Duration(milliseconds: row.elapsedMs),
             isTimingReliable: row.timingReliable,
-            outcome: SolveOutcome.values.firstWhere(
-              (value) => value.name == row.outcome,
-              orElse: () => SolveOutcome.completed,
-            ),
+            outcome: SolveOutcome.fromSerializedValue(row.outcome),
+            hasRecording: result.read(hasRecording) ?? false,
             moveCount: row.moveCount,
             createdAt: DateTime.fromMicrosecondsSinceEpoch(
               row.createdAtMicroseconds,
@@ -400,8 +412,8 @@ final class DriftSolveHistoryRepository
             sessionId: row.sessionId,
             sessionName: row.sessionName,
             method: _decodeMethod(row.methodJson),
-          ),
-        )
+          );
+        })
         .toList(growable: false);
   }
 

@@ -12,6 +12,7 @@ import '../../domain/solve_method.dart';
 import '../../domain/solve_record.dart';
 import 'practice_formatters.dart';
 import 'practice_panel.dart';
+import 'solve_evidence_icon.dart';
 
 const _recognitionColor = Color(0xFFC0AAEC);
 const _executionColor = Color(0xFF62C7D4);
@@ -334,6 +335,8 @@ class _AverageAnalysisPanelState extends State<AverageAnalysisPanel> {
                   _AverageSolves(
                     window: widget.practice.windowForAverage(widget.average),
                     sessionSolves: widget.practice.solves,
+                    telemetryContributorIds:
+                        details?.telemetryContributorIds ?? const {},
                     onOpenSolve: widget.onOpenSolve,
                   ),
                   _AverageInfo(details: details, average: widget.average),
@@ -351,11 +354,13 @@ class _AverageSolves extends StatelessWidget {
   const _AverageSolves({
     required this.window,
     required this.sessionSolves,
+    required this.telemetryContributorIds,
     required this.onOpenSolve,
   });
 
   final SolveAverageWindow? window;
   final List<SolveRecord> sessionSolves;
+  final Set<String> telemetryContributorIds;
   final ValueChanged<String> onOpenSolve;
 
   @override
@@ -372,6 +377,7 @@ class _AverageSolves extends StatelessWidget {
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final solve = window.solves[index];
+        final contributesTelemetry = telemetryContributorIds.contains(solve.id);
         final isBest = bestIds.contains(solve.id);
         final isWorst = worstIds.contains(solve.id);
         final position =
@@ -402,6 +408,21 @@ class _AverageSolves extends StatelessWidget {
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ),
+                SolveEvidenceIcon(
+                  key: Key('average-telemetry-${solve.id}'),
+                  icon: contributesTelemetry
+                      ? Icons.sensors
+                      : solve.hasRecording
+                      ? Icons.sensors_outlined
+                      : Icons.sensors_off,
+                  label: contributesTelemetry
+                      ? 'Telemetry used in stage averages'
+                      : solve.hasRecording
+                      ? 'Telemetry recorded, not used in stage averages'
+                      : 'No telemetry recorded',
+                  highlighted: contributesTelemetry,
+                ),
+                const SizedBox(width: 6),
                 if (status != null) ...[
                   Text(
                     status,
@@ -602,6 +623,10 @@ class _AverageInfo extends StatelessWidget {
         'SAME METHOD',
         details == null ? '—' : '${details!.eligibleSolveCount} SOLVES',
       ),
+      _AverageInfoRow(
+        'STAGE DATA FROM',
+        '${details?.telemetryContributorIds.length ?? 0} SOLVES',
+      ),
       _AverageInfoRow('LAST SOLVE', formatSolveDateTime(average.createdAt)),
     ],
   );
@@ -633,11 +658,16 @@ class _SolveSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final title = switch (solve.outcome) {
+      SolveOutcome.completed => 'Solve complete',
+      SolveOutcome.unknown => 'Attempt interrupted',
+      _ => 'Attempt ended',
+    };
     return Semantics(
       liveRegion: !historical,
       label: historical
           ? 'Solve from ${formatSolveDateTime(solve.createdAt)}'
-          : 'Solve complete. Time ${formatSolveResult(solve, unavailableLabel: 'unavailable')}. '
+          : '$title. Time ${formatSolveResult(solve, unavailableLabel: 'unavailable')}. '
                 '${solve.measuredTurnCountFor(analysis)?.toString() ?? 'Unavailable'} turns. TPS ${solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? 'unavailable'}.',
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -655,7 +685,7 @@ class _SolveSummary extends StatelessWidget {
                       child: Text(
                         historical
                             ? formatSolveDateTime(solve.createdAt).toUpperCase()
-                            : 'SOLVE COMPLETE',
+                            : title.toUpperCase(),
                         maxLines: 1,
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: CrubikColors.primaryAccent,

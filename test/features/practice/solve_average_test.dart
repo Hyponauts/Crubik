@@ -94,14 +94,77 @@ void main() {
     }
   });
 
-  test('unreliable timing stays unavailable rather than becoming DNF', () {
-    final solves = [
-      _solve(5, reliable: false),
-      for (var index = 4; index >= 1; index--) _solve(index),
-    ];
-    final window = SolveAverageWindow.calculate(SolveAverageKind.ao5, solves)!;
-    expect(window.record.status, SolveAverageStatus.unavailable);
-    expect(window.record.elapsed, isNull);
+  for (final kind in SolveAverageKind.values) {
+    test(
+      '${kind.label} skips unverified attempts before choosing its window',
+      () {
+        final solves = [
+          _solve(
+            kind.windowSize + 3,
+            outcome: SolveOutcome.unknown,
+            reliable: false,
+          ),
+          _solve(kind.windowSize + 2, reliable: false),
+          _solve(
+            kind.windowSize + 1,
+            outcome: SolveOutcome.dnf,
+            reliable: false,
+          ),
+          for (var index = kind.windowSize - 1; index >= 1; index--)
+            _solve(index),
+        ];
+        expect(
+          SolveAverageWindow.calculate(
+            kind,
+            solves.take(kind.windowSize).toList(),
+          ),
+          isNull,
+        );
+
+        final window = SolveAverageWindow.calculate(kind, solves)!;
+        expect(window.solves, solves.skip(2));
+        expect(window.record.endSolveId, solves[2].id);
+        expect(window.record.status, SolveAverageStatus.completed);
+        expect(window.excludedWorst, contains(solves[2]));
+      },
+    );
+  }
+
+  test('insertion, deletion and reload use eligible attempt order', () async {
+    final repository = MemorySolveHistoryRepository();
+    final history = SolveHistory(repository: repository, now: DateTime.now);
+    await history.initialize();
+    for (final second in [1, 2, 4, 6, 8, 10]) {
+      history.add(_solve(second));
+    }
+    final initial = history.averages.first;
+    history.add(_solve(9, reliable: false));
+    history.add(_solve(12, outcome: SolveOutcome.unknown));
+    expect(history.averages.first, same(initial));
+
+    history.delete('8');
+    final updated = history.averages.single;
+    expect(history.windowFor(updated)!.solves.map((solve) => solve.id), [
+      '10',
+      '6',
+      '4',
+      '2',
+      '1',
+    ]);
+    history.delete('9');
+    expect(history.averages.single, same(updated));
+    await history.flush();
+
+    final restored = SolveHistory(repository: repository, now: DateTime.now);
+    await restored.initialize();
+    expect(restored.records.first.outcome, SolveOutcome.unknown);
+    expect(
+      restored
+          .windowFor(restored.averages.single)!
+          .solves
+          .map((solve) => solve.id),
+      history.windowFor(updated)!.solves.map((solve) => solve.id),
+    );
   });
 
   test(
@@ -169,7 +232,7 @@ void main() {
   );
 
   test(
-    'Ao100 stage detail excludes trimmed solves and other methods',
+    'Ao100 stage detail counts only retained solves with usable same-method analysis',
     () async {
       final repository = MemorySolveHistoryRepository();
       for (var index = 1; index <= 100; index++) {
@@ -185,6 +248,7 @@ void main() {
           method: method,
         );
         await repository.add(solve);
+        if (index == 82) continue;
         await repository.saveAnalysis(
           solve.id,
           SolveAnalysis(
@@ -216,7 +280,11 @@ void main() {
       final details = await practice.detailsForAverage(average);
 
       expect(details?.eligibleSolveCount, 15);
-      expect(details?.stages.single.sampleCount, 15);
+      expect(details?.telemetryContributorIds, {
+        for (var index = 81; index <= 95; index++)
+          if (index != 82) '$index',
+      });
+      expect(details?.stages.single.sampleCount, 14);
       expect(
         details?.stages.single.recognitionTime,
         const Duration(seconds: 1),
