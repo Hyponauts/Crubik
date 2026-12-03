@@ -6,6 +6,10 @@ import 'package:drift_flutter/drift_flutter.dart';
 import '../../features/cube/application/remembered_cube_store.dart';
 import '../../features/cube/application/scramble_cache.dart';
 import '../../features/cube/domain/cube_model.dart';
+import '../../features/practice/domain/practice_session.dart';
+import '../../features/practice/domain/solve_average.dart';
+import '../../features/practice/domain/solve_analysis.dart';
+import '../../features/practice/domain/solve_method.dart';
 import '../../features/practice/domain/solve_record.dart';
 import '../../features/practice/domain/solve_recording.dart';
 import 'solve_recording_codec.dart';
@@ -24,13 +28,32 @@ class SolveEntries extends Table {
   BoolColumn get timingReliable =>
       boolean().withDefault(const Constant(true))();
 
+  TextColumn get outcome => text().withDefault(const Constant('completed'))();
+
   DateTimeColumn get createdAt => dateTime()();
+
+  IntColumn get createdAtMicroseconds =>
+      integer().withDefault(const Constant(0))();
 
   TextColumn get inputSource => text()();
 
   IntColumn get inspectionElapsedMs => integer().nullable()();
 
   TextColumn get startTrigger => text().nullable()();
+
+  TextColumn get sessionId =>
+      text().withDefault(const Constant(defaultPracticeSessionId))();
+
+  TextColumn get sessionName =>
+      text().withDefault(const Constant('SpeedSolving'))();
+
+  TextColumn get methodJson => text().withDefault(
+    const Constant(
+      '{"preset":"cfop","stages":["cross","f2l_pair_1",'
+      '"f2l_pair_2","f2l_pair_3","f2l_pair_4",'
+      '"last_layer_oriented","solved"]}',
+    ),
+  )();
 
   @override
   Set<Column<Object>> get primaryKey => {id};
@@ -56,7 +79,48 @@ class SolveRecordings extends Table {
   Set<Column<Object>> get primaryKey => {solveId};
 }
 
-@DriftDatabase(tables: [SolveEntries, AppSettings, SolveRecordings])
+@DataClassName('SolveAnalysisRow')
+class SolveAnalyses extends Table {
+  TextColumn get solveId =>
+      text().references(SolveEntries, #id, onDelete: KeyAction.cascade)();
+
+  IntColumn get analyzerVersion => integer()();
+
+  TextColumn get payload => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {solveId};
+}
+
+@DataClassName('SolveAverageRow')
+@TableIndex(name: 'solve_averages_end_solve_id', columns: {#endSolveId})
+class SolveAverages extends Table {
+  TextColumn get kind => text()();
+
+  TextColumn get endSolveId =>
+      text().references(SolveEntries, #id, onDelete: KeyAction.cascade)();
+
+  TextColumn get sessionId => text()();
+
+  DateTimeColumn get createdAt => dateTime()();
+
+  TextColumn get status => text()();
+
+  IntColumn get elapsedMs => integer().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {kind, endSolveId};
+}
+
+@DriftDatabase(
+  tables: [
+    SolveEntries,
+    AppSettings,
+    SolveRecordings,
+    SolveAnalyses,
+    SolveAverages,
+  ],
+)
 final class CrubikDatabase extends _$CrubikDatabase {
   CrubikDatabase([QueryExecutor? executor])
     : super(
@@ -71,11 +135,11 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onUpgrade: (migrator, from, to) async {
+    onUpgrade: (migrator, from, to) => transaction(() async {
       if (from < 2) {
         await migrator.addColumn(
           solveEntries,
@@ -90,11 +154,87 @@ final class CrubikDatabase extends _$CrubikDatabase {
         await migrator.createTable(solveRecordings);
         await migrator.addColumn(solveEntries, solveEntries.timingReliable);
       }
-    },
+      if (from < 5) {
+        await migrator.addColumn(solveEntries, solveEntries.sessionId);
+        await migrator.addColumn(solveEntries, solveEntries.sessionName);
+        await migrator.addColumn(solveEntries, solveEntries.methodJson);
+        await migrator.createTable(solveAnalyses);
+      }
+      if (from < 6) {
+        await migrator.addColumn(solveEntries, solveEntries.outcome);
+        await migrator.createTable(solveAverages);
+      }
+      if (from < 7) {
+        await migrator.createIndex(solveAveragesEndSolveId);
+      }
+      if (from < 8) {
+        await migrator.addColumn(
+          solveEntries,
+          solveEntries.createdAtMicroseconds,
+        );
+        await customStatement(
+          'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
+        );
+        // Older second-precision ordering could disagree with cached windows.
+        await delete(solveAverages).go();
+      }
+      // Drift stamps the version after onUpgrade. Commit it with the schema
+      // so a restart between those steps cannot rerun completed DDL.
+      await customStatement('PRAGMA user_version = $to');
+    }),
     beforeOpen: (_) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+}
+
+final class DriftPracticeSessionStore implements PracticeSessionStore {
+  const DriftPracticeSessionStore(this._database);
+
+  static const _sessionsKey = 'practice_sessions_v1';
+
+  final CrubikDatabase _database;
+
+  @override
+  Future<({List<PracticeSession> sessions, String selectedId})?> load() async {
+    final query = _database.select(_database.appSettings)
+      ..where((setting) => setting.key.equals(_sessionsKey));
+    final value = (await query.getSingleOrNull())?.value;
+    if (value == null) return null;
+
+    try {
+      final json = jsonDecode(value) as Map<String, Object?>;
+      final sessions = [
+        for (final item in json['sessions']! as List<Object?>)
+          PracticeSession.fromJson((item! as Map).cast<String, Object?>()),
+      ];
+      if (sessions.isEmpty) return null;
+      final selectedId = json['selected_id'];
+      return (
+        sessions: sessions,
+        selectedId: sessions.any((session) => session.id == selectedId)
+            ? selectedId as String
+            : sessions.first.id,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> save(List<PracticeSession> sessions, String selectedId) async {
+    await _database
+        .into(_database.appSettings)
+        .insertOnConflictUpdate(
+          AppSettingsCompanion.insert(
+            key: _sessionsKey,
+            value: jsonEncode({
+              'selected_id': selectedId,
+              'sessions': sessions.map((session) => session.toJson()).toList(),
+            }),
+          ),
+        );
+  }
 }
 
 final class DriftRememberedCubeStore implements RememberedCubeStore {
@@ -179,15 +319,60 @@ final class DriftScrambleCacheStore implements ScrambleCacheStore {
   }
 }
 
-final class DriftSolveHistoryRepository implements SolveHistoryRepository {
+final class DriftSolveHistoryRepository
+    implements
+        SolveHistoryRepository,
+        SolveAnalysisRepository,
+        SolveAverageRepository,
+        SolveExportRepository,
+        SessionHistoryRepository {
   const DriftSolveHistoryRepository(this._database);
 
   final CrubikDatabase _database;
 
   @override
+  Future<Map<String, SolveExportEvidence>> loadExportEvidence(
+    List<String> solveIds,
+  ) => _database.transaction(() async {
+    final evidence = <String, SolveExportEvidence>{};
+    for (var offset = 0; offset < solveIds.length; offset += 200) {
+      final ids = solveIds.skip(offset).take(200);
+      final recordings = await (_database.select(
+        _database.solveRecordings,
+      )..where((row) => row.solveId.isIn(ids))).get();
+      final analyses = await (_database.select(
+        _database.solveAnalyses,
+      )..where((row) => row.solveId.isIn(ids))).get();
+      final recordingsById = {
+        for (final row in recordings) row.solveId: row.payload,
+      };
+      final analysesById = {
+        for (final row in analyses) row.solveId: row.payload,
+      };
+      for (final id in ids) {
+        final recording = recordingsById[id];
+        final analysis = analysesById[id];
+        evidence[id] = SolveExportEvidence(
+          () => {
+            if (recording != null)
+              'recording': decodeSolveRecording(recording).toJson(),
+            if (analysis != null)
+              if (_decodeAnalysis(analysis) case final value?)
+                'analysis': value.toJson(),
+          },
+        );
+      }
+    }
+    return evidence;
+  });
+
+  @override
   Future<List<SolveRecord>> load() async {
     final query = _database.select(_database.solveEntries)
-      ..orderBy([(entry) => OrderingTerm.desc(entry.createdAt)]);
+      ..orderBy([
+        (entry) => OrderingTerm.desc(entry.createdAtMicroseconds),
+        (entry) => OrderingTerm.desc(entry.id),
+      ]);
     final rows = await query.get();
     return rows
         .map(
@@ -196,8 +381,15 @@ final class DriftSolveHistoryRepository implements SolveHistoryRepository {
             scramble: row.scramble,
             elapsed: Duration(milliseconds: row.elapsedMs),
             isTimingReliable: row.timingReliable,
+            outcome: SolveOutcome.values.firstWhere(
+              (value) => value.name == row.outcome,
+              orElse: () => SolveOutcome.completed,
+            ),
             moveCount: row.moveCount,
-            createdAt: row.createdAt.toUtc(),
+            createdAt: DateTime.fromMicrosecondsSinceEpoch(
+              row.createdAtMicroseconds,
+              isUtc: true,
+            ),
             inputSource: SolveInputSource.fromSerializedValue(row.inputSource),
             inspectionElapsed: row.inspectionElapsedMs == null
                 ? null
@@ -205,6 +397,9 @@ final class DriftSolveHistoryRepository implements SolveHistoryRepository {
             startTrigger: SolveStartTrigger.fromSerializedValue(
               row.startTrigger,
             ),
+            sessionId: row.sessionId,
+            sessionName: row.sessionName,
+            method: _decodeMethod(row.methodJson),
           ),
         )
         .toList(growable: false);
@@ -219,6 +414,14 @@ final class DriftSolveHistoryRepository implements SolveHistoryRepository {
   }
 
   @override
+  Future<SolveAnalysis?> loadAnalysis(String solveId) async {
+    final query = _database.select(_database.solveAnalyses)
+      ..where((entry) => entry.solveId.equals(solveId));
+    final row = await query.getSingleOrNull();
+    return row == null ? null : _decodeAnalysis(row.payload);
+  }
+
+  @override
   Future<void> add(SolveRecord solve, {SolveRecording? recording}) =>
       _database.transaction(() async {
         await _database
@@ -230,33 +433,169 @@ final class DriftSolveHistoryRepository implements SolveHistoryRepository {
                 elapsedMs: solve.elapsed.inMilliseconds,
                 moveCount: solve.moveCount,
                 createdAt: solve.createdAt,
+                createdAtMicroseconds: Value(
+                  solve.createdAt.microsecondsSinceEpoch,
+                ),
                 inputSource: solve.inputSource.serializedValue,
                 timingReliable: Value(solve.isTimingReliable),
+                outcome: Value(solve.outcome.name),
                 inspectionElapsedMs: Value(
                   solve.inspectionElapsed?.inMilliseconds,
                 ),
                 startTrigger: Value(solve.startTrigger?.serializedValue),
+                sessionId: Value(solve.sessionId),
+                sessionName: Value(solve.sessionName),
+                methodJson: Value(jsonEncode(solve.method.toJson())),
               ),
             );
         await (_database.delete(
           _database.solveRecordings,
         )..where((entry) => entry.solveId.equals(solve.id))).go();
-        if (recording == null) return;
-
-        await _database
-            .into(_database.solveRecordings)
-            .insert(
-              SolveRecordingsCompanion.insert(
-                solveId: solve.id,
-                payload: encodeSolveRecording(recording),
-              ),
-            );
+        if (recording != null) {
+          await _database
+              .into(_database.solveRecordings)
+              .insert(
+                SolveRecordingsCompanion.insert(
+                  solveId: solve.id,
+                  payload: encodeSolveRecording(recording),
+                ),
+              );
+        }
       });
+
+  @override
+  Future<List<SolveAverageRecord>> loadAverages() async {
+    final rows = await _database.select(_database.solveAverages).get();
+    return [
+      for (final row in rows)
+        if (SolveAverageKind.values
+                .where((kind) => kind.name == row.kind)
+                .firstOrNull
+            case final kind?)
+          if (SolveAverageStatus.values
+                  .where((status) => status.name == row.status)
+                  .firstOrNull
+              case final status?)
+            SolveAverageRecord(
+              kind: kind,
+              endSolveId: row.endSolveId,
+              sessionId: row.sessionId,
+              createdAt: row.createdAt.toUtc(),
+              status: status,
+              elapsed: row.elapsedMs == null
+                  ? null
+                  : Duration(milliseconds: row.elapsedMs!),
+            ),
+    ];
+  }
+
+  @override
+  Future<void> addWithAverages(
+    SolveRecord solve, {
+    SolveRecording? recording,
+    required List<SolveAverageRecord> averages,
+  }) => _database.transaction(() async {
+    await add(solve, recording: recording);
+    await _insertAverages(averages);
+  });
+
+  @override
+  Future<void> deleteWithAverages(
+    String solveId, {
+    required Set<String> affectedEndSolveIds,
+    required List<SolveAverageRecord> replacements,
+  }) => _database.transaction(() async {
+    if (affectedEndSolveIds.isNotEmpty) {
+      await (_database.delete(
+        _database.solveAverages,
+      )..where((entry) => entry.endSolveId.isIn(affectedEndSolveIds))).go();
+    }
+    await delete(solveId);
+    await _insertAverages(replacements);
+  });
+
+  @override
+  Future<void> replaceAllAverages(List<SolveAverageRecord> averages) =>
+      _database.transaction(() async {
+        await _database.delete(_database.solveAverages).go();
+        await _insertAverages(averages);
+      });
+
+  Future<void> _insertAverages(List<SolveAverageRecord> averages) async {
+    if (averages.isEmpty) return;
+    await _database.batch((batch) {
+      batch.insertAllOnConflictUpdate(_database.solveAverages, [
+        for (final average in averages)
+          SolveAveragesCompanion.insert(
+            kind: average.kind.name,
+            endSolveId: average.endSolveId,
+            sessionId: average.sessionId,
+            createdAt: average.createdAt,
+            status: average.status.name,
+            elapsedMs: Value(average.elapsed?.inMilliseconds),
+          ),
+      ]);
+    });
+  }
+
+  @override
+  Future<void> saveAnalysis(String solveId, SolveAnalysis analysis) async {
+    await _database
+        .into(_database.solveAnalyses)
+        .insertOnConflictUpdate(
+          SolveAnalysesCompanion.insert(
+            solveId: solveId,
+            analyzerVersion: analysis.analyzerVersion,
+            payload: jsonEncode(analysis.toJson()),
+          ),
+        );
+  }
 
   @override
   Future<void> delete(String id) async {
     await (_database.delete(
       _database.solveEntries,
     )..where((entry) => entry.id.equals(id))).go();
+  }
+
+  @override
+  Future<void> deleteSession(String sessionId) =>
+      _database.transaction(() async {
+        await (_database.delete(
+          _database.solveAverages,
+        )..where((entry) => entry.sessionId.equals(sessionId))).go();
+        await (_database.delete(
+          _database.solveEntries,
+        )..where((entry) => entry.sessionId.equals(sessionId))).go();
+      });
+
+  @override
+  Future<void> deleteSessionWithSettings(
+    String sessionId, {
+    required List<PracticeSession> sessions,
+    required String selectedId,
+  }) => _database.transaction(() async {
+    await deleteSession(sessionId);
+    await DriftPracticeSessionStore(_database).save(sessions, selectedId);
+  });
+}
+
+SolveMethodConfig _decodeMethod(String value) {
+  try {
+    return SolveMethodConfig.fromJson(
+      (jsonDecode(value) as Map).cast<String, Object?>(),
+    );
+  } on Object {
+    return SolveMethodConfig.preset(SolveMethodPreset.cfop);
+  }
+}
+
+SolveAnalysis? _decodeAnalysis(String value) {
+  try {
+    return SolveAnalysis.fromJson(
+      (jsonDecode(value) as Map).cast<String, Object?>(),
+    );
+  } on Object {
+    return null;
   }
 }

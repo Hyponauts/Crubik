@@ -7,6 +7,238 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final snapshotSerial in [20, 21]) {
+    test('Gen4 ignores snapshot $snapshotSerial while recovering to 22', () {
+      final decoder = GanModernPacketDecoder.gen4();
+      final now = DateTime.utc(2026);
+      GanDecodedPacket decode(Uint8List packet) =>
+          decoder.decode(packet, now, hostTimestamp: Duration.zero);
+      Uint8List history(int serial) => Uint8List(20)
+        ..[0] = 0xd1
+        ..[1] = 2
+        ..[2] = serial
+        ..[3] = 0xaf; // One valid turn followed by an invalid face.
+
+      decode(_gen4State(20));
+      decode(_gen4State(22));
+      expect(decode(history(21)).moves.map((move) => move.serial), [21]);
+      expect(decode(_gen4State(snapshotSerial)).kind, GanPacketKind.ignored);
+
+      final recovered = decode(history(22));
+      expect(recovered.moves.map((move) => move.serial), [22]);
+      expect(
+        recovered.events.whereType<SmartCubeStateEvent>().single.serial,
+        22,
+      );
+      expect(recovered.events.whereType<SmartCubeDataGapEvent>(), isEmpty);
+      expect(decoder.hasPendingRecovery, isFalse);
+    });
+  }
+
+  test('Gen4 keeps requesting a gap beyond the accepted pending state', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final now = DateTime.utc(2026);
+    decoder.decode(_gen4State(10), now, hostTimestamp: Duration.zero);
+    decoder.decode(
+      _gen4Move(13),
+      now,
+      hostTimestamp: const Duration(seconds: 1),
+    );
+    decoder.decode(
+      _gen4Move(15),
+      now,
+      hostTimestamp: const Duration(seconds: 2),
+    );
+    decoder.decode(
+      _gen4State(13),
+      now,
+      hostTimestamp: const Duration(seconds: 3),
+    );
+    final history = Uint8List(20)
+      ..[0] = 0xd1
+      ..[1] = 2
+      ..[2] = 12
+      ..[3] = 0xa0;
+    final partial = decoder.decode(
+      history,
+      now,
+      hostTimestamp: const Duration(seconds: 4),
+    );
+    expect(partial.moves.map((move) => move.serial), [11, 12, 13]);
+    expect(partial.commands.any((command) => command[2] == 15), isTrue);
+    expect(decoder.hasPendingRecovery, isTrue);
+    history[2] = 14;
+    final remaining = decoder.decode(
+      history,
+      now,
+      hostTimestamp: const Duration(seconds: 5),
+    );
+    expect(remaining.moves.map((move) => move.serial), [14, 15]);
+    expect(decoder.hasPendingRecovery, isFalse);
+  });
+
+  test('Gen4 retains full serial identity across an eight-bit alias', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final now = DateTime.utc(2026);
+    decoder.decode(_gen4State(100), now, hostTimestamp: Duration.zero);
+    decoder.decode(
+      _gen4State(101),
+      now,
+      hostTimestamp: const Duration(seconds: 1),
+    );
+    for (final serial in [104, 356, 357]) {
+      decoder.decode(
+        _gen4Move(serial),
+        now,
+        hostTimestamp: const Duration(seconds: 2),
+      );
+    }
+    decoder.expirePendingRecovery(now, const Duration(minutes: 2));
+    decoder.decode(
+      _gen4State(355),
+      now,
+      hostTimestamp: const Duration(minutes: 3),
+    );
+    final fallback = decoder.expirePendingRecovery(
+      now,
+      const Duration(minutes: 4),
+    );
+    expect(fallback.moves.map((move) => move.serial), [356, 357]);
+  });
+
+  for (final start in [254, 65534]) {
+    test('Gen4 resolves eight-bit history after serial $start', () {
+      final decoder = GanModernPacketDecoder.gen4();
+      final now = DateTime.utc(2026);
+      decoder.decode(_gen4State(start), now, hostTimestamp: Duration.zero);
+      decoder.decode(
+        _gen4Move((start + 2) & 0xffff),
+        now,
+        hostTimestamp: const Duration(seconds: 1),
+      );
+      final history = Uint8List(20)
+        ..[0] = 0xd1
+        ..[1] = 2
+        ..[2] = (start + 1) & 0xff
+        ..[3] = 0xa0;
+      final recovered = decoder.decode(
+        history,
+        now,
+        hostTimestamp: const Duration(seconds: 2),
+      );
+      expect(recovered.moves.map((move) => move.serial), [
+        (start + 1) & 0xffff,
+        (start + 2) & 0xffff,
+      ]);
+      expect(recovered.commands, isEmpty);
+    });
+  }
+  for (final start in [20, 254, 65534]) {
+    for (final expires in [true, false]) {
+      test(
+        'Gen4 preserves live suffix after fallback (start $start, expiry $expires)',
+        () {
+          final decoder = GanModernPacketDecoder.gen4();
+          final receivedAt = DateTime.utc(2026);
+          var state = _gen4State(start);
+          decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+          state = _gen4State((start + 2) & 0xffff);
+          decoder.decode(
+            state,
+            receivedAt,
+            hostTimestamp: const Duration(seconds: 1),
+          );
+          final live = _gen4Move((start + 3) & 0xffff);
+          decoder.decode(
+            live,
+            receivedAt,
+            hostTimestamp: const Duration(seconds: 2),
+          );
+          final GanDecodedPacket fallback;
+          if (expires) {
+            fallback = decoder.expirePendingRecovery(
+              receivedAt,
+              const Duration(minutes: 2),
+            );
+          } else {
+            final unrelated = Uint8List(20)
+              ..[0] = 0xd1
+              ..[1] = 2
+              ..[2] = (start + 10) & 0xff
+              ..[3] = 0xa0;
+            decoder.decode(
+              unrelated,
+              receivedAt,
+              hostTimestamp: const Duration(seconds: 3),
+            );
+            fallback = decoder.decode(
+              unrelated,
+              receivedAt,
+              hostTimestamp: const Duration(seconds: 4),
+            );
+          }
+          expect(fallback.events.first, isA<SmartCubeDataGapEvent>());
+          expect(fallback.events[1], isA<SmartCubeStateEvent>());
+          expect(fallback.moves.single.serial, (start + 3) & 0xffff);
+          expect(
+            fallback.moves.single.hostTimestamp,
+            const Duration(seconds: 2),
+          );
+          live[6] = (start + 4) & 0xff;
+          live[7] = ((start + 4) & 0xffff) >> 8;
+          final next = decoder.decode(
+            live,
+            receivedAt,
+            hostTimestamp: const Duration(seconds: 5),
+          );
+          expect(next.moves.single.serial, (start + 4) & 0xffff);
+          expect(next.commands, isEmpty);
+        },
+      );
+    }
+  }
+  test('Gen4 requests fresh state for a noncontiguous fallback suffix', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final receivedAt = DateTime.utc(2026);
+    final state = Uint8List(20)
+      ..[0] = 0xed
+      ..[1] = 1
+      ..[2] = 20;
+    _setSolvedCubies(state, 32, 53, 69, 113);
+    decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+    state[2] = 22;
+    decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 1),
+    );
+    final live = Uint8List(20)
+      ..[0] = 1
+      ..[1] = 8
+      ..[6] = 24
+      ..[8] = 1;
+    decoder.decode(live, receivedAt, hostTimestamp: const Duration(seconds: 2));
+    final fallback = decoder.expirePendingRecovery(
+      receivedAt,
+      const Duration(minutes: 2),
+    );
+    expect(fallback.moves, isEmpty);
+    expect(
+      fallback.commands,
+      contains(orderedEquals(decoder.requestFaceletsCommand)),
+    );
+    state[2] = 23;
+    decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 3),
+    );
+    final secondFallback = decoder.expirePendingRecovery(
+      receivedAt,
+      const Duration(minutes: 4),
+    );
+    expect(secondFallback.moves.single.serial, 24);
+  });
   test(
     'selects GAN Gen2, Gen3, and Gen4 definitions by discovered service',
     () {
@@ -43,6 +275,35 @@ void main() {
       expect(ganCipher.decrypt(encrypted), plain);
       expect(moyuCipher.encrypt(plain), isNot(encrypted));
     }
+  });
+
+  test('reset commands match each GAN generation and clear move tracking', () {
+    final gen2 = GanGen2PacketDecoder();
+    final gen3 = GanModernPacketDecoder.gen3();
+    final gen4 = GanModernPacketDecoder.gen4();
+    expect(gen2.resetToSolvedCommand, hasLength(20));
+    expect(gen2.resetToSolvedCommand.take(4), [0x0a, 0x05, 0x39, 0x77]);
+    expect(gen3.resetToSolvedCommand, hasLength(16));
+    expect(gen3.resetToSolvedCommand.take(5), [0x68, 0x05, 0x05, 0x39, 0x77]);
+    expect(gen4.resetToSolvedCommand, hasLength(20));
+    expect(gen4.resetToSolvedCommand.take(5), [0xd2, 0x0d, 0x05, 0x39, 0x77]);
+
+    final receivedAt = DateTime.utc(2026);
+    final state = Uint8List(20)
+      ..[0] = 0xed
+      ..[1] = 1
+      ..[2] = 20;
+    _setSolvedCubies(state, 32, 53, 69, 113);
+    gen4.decode(state, receivedAt, hostTimestamp: Duration.zero);
+    gen4.resetTracking();
+    state[2] = 0;
+    final afterReset = gen4.decode(
+      state,
+      receivedAt,
+      hostTimestamp: Duration.zero,
+    );
+    expect(afterReset.states.single.state.isSolved, isTrue);
+    expect(afterReset.commands, isEmpty);
   });
 
   test('Gen2 decoder initializes from facelets and decodes live moves', () {
@@ -396,6 +657,180 @@ void main() {
     },
   );
 
+  test(
+    'Gen4 applies a state after its recovered moves, without a false gap',
+    () {
+      final decoder = GanModernPacketDecoder.gen4();
+      final receivedAt = DateTime.utc(2026);
+      final state = Uint8List(20)
+        ..[0] = 0xed
+        ..[1] = 1
+        ..[2] = 20;
+      _setSolvedCubies(state, 32, 53, 69, 113);
+      decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+
+      final live = Uint8List(20)
+        ..[0] = 1
+        ..[1] = 8
+        ..[6] = 22
+        ..[8] = 1;
+      expect(
+        decoder
+            .decode(live, receivedAt, hostTimestamp: const Duration(seconds: 1))
+            .events,
+        isEmpty,
+      );
+      state[2] = 22;
+      final pending = decoder.decode(
+        state,
+        receivedAt,
+        hostTimestamp: const Duration(milliseconds: 1500),
+      );
+      expect(pending.events, isEmpty);
+      expect(pending.commands, isNotEmpty);
+
+      final history = Uint8List(20)
+        ..[0] = 0xd1
+        ..[1] = 2
+        ..[2] = 21
+        ..[3] = 0xa0;
+      final recovered = decoder.decode(
+        history,
+        receivedAt,
+        hostTimestamp: const Duration(seconds: 2),
+      );
+      expect(
+        recovered.events.whereType<SmartCubeMoveEvent>().map(
+          (move) => move.serial,
+        ),
+        [21, 22],
+      );
+      expect(recovered.events.last, isA<SmartCubeStateEvent>());
+      expect(recovered.events.whereType<SmartCubeDataGapEvent>(), isEmpty);
+    },
+  );
+
+  test('Gen4 keeps a pending state across partial history replies', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final receivedAt = DateTime.utc(2026);
+    final state = Uint8List(20)
+      ..[0] = 0xed
+      ..[1] = 1
+      ..[2] = 20;
+    _setSolvedCubies(state, 32, 53, 69, 113);
+    decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+
+    final live = Uint8List(20)
+      ..[0] = 1
+      ..[1] = 8
+      ..[6] = 24
+      ..[8] = 1;
+    decoder.decode(live, receivedAt, hostTimestamp: const Duration(seconds: 1));
+    state[2] = 22;
+    decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 2),
+    );
+
+    final newestHistory = Uint8List(20)
+      ..[0] = 0xd1
+      ..[1] = 2
+      ..[2] = 24
+      ..[3] = 0xa0;
+    final partial = decoder.decode(
+      newestHistory,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 3),
+    );
+    expect(partial.events, isEmpty);
+    expect(partial.commands, isNotEmpty);
+
+    final olderHistory = Uint8List.fromList(newestHistory)..[2] = 22;
+    final recovered = decoder.decode(
+      olderHistory,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 4),
+    );
+    expect(recovered.moves.map((move) => move.serial), [21, 22, 23, 24]);
+    expect(recovered.events[2], isA<SmartCubeStateEvent>());
+    expect(recovered.events.whereType<SmartCubeDataGapEvent>(), isEmpty);
+  });
+
+  test('Gen4 reports a genuine gap when history cannot recover moves', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final receivedAt = DateTime.utc(2026);
+    final state = Uint8List(20)
+      ..[0] = 0xed
+      ..[1] = 1
+      ..[2] = 20;
+    _setSolvedCubies(state, 32, 53, 69, 113);
+    decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+    state[2] = 22;
+    decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 1),
+    );
+
+    final unrelatedHistory = Uint8List(20)
+      ..[0] = 0xd1
+      ..[1] = 2
+      ..[2] = 30
+      ..[3] = 0xa0;
+    final first = decoder.decode(
+      unrelatedHistory,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 2),
+    );
+    expect(first.events, isEmpty);
+    expect(first.commands, isNotEmpty);
+
+    final second = decoder.decode(
+      unrelatedHistory,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 3),
+    );
+    expect(second.events.first, isA<SmartCubeDataGapEvent>());
+    expect(second.events.last, isA<SmartCubeStateEvent>());
+  });
+
+  test('Gen4 expires unresolved recovery without inventing missing moves', () {
+    final decoder = GanModernPacketDecoder.gen4();
+    final receivedAt = DateTime.utc(2026);
+    final state = Uint8List(20)
+      ..[0] = 0xed
+      ..[1] = 1
+      ..[2] = 20;
+    _setSolvedCubies(state, 32, 53, 69, 113);
+    decoder.decode(state, receivedAt, hostTimestamp: Duration.zero);
+
+    state[2] = 22;
+    final pending = decoder.decode(
+      state,
+      receivedAt,
+      hostTimestamp: const Duration(seconds: 1),
+    );
+    expect(pending.events, isEmpty);
+    expect(decoder.hasPendingRecovery, isTrue);
+
+    final expired = decoder.expirePendingRecovery(
+      receivedAt.add(const Duration(minutes: 2)),
+      const Duration(minutes: 2, seconds: 1),
+    );
+    expect(expired.events, hasLength(2));
+    expect(
+      (expired.events.first as SmartCubeDataGapEvent).reason,
+      SmartCubeDataGapReason.recoveryTimeout,
+    );
+    expect(expired.events.last, isA<SmartCubeStateEvent>());
+    expect(decoder.hasPendingRecovery, isFalse);
+    expect(
+      decoder.expirePendingRecovery(receivedAt, Duration.zero).events,
+      isEmpty,
+    );
+  });
+
   test('Gen4 decodes gyro packets and hardware capability', () {
     final decoder = GanModernPacketDecoder.gen4();
     final gyro = Uint8List(20)..[0] = 0xec;
@@ -471,6 +906,23 @@ void main() {
             as SmartCubeCapabilitiesEvent;
     expect(capabilities.capabilities.gyroscope, isFalse);
   });
+}
+
+Uint8List _gen4Move(int serial) => Uint8List(20)
+  ..[0] = 1
+  ..[1] = 8
+  ..[6] = serial & 0xff
+  ..[7] = serial >> 8
+  ..[8] = 1;
+
+Uint8List _gen4State(int serial) {
+  final state = Uint8List(20)
+    ..[0] = 0xed
+    ..[1] = 1
+    ..[2] = serial & 0xff
+    ..[3] = serial >> 8;
+  _setSolvedCubies(state, 32, 53, 69, 113);
+  return state;
 }
 
 void _setSolvedCubies(

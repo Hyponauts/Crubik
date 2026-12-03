@@ -4,11 +4,160 @@ import 'dart:math' as math;
 
 import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/practice/application/solve_history.dart';
+import 'package:crubik/features/practice/domain/practice_session.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
+import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('flush during startup waits for the average cache rebuild', () async {
+    final cacheGate = Completer<void>();
+    final repository = _AverageRepository()
+      ..loadGate = Completer<void>()
+      ..cacheGate = cacheGate;
+    for (var index = 1; index <= 5; index++) {
+      await repository.memory.add(_solve('S$index', index));
+    }
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    final loading = history.initialize();
+    await repository.loadStarted.future;
+
+    var flushed = false;
+    final flushing = history.flush().then((_) => flushed = true);
+    repository.loadGate!.complete();
+    await loading;
+    await pumpEventQueue();
+    expect(flushed, isFalse);
+
+    cacheGate.complete();
+    await flushing;
+    expect((await repository.loadAverages()).single.endSolveId, 'S5');
+  });
+
+  test(
+    'a failed derived cache write is retried without poisoning startup',
+    () async {
+      final repository = _AverageRepository()..failCacheWrite = true;
+      for (var index = 1; index <= 6; index++) {
+        await repository.memory.add(_solve('S$index', index));
+      }
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+      await history.initialize();
+      await history.flush();
+      expect(history.persistenceError, isNotNull);
+      repository.failCacheWrite = false;
+      history.add(_solve('new', 7));
+      await history.flush();
+      expect(history.persistenceError, isNull);
+      expect(
+        (await repository.load()).map((solve) => solve.id),
+        contains('new'),
+      );
+      expect(repository.cacheWrites, greaterThanOrEqualTo(2));
+    },
+  );
+
+  test(
+    'startup mutations rebuild windows even when anchor IDs are unchanged',
+    () async {
+      final repository = _AverageRepository();
+      for (var index = 1; index <= 6; index++) {
+        await repository.memory.add(
+          SolveRecord(
+            id: 'S$index',
+            scramble: 'R',
+            elapsed: Duration(seconds: index * 10),
+            moveCount: 1,
+            createdAt: DateTime.utc(2026).add(Duration(seconds: index)),
+          ),
+        );
+      }
+      final seed = SolveHistory(
+        repository: repository.memory,
+        now: () => DateTime.utc(2026),
+      );
+      await seed.initialize();
+      await seed.flush();
+      repository.loadGate = Completer<void>();
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+      final loading = history.initialize();
+      await repository.loadStarted.future;
+      history.delete('S1');
+      history.add(
+        SolveRecord(
+          id: 'T',
+          scramble: 'R',
+          elapsed: const Duration(seconds: 100),
+          moveCount: 1,
+          createdAt: DateTime.utc(2025),
+        ),
+      );
+      repository.loadGate!.complete();
+      await loading;
+      await history.flush();
+      final average = history.averages.firstWhere(
+        (average) => average.endSolveId == 'S5',
+      );
+      expect(average.elapsed, const Duration(seconds: 40));
+      expect(history.windowFor(average)!.record.elapsed, average.elapsed);
+      final reopened = SolveHistory(
+        repository: repository.memory,
+        now: () => DateTime.utc(2026),
+      );
+      await reopened.initialize();
+      expect(
+        reopened.averages.firstWhere((entry) => entry.id == average.id).elapsed,
+        average.elapsed,
+      );
+    },
+  );
+  test(
+    'new solves persist while an export snapshot is being encoded',
+    () async {
+      final repository = MemorySolveHistoryRepository();
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+      for (var index = 0; index < 3; index++) {
+        history.add(_solve('original-$index', index));
+      }
+      await history.flush();
+      var queued = false;
+      final completionOrder = <String>[];
+      Future<void>? persistence;
+      final sink = _ObservingSink((text) {
+        if (queued || !text.contains('"solves": [')) return;
+        queued = true;
+        history.add(_solve('later', 4));
+        persistence = history.flush().then(
+          (_) => completionOrder.add('persisted'),
+        );
+      });
+
+      await history.writeExportJson(sink);
+      completionOrder.add('exported');
+      await persistence;
+
+      expect(completionOrder, ['persisted', 'exported']);
+      expect(
+        (await repository.load()).map((solve) => solve.id),
+        contains('later'),
+      );
+      expect(sink.output.toString(), isNot(contains('"later"')));
+    },
+  );
+
   test('merges a solve completed while persisted history is loading', () async {
     final repository = _DelayedSolveHistoryRepository([_solve('persisted', 1)]);
     final history = SolveHistory(
@@ -45,6 +194,62 @@ void main() {
 
     expect(history.records, isEmpty);
     expect(repository.stored, isEmpty);
+  });
+
+  test(
+    'preserves a session deletion requested while history is loading',
+    () async {
+      final repository = _DelayedSolveHistoryRepository([
+        _solve('target', 1, sessionId: 'target'),
+        _solve('kept', 2, sessionId: 'kept'),
+      ]);
+      final history = SolveHistory(
+        repository: repository,
+        now: () => DateTime.utc(2026),
+      );
+
+      final initialization = history.initialize();
+      await repository.loadStarted.future;
+      _deleteSession(history, 'target');
+      repository.completeLoad();
+
+      await initialization;
+      await history.flush();
+
+      expect(history.records.map((solve) => solve.id), ['kept']);
+      expect(repository.stored.map((solve) => solve.id), ['kept']);
+    },
+  );
+
+  test('deletes a large session in one storage operation', () async {
+    final repository = _ControlledRepository();
+    for (var index = 0; index < 1000; index++) {
+      await repository._memory.add(
+        _solve('target-$index', index, sessionId: 'target'),
+      );
+    }
+    for (var index = 0; index < 6; index++) {
+      await repository._memory.add(
+        _solve('kept-$index', index, sessionId: 'kept'),
+      );
+    }
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    await history.initialize();
+
+    _deleteSession(history, 'target');
+    await history.flush();
+
+    expect(repository.deleteSessionCalls, 1);
+    expect(repository.deleteCalls, 0);
+    expect(history.records, hasLength(6));
+    expect(
+      history.averages.every((average) => average.sessionId == 'kept'),
+      isTrue,
+    );
+    expect((await repository.load()).length, 6);
   });
 
   test('flush waits for an in-flight history initialization', () async {
@@ -124,6 +329,31 @@ void main() {
       expect(await repository.loadRecording('one'), isNull);
     },
   );
+
+  test('session deletion waits behind an export snapshot', () async {
+    final repository = _ControlledRepository();
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    history.add(
+      _solve('target', 1, sessionId: 'target'),
+      recording: _recording(),
+    );
+    await history.flush();
+    repository.readGate = Completer<void>();
+
+    final export = history.exportJson();
+    await repository.readStarted.future;
+    _deleteSession(history, 'target');
+    expect(history.records, isEmpty);
+    repository.readGate!.complete();
+
+    expect(await export, contains('target'));
+    await history.flush();
+    expect(await repository.load(), isEmpty);
+    expect(repository.deleteSessionCalls, 1);
+  });
 
   test('queued exports retain their own records and recordings', () async {
     final repository = _ControlledRepository();
@@ -223,13 +453,67 @@ SolveRecording _recording() => SolveRecording(
   events: const [],
 );
 
-SolveRecord _solve(String id, int second) => SolveRecord(
+SolveRecord _solve(String id, int second, {String? sessionId}) => SolveRecord(
   id: id,
   scramble: 'R U',
   elapsed: const Duration(seconds: 10),
   moveCount: 2,
-  createdAt: DateTime.utc(2026, 1, 1, 0, 0, second),
+  createdAt: DateTime.utc(2026, 1, 1).add(Duration(seconds: second)),
+  sessionId: sessionId ?? defaultPracticeSessionId,
 );
+
+final class _AverageRepository
+    implements SolveHistoryRepository, SolveAverageRepository {
+  final memory = MemorySolveHistoryRepository();
+  Completer<void>? loadGate;
+  Completer<void>? cacheGate;
+  final loadStarted = Completer<void>();
+  bool failCacheWrite = false;
+  int cacheWrites = 0;
+  @override
+  Future<List<SolveRecord>> load() async {
+    final records = await memory.load();
+    if (!loadStarted.isCompleted) loadStarted.complete();
+    await loadGate?.future;
+    return records;
+  }
+
+  @override
+  Future<List<SolveAverageRecord>> loadAverages() => memory.loadAverages();
+  @override
+  Future<void> replaceAllAverages(List<SolveAverageRecord> averages) async {
+    cacheWrites++;
+    if (failCacheWrite) throw StateError('Cache unavailable');
+    await cacheGate?.future;
+    await memory.replaceAllAverages(averages);
+  }
+
+  @override
+  Future<void> add(SolveRecord solve, {SolveRecording? recording}) =>
+      memory.add(solve, recording: recording);
+  @override
+  Future<void> addWithAverages(
+    SolveRecord solve, {
+    SolveRecording? recording,
+    required List<SolveAverageRecord> averages,
+  }) => memory.addWithAverages(solve, recording: recording, averages: averages);
+  @override
+  Future<void> delete(String id) => memory.delete(id);
+  @override
+  Future<void> deleteSession(String id) => memory.deleteSession(id);
+  @override
+  Future<SolveRecording?> loadRecording(String id) => memory.loadRecording(id);
+  @override
+  Future<void> deleteWithAverages(
+    String id, {
+    required Set<String> affectedEndSolveIds,
+    required List<SolveAverageRecord> replacements,
+  }) => memory.deleteWithAverages(
+    id,
+    affectedEndSolveIds: affectedEndSolveIds,
+    replacements: replacements,
+  );
+}
 
 final class _DelayedSolveHistoryRepository implements SolveHistoryRepository {
   _DelayedSolveHistoryRepository(List<SolveRecord> solves)
@@ -264,12 +548,54 @@ final class _DelayedSolveHistoryRepository implements SolveHistoryRepository {
   }
 
   @override
+  Future<void> deleteSession(String sessionId) async {
+    final deletedIds = {
+      for (final solve in stored)
+        if (solve.sessionId == sessionId) solve.id,
+    };
+    stored.removeWhere((solve) => solve.sessionId == sessionId);
+    for (final id in deletedIds) {
+      recordingsBySolveId.remove(id);
+    }
+  }
+
+  @override
   Future<SolveRecording?> loadRecording(String solveId) async =>
       recordingsBySolveId[solveId];
 }
 
+void _deleteSession(SolveHistory history, String id) => history.deleteSession(
+  id,
+  remainingSessions: [PracticeSession.defaultSession()],
+  selectedSessionId: defaultPracticeSessionId,
+  sessionStore: MemoryPracticeSessionStore(),
+);
+
+final class _ObservingSink implements StringSink {
+  _ObservingSink(this.onWrite);
+  final void Function(String) onWrite;
+  final output = StringBuffer();
+
+  @override
+  void write(Object? object) {
+    final value = object.toString();
+    onWrite(value);
+    output.write(value);
+  }
+
+  @override
+  void writeln([Object? object = '']) => write('$object\n');
+  @override
+  void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
+  @override
+  void writeAll(Iterable<Object?> objects, [String separator = '']) =>
+      write(objects.join(separator));
+}
+
 final class _ControlledRepository implements SolveHistoryRepository {
   final _memory = MemorySolveHistoryRepository();
+  int deleteCalls = 0;
+  int deleteSessionCalls = 0;
   bool failWrites = false;
   int _activeWrites = 0;
   int maximumConcurrentWrites = 0;
@@ -310,5 +636,14 @@ final class _ControlledRepository implements SolveHistoryRepository {
   }
 
   @override
-  Future<void> delete(String id) => _memory.delete(id);
+  Future<void> delete(String id) {
+    deleteCalls++;
+    return _memory.delete(id);
+  }
+
+  @override
+  Future<void> deleteSession(String sessionId) {
+    deleteSessionCalls++;
+    return _memory.deleteSession(sessionId);
+  }
 }

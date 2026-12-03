@@ -569,6 +569,90 @@ void main() {
     controller.dispose();
   });
 
+  for (final family in [
+    CubeProtocolFamily.moyu32,
+    CubeProtocolFamily.moyuAi2023,
+  ]) {
+    test('does not send unverified reset commands to $family', () async {
+      final gateway = _FakeCubeConnectionGateway();
+      final controller = CubeConnectionController(gateway: gateway);
+      addTearDown(controller.dispose);
+      addTearDown(controller.close);
+      final device = CubeDeviceCandidate(
+        id: 'moyu-reset',
+        name: 'MoYu',
+        vendor: CubeVendor.moyu,
+        protocolFamily: family,
+        supportStatus: CubeSupportStatus.supported,
+        adapterId: family == CubeProtocolFamily.moyu32
+            ? 'moyu32'
+            : 'gan-family',
+      );
+      await controller.connect(device);
+
+      expect(controller.canResetCubeState, isFalse);
+      await expectLater(
+        controller.resetCubeStateToSolved(),
+        throwsA(
+          isA<CubeConnectionFailure>().having(
+            (error) => error.code,
+            'code',
+            CubeConnectionFailureCode.unsupportedProtocol,
+          ),
+        ),
+      );
+      expect(gateway.sessionFor(device.id).resetCount, 0);
+    });
+  }
+
+  test('GAN reset waits for the cube to report solved state', () async {
+    final gateway = _FakeCubeConnectionGateway();
+    final controller = CubeConnectionController(gateway: gateway);
+    const device = CubeDeviceCandidate(
+      id: 'gan-reset',
+      name: 'GAN12ui',
+      vendor: CubeVendor.gan,
+      protocolFamily: CubeProtocolFamily.gan,
+      supportStatus: CubeSupportStatus.supported,
+      adapterId: 'gan-family',
+    );
+    await controller.connect(device);
+    final session = gateway.sessionFor(device.id);
+    expect(controller.canResetCubeState, isTrue);
+
+    var completed = false;
+    final resetting = controller.resetCubeStateToSolved().then(
+      (_) => completed = true,
+    );
+    await pumpEventQueue();
+    expect(session.resetCount, 1);
+    expect(completed, isFalse);
+    session.addEvent(
+      SmartCubeStateEvent(
+        state: CubeState.solved()..apply(CubeMove.parse('R')),
+        serial: 1,
+        receivedAt: DateTime.utc(2026),
+        hostTimestamp: Duration.zero,
+      ),
+    );
+    await pumpEventQueue();
+    expect(controller.latestStateEvent?.state.isSolved, isFalse);
+    expect(completed, isFalse);
+    session.addEvent(
+      SmartCubeStateEvent(
+        state: CubeState.solved(),
+        serial: 2,
+        receivedAt: DateTime.utc(2026),
+        hostTimestamp: Duration.zero,
+      ),
+    );
+    await resetting;
+    expect(controller.latestStateEvent?.state.isSolved, isTrue);
+
+    await controller.close();
+    controller.dispose();
+  });
+
   test(
     'publishes battery snapshots and keeps data-loss errors nonfatal',
     () async {
@@ -584,6 +668,7 @@ void main() {
       );
       await controller.connect(device);
       final session = gateway.sessionFor(device.id);
+      expect(controller.canResetCubeState, isFalse);
 
       session.addBatteryLevel(72);
       session.addError(
@@ -853,7 +938,8 @@ final class _FakeCubeConnectionGateway implements CubeConnectionGateway {
   }
 }
 
-final class _FakeSmartCubeSession implements SmartCubeSession {
+final class _FakeSmartCubeSession
+    implements SmartCubeSession, ResettableSmartCubeSession {
   _FakeSmartCubeSession({this.startGate});
 
   final Completer<void>? startGate;
@@ -863,6 +949,7 @@ final class _FakeSmartCubeSession implements SmartCubeSession {
   bool _closed = false;
   int startCount = 0;
   int stateRequestCount = 0;
+  int resetCount = 0;
 
   bool get isClosed => _closed;
 
@@ -901,6 +988,15 @@ final class _FakeSmartCubeSession implements SmartCubeSession {
   @override
   Future<void> requestState() async {
     stateRequestCount++;
+  }
+
+  @override
+  Future<void> resetStateToSolved() async {
+    resetCount++;
+    await events
+        .where((event) => event is SmartCubeStateEvent && event.state.isSolved)
+        .first
+        .timeout(const Duration(seconds: 4));
   }
 
   @override

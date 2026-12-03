@@ -20,6 +20,7 @@ final class SolveRecordingBuilder {
   Duration? _origin;
   SmartCubeOrientationEvent? _latestOrientation;
   SmartCubeOrientationEvent? _pendingOrientation;
+  SmartCubeOrientationEvent? _firstPendingOrientation;
   CubeOrientation? _lastRetainedOrientation;
   SmartCubeOrientationEvent? _lastRetainedOrientationEvent;
   Duration? _lastCubeTimestamp;
@@ -45,6 +46,7 @@ final class SolveRecordingBuilder {
   void clearPose() {
     _latestOrientation = null;
     _pendingOrientation = null;
+    _firstPendingOrientation = null;
   }
 
   void observeOrientation(SmartCubeOrientationEvent event) {
@@ -69,11 +71,16 @@ final class SolveRecordingBuilder {
     final previousPending = _pendingOrientation;
     _pendingOrientation = normalizedEvent;
     final angularDistance = lastRetained.angularDistanceRadians(orientation);
-    if (angularDistance < math.pi / 180) return;
+    if (angularDistance < math.pi / 180) {
+      _firstPendingOrientation ??= normalizedEvent;
+      return;
+    }
 
+    if (_firstPendingOrientation case final first?) _appendOrientation(first);
     if (previousPending != null) _appendOrientation(previousPending);
     _appendOrientation(normalizedEvent);
     _pendingOrientation = null;
+    _firstPendingOrientation = null;
   }
 
   void queueGap(
@@ -187,6 +194,7 @@ final class SolveRecordingBuilder {
     _forceRetainLatestOrientation();
     final events = List<SolveRecordingEvent>.unmodifiable(_events);
     final recording = SolveRecording(
+      orientationReduction: adaptiveQuaternionPlateauReduction,
       protocolFamily: _protocolFamily,
       cubeTimestampsAvailable:
           _capabilities.cubeTimestamps ||
@@ -212,8 +220,10 @@ final class SolveRecordingBuilder {
     if (_origin == null) return;
     final latest = _pendingOrientation ?? _latestOrientation;
     if (latest == null) return;
+    if (_firstPendingOrientation case final first?) _appendOrientation(first);
     _appendOrientation(latest);
     _pendingOrientation = null;
+    _firstPendingOrientation = null;
   }
 
   void _appendOrientation(SmartCubeOrientationEvent event) {
@@ -238,6 +248,7 @@ final class SolveRecordingBuilder {
   }
 
   void _clearCapture() {
+    _firstPendingOrientation = null;
     _events.clear();
     _origin = null;
     _pendingOrientation = null;
@@ -251,6 +262,8 @@ final class SolveRecordingBuilder {
     SmartCubeDataGapReason reason,
   ) => switch (reason) {
     SmartCubeDataGapReason.missedMoves => RecordingGapReason.missedMoves,
+    SmartCubeDataGapReason.recoveryTimeout =>
+      RecordingGapReason.recoveryTimeout,
     SmartCubeDataGapReason.malformedPacket =>
       RecordingGapReason.malformedPacket,
     SmartCubeDataGapReason.connectionDiscontinuity =>

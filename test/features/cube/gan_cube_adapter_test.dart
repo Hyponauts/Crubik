@@ -14,6 +14,176 @@ import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('does not send a queued reset after the GAN session closes', () async {
+    final cipher = GanCubeCipher(macSalt: cubeMacSalt(_macAddress));
+    final facelets = Uint8List(20);
+    _setBits(facelets, 0, 4, 0x04);
+    _setBits(facelets, 4, 8, 10);
+    _setSolvedCubies(facelets, 12, 33, 47, 91);
+    final central = _FakeBleCentral(
+      services: const [ganGen2Service],
+      responsePacket: cipher.encrypt(facelets),
+    );
+    addTearDown(central.close);
+    final session = await const GanCubeAdapter().connect(
+      central,
+      _supportedGanCandidate(),
+      monotonicClock: StopwatchMonotonicClock(),
+    );
+    addTearDown(session.close);
+    await session.start();
+
+    final writeStarted = Completer<void>();
+    final writeGate = Completer<void>();
+    central.onWrite = () async {
+      if (!writeStarted.isCompleted) writeStarted.complete();
+      await writeGate.future;
+    };
+    final inFlight = session.requestState();
+    await writeStarted.future;
+    final reset = (session as ResettableSmartCubeSession).resetStateToSolved();
+    final failed = expectLater(reset, throwsA(isA<CubeConnectionFailure>()));
+    await session.close();
+    writeGate.complete();
+    await inFlight;
+    await failed;
+
+    expect(central.writes, hasLength(3));
+  });
+
+  for (final failWrites in [false, true]) {
+    test(
+      'timeout sends recovery commands through the shared error path (failure $failWrites)',
+      () async {
+        _ManualTimer? recoveryTimer;
+        await runZoned(
+          () async {
+            final cipher = GanCubeCipher(macSalt: cubeMacSalt(_macAddress));
+            final state = Uint8List(20)
+              ..[0] = 0xed
+              ..[1] = 1
+              ..[2] = 20;
+            _setSolvedCubies(state, 32, 53, 69, 113);
+            final central = _FakeBleCentral(
+              services: const [ganGen4Service],
+              responsePacket: cipher.encrypt(state),
+            );
+            final session = await const GanCubeAdapter().connect(
+              central,
+              _supportedGanCandidate(),
+              monotonicClock: StopwatchMonotonicClock(),
+            );
+            final errors = <Object>[];
+            final subscription = session.events.listen(
+              (_) {},
+              onError: (Object error) => errors.add(error),
+            );
+            await session.start();
+            state[2] = 22;
+            central._values.add(cipher.encrypt(state));
+            await pumpEventQueue();
+            final live = Uint8List(20)
+              ..[0] = 1
+              ..[1] = 8
+              ..[6] = 24
+              ..[8] = 1;
+            central._values.add(cipher.encrypt(live));
+            await pumpEventQueue();
+            final before = central.writes.length;
+            if (failWrites) {
+              central.onWrite = () async {
+                throw StateError('write failed');
+              };
+            }
+            expect(recoveryTimer, isNotNull);
+            recoveryTimer!.fire();
+            await pumpEventQueue();
+            final commands = central.writes
+                .skip(before)
+                .map(cipher.decrypt)
+                .toList();
+            expect(commands.length, greaterThanOrEqualTo(2));
+            expect(
+              commands,
+              contains(
+                orderedEquals(
+                  createGanPacketDecoder(
+                    GanProtocolGeneration.gen4,
+                  ).requestFaceletsCommand,
+                ),
+              ),
+            );
+            expect(errors.isNotEmpty, failWrites);
+            await subscription.cancel();
+            await session.close();
+            await central.close();
+            expect(recoveryTimer?.isActive, isFalse);
+          },
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) {
+              if (duration != const Duration(minutes: 2)) {
+                return parent.createTimer(zone, duration, callback);
+              }
+              return recoveryTimer = _ManualTimer(
+                () => zone.runGuarded(callback),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  test(
+    'reset ignores pre-write solved reports and waits for a fresh solved reply',
+    () async {
+      final cipher = GanCubeCipher(macSalt: cubeMacSalt(_macAddress));
+      final solved = Uint8List(20);
+      _setBits(solved, 0, 4, 0x04);
+      _setBits(solved, 4, 8, 10);
+      _setSolvedCubies(solved, 12, 33, 47, 91);
+      final central = _FakeBleCentral(
+        services: const [ganGen2Service],
+        responsePacket: cipher.encrypt(solved),
+      );
+      final session = await const GanCubeAdapter().connect(
+        central,
+        _supportedGanCandidate(),
+        monotonicClock: StopwatchMonotonicClock(),
+      );
+      await session.start();
+      final writeGate = Completer<void>();
+      final unsolved = Uint8List.fromList(solved);
+      _setBits(unsolved, 4, 8, 0);
+      _setBits(unsolved, 12, 3, 1);
+      _setBits(unsolved, 15, 3, 0);
+      _setBits(unsolved, 47, 4, 1);
+      _setBits(unsolved, 51, 4, 0);
+      central.onWrite = () async {
+        if (central.writes.length == 3) await writeGate.future;
+        if (central.writes.length == 4) {
+          central._values.add(cipher.encrypt(unsolved));
+        }
+      };
+      var completed = false;
+      final reset = (session as ResettableSmartCubeSession)
+          .resetStateToSolved()
+          .then((_) => completed = true);
+      await pumpEventQueue();
+      central._values.add(cipher.encrypt(solved));
+      await pumpEventQueue();
+      expect(completed, isFalse);
+      writeGate.complete();
+      await pumpEventQueue();
+      expect(completed, isFalse);
+      _setBits(solved, 4, 8, 0);
+      central._values.add(cipher.encrypt(solved));
+      await reset;
+      expect(completed, isTrue);
+      await session.close();
+      await central.close();
+    },
+  );
   test('GAN adapter publishes initial state after listeners attach', () async {
     final cipher = GanCubeCipher(macSalt: cubeMacSalt(_macAddress));
     final facelets = Uint8List(20);
@@ -45,6 +215,43 @@ void main() {
     expect(central.disconnected, isTrue);
     await central.close();
   });
+
+  test(
+    'GAN adapter sends hardware reset then requests fresh facelets',
+    () async {
+      final cipher = GanCubeCipher(macSalt: cubeMacSalt(_macAddress));
+      final facelets = Uint8List(20);
+      _setBits(facelets, 0, 4, 0x04);
+      _setBits(facelets, 4, 8, 10);
+      _setSolvedCubies(facelets, 12, 33, 47, 91);
+      final central = _FakeBleCentral(
+        services: const [ganGen2Service],
+        responsePacket: cipher.encrypt(facelets),
+      );
+      final session = await const GanCubeAdapter().connect(
+        central,
+        _supportedGanCandidate(),
+        monotonicClock: StopwatchMonotonicClock(),
+      );
+      await session.start();
+
+      expect(session, isA<ResettableSmartCubeSession>());
+      central.onWrite = () async {
+        if (central.writes.length == 4) {
+          central._values.add(cipher.encrypt(facelets));
+        }
+      };
+      await (session as ResettableSmartCubeSession).resetStateToSolved();
+
+      final decoder = createGanPacketDecoder(GanProtocolGeneration.gen2);
+      expect(central.writes, hasLength(4));
+      expect(cipher.decrypt(central.writes[2]), decoder.resetToSolvedCommand);
+      expect(cipher.decrypt(central.writes[3]), decoder.requestFaceletsCommand);
+
+      await session.close();
+      await central.close();
+    },
+  );
 
   test(
     'GAN12 ui Maglev uses advertised hardware MAC instead of platform id',
@@ -383,6 +590,7 @@ final class _FakeBleCentral implements BleCentral {
   int disconnectCount = 0;
   int unsubscribeCount = 0;
   bool _didRespond = false;
+  Future<void> Function()? onWrite;
 
   @override
   Stream<BleAdvertisement> get advertisements => _advertisements.stream;
@@ -457,6 +665,7 @@ final class _FakeBleCentral implements BleCentral {
     Uint8List value,
   ) async {
     writes.add(Uint8List.fromList(value));
+    await onWrite?.call();
     if (_didRespond) return;
     _didRespond = true;
     final response = responsePacket;
@@ -472,6 +681,26 @@ final class _FakeBleCentral implements BleCentral {
     await _values.close();
     await _connectionStates.close();
   }
+}
+
+final class _ManualTimer implements Timer {
+  _ManualTimer(this._callback);
+
+  final void Function() _callback;
+  @override
+  bool isActive = true;
+  @override
+  int tick = 0;
+
+  void fire() {
+    if (!isActive) return;
+    isActive = false;
+    tick++;
+    _callback();
+  }
+
+  @override
+  void cancel() => isActive = false;
 }
 
 void _setSolvedCubies(

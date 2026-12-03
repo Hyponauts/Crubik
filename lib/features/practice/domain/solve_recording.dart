@@ -4,6 +4,8 @@ import '../../cube/domain/smart_cube_event.dart';
 
 const solveRecordingFormatVersion = 1;
 const adaptiveQuaternionReduction = 'adaptive_quaternion_1deg_v1';
+const adaptiveQuaternionPlateauReduction =
+    'adaptive_quaternion_1deg_plateau_v2';
 
 enum RecordingTimingSource {
   cubeClock('cube_clock'),
@@ -36,6 +38,7 @@ CubeProtocolFamily cubeProtocolFamilyFromRecordingValue(String value) =>
 
 enum RecordingGapReason {
   missedMoves('missed_moves'),
+  recoveryTimeout('recovery_timeout'),
   malformedPacket('malformed_packet'),
   connectionDiscontinuity('connection_discontinuity'),
   stateTransition('state_transition'),

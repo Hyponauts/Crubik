@@ -37,6 +37,9 @@ final class PracticeInputCoordinator {
 
   void exitDemo() => _practice.clearDemoInput();
 
+  Future<void> resetCubeStateToSolved() =>
+      _practice.resetCubeState(_connection.resetCubeStateToSolved);
+
   Future<void> connect(CubeDeviceCandidate device) async {
     if (_practice.inputMode == PracticeInputMode.demo) {
       _practice.clearDemoInput();

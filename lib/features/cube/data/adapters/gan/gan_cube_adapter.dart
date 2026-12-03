@@ -103,7 +103,8 @@ final class GanCubeAdapter implements SmartCubeAdapter {
   }
 }
 
-final class _GanCubeSession extends BleSmartCubeSession {
+final class _GanCubeSession extends BleSmartCubeSession
+    implements ResettableSmartCubeSession {
   _GanCubeSession(
     super.central, {
     required super.deviceId,
@@ -124,6 +125,10 @@ final class _GanCubeSession extends BleSmartCubeSession {
   final GanProtocolDefinition protocol;
   final GanPacketDecoder decoder;
   final GanCubeCipher cipher;
+  Future<void> _commandTail = Future.value();
+  Timer? _recoveryTimer;
+  Completer<void>? _resetConfirmation;
+  bool _awaitingResetState = false;
   CubeCapabilities _capabilities = const CubeCapabilities(
     initialState: true,
     moveHistory: true,
@@ -175,35 +180,7 @@ final class _GanCubeSession extends BleSmartCubeSession {
         'message=${packet.kind.name} events=${packet.events.length} '
             'commands=${packet.commands.length}',
       );
-      for (final event in packet.events) {
-        if (isClosed) return;
-        if (event case SmartCubeCapabilitiesEvent(:final capabilities)) {
-          _capabilities = capabilities;
-        }
-        emitEvent(event);
-        if (event is SmartCubeStateEvent) handshake.completeState();
-      }
-      for (final command in packet.commands) {
-        unawaited(
-          _sendProtocolCommand(command).onError((error, stackTrace) {
-            if (isClosed) return;
-            emitEvent(
-              SmartCubeDataGapEvent(
-                reason: SmartCubeDataGapReason.missedMoves,
-                receivedAt: receivedAt,
-                hostTimestamp: hostTimestamp,
-              ),
-            );
-            emitError(
-              CubeConnectionFailure(
-                CubeConnectionFailureCode.connectionFailed,
-                error?.toString() ?? 'Unknown BLE command error.',
-              ),
-              stackTrace,
-            );
-          }),
-        );
-      }
+      _handleDecodedPacket(packet, receivedAt, hostTimestamp);
     } catch (error, stackTrace) {
       if (isStarted) {
         emitEvent(
@@ -227,17 +204,144 @@ final class _GanCubeSession extends BleSmartCubeSession {
     }
   }
 
-  Future<void> _sendProtocolCommand(Uint8List command) => central.write(
-    deviceId,
-    protocol.service,
-    protocol.commandCharacteristic,
-    cipher.encrypt(command),
-  );
+  void _handleDecodedPacket(
+    GanDecodedPacket packet,
+    DateTime receivedAt,
+    Duration hostTimestamp,
+  ) {
+    for (final event in packet.events) {
+      _publishEvent(event);
+    }
+    for (final command in packet.commands) {
+      unawaited(
+        _sendProtocolCommand(command).onError((error, stackTrace) {
+          if (isClosed) return;
+          emitEvent(
+            SmartCubeDataGapEvent(
+              reason: SmartCubeDataGapReason.missedMoves,
+              receivedAt: receivedAt,
+              hostTimestamp: hostTimestamp,
+            ),
+          );
+          emitError(
+            CubeConnectionFailure(
+              CubeConnectionFailureCode.connectionFailed,
+              error?.toString() ?? 'Unknown BLE command error.',
+            ),
+            stackTrace,
+          );
+        }),
+      );
+    }
+    _syncRecoveryTimer();
+  }
+
+  void _publishEvent(SmartCubeEvent event) {
+    if (isClosed) return;
+    if (event case SmartCubeCapabilitiesEvent(:final capabilities)) {
+      _capabilities = capabilities;
+    }
+    emitEvent(event);
+    if (_awaitingResetState &&
+        event is SmartCubeStateEvent &&
+        event.state.isSolved) {
+      final confirmation = _resetConfirmation;
+      if (confirmation != null && !confirmation.isCompleted) {
+        confirmation.complete();
+      }
+    }
+    if (event is SmartCubeStateEvent) handshake.completeState();
+  }
+
+  void _syncRecoveryTimer() {
+    final modern = decoder;
+    if (modern is! GanModernPacketDecoder || !modern.hasPendingRecovery) {
+      _recoveryTimer?.cancel();
+      _recoveryTimer = null;
+      return;
+    }
+    _recoveryTimer ??= Timer(const Duration(minutes: 2), () {
+      _recoveryTimer = null;
+      if (isClosed || !modern.hasPendingRecovery) return;
+      final receivedAt = DateTime.now().toUtc();
+      final hostTimestamp = monotonicClock.now;
+      final packet = modern.expirePendingRecovery(receivedAt, hostTimestamp);
+      onDiagnostic?.call('protocol.recovery.timed-out', null);
+      _handleDecodedPacket(packet, receivedAt, hostTimestamp);
+    });
+  }
+
+  Future<void> _sendProtocolCommand(
+    Uint8List command, {
+    void Function()? onDispatch,
+  }) {
+    // History recovery and state requests can be issued by adjacent packets.
+    // BLE writes must stay ordered even when their callers do not await them.
+    final write = _commandTail.then((_) {
+      if (isClosed) {
+        throw const CubeConnectionFailure(
+          CubeConnectionFailureCode.connectionFailed,
+          'The cube session closed before the command was sent.',
+        );
+      }
+      onDispatch?.call();
+      return central.write(
+        deviceId,
+        protocol.service,
+        protocol.commandCharacteristic,
+        cipher.encrypt(command),
+      );
+    });
+    _commandTail = write.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return write;
+  }
 
   @override
   Future<void> requestState() {
     ensureStartedForStateRequest();
     return _sendProtocolCommand(decoder.requestFaceletsCommand);
+  }
+
+  @override
+  Future<void> resetStateToSolved() async {
+    ensureStartedForStateRequest();
+    if (_resetConfirmation != null) {
+      throw StateError('A state reset is already in progress.');
+    }
+    final confirmation = Completer<void>();
+    _resetConfirmation = confirmation;
+    confirmation.future.ignore();
+    try {
+      await _sendProtocolCommand(decoder.resetToSolvedCommand);
+      decoder.resetTracking();
+      _syncRecoveryTimer();
+      await _sendProtocolCommand(
+        decoder.requestFaceletsCommand,
+        onDispatch: () => _awaitingResetState = true,
+      );
+      await confirmation.future.timeout(const Duration(seconds: 4));
+    } finally {
+      _awaitingResetState = false;
+      _resetConfirmation = null;
+    }
+  }
+
+  @override
+  Future<void> closeAdditionalResources() async {
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
+    final confirmation = _resetConfirmation;
+    if (confirmation != null && !confirmation.isCompleted) {
+      confirmation.completeError(
+        const CubeConnectionFailure(
+          CubeConnectionFailureCode.connectionFailed,
+          'The cube disconnected during state reset.',
+        ),
+      );
+    }
   }
 }
 
