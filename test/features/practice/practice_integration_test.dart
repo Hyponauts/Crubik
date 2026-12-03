@@ -515,7 +515,7 @@ void main() {
       expect(practice.pendingSolveReview?.scramble, completedScramble);
       expect(
         find.bySemanticsLabel(
-          RegExp(r'Solve complete\. Time 8\.00\. 20 turns\. TPS 2\.5\.'),
+          RegExp(r'Solve complete\. Result: 8\.00\. 20 turns\. TPS 2\.5\.'),
         ),
         findsOneWidget,
       );

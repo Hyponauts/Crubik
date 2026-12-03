@@ -38,6 +38,20 @@ enum SolveOutcome {
         );
 }
 
+enum SolveTimingIssue {
+  startNotObserved('start_not_observed', 1),
+  finishNotObserved('finish_not_observed', 2),
+  recoveryTimedOut('recovery_timed_out', 4),
+  finishBeforeStart('finish_before_start', 8);
+
+  const SolveTimingIssue(this.code, this.storageBit);
+
+  final String code;
+
+  /// Stable flag in the solve summary, independent of enum ordering.
+  final int storageBit;
+}
+
 /// The normalized source that completed a solve.
 ///
 /// Known sources are constants so application code cannot persist accidental
@@ -91,13 +105,16 @@ final class SolveRecord {
     this.inputSource = SolveInputSource.manual,
     this.inspectionElapsed,
     this.startTrigger,
-    this.isTimingReliable = true,
+    bool isTimingReliable = true,
+    Set<SolveTimingIssue> timingIssues = const {},
     this.hasRecording = false,
     this.outcome = SolveOutcome.completed,
     this.sessionId = defaultPracticeSessionId,
     this.sessionName = 'SpeedSolving',
     SolveMethodConfig? method,
-  }) : method = method ?? SolveMethodConfig.preset(SolveMethodPreset.cfop);
+  }) : isTimingReliable = isTimingReliable && timingIssues.isEmpty,
+       timingIssues = Set.unmodifiable(timingIssues),
+       method = method ?? SolveMethodConfig.preset(SolveMethodPreset.cfop);
 
   final String id;
   final String scramble;
@@ -117,6 +134,7 @@ final class SolveRecord {
 
   /// False when recovery or a state report leaves a solve boundary unobserved.
   final bool isTimingReliable;
+  final Set<SolveTimingIssue> timingIssues;
   final bool hasRecording;
   final SolveOutcome outcome;
 
@@ -136,6 +154,7 @@ final class SolveRecord {
     inspectionElapsed: inspectionElapsed,
     startTrigger: startTrigger,
     isTimingReliable: isTimingReliable,
+    timingIssues: timingIssues,
     hasRecording: hasRecording ?? this.hasRecording,
     outcome: outcome,
     sessionId: sessionId,
@@ -168,6 +187,8 @@ final class SolveRecord {
     'elapsed_ms': hasVerifiedTime ? elapsed.inMilliseconds : null,
     'recorded_elapsed_ms': elapsed.inMilliseconds,
     'timing_reliable': isTimingReliable,
+    if (timingIssues.isNotEmpty)
+      'timing_issues': [for (final issue in timingIssues) issue.code],
     'outcome': outcome.name,
     'move_count': moveCount,
     'created_at': createdAt.toIso8601String(),
@@ -190,6 +211,11 @@ final class SolveRecord {
     ),
     isTimingReliable:
         (json['timing_reliable'] as bool?) ?? json['elapsed_ms'] != null,
+    timingIssues: {
+      if (json['timing_issues'] case final List<Object?> codes)
+        for (final issue in SolveTimingIssue.values)
+          if (codes.contains(issue.code)) issue,
+    },
     outcome: SolveOutcome.fromSerializedValue(json['outcome'] as String?),
     hasRecording: json['recording'] is Map,
     moveCount: json['move_count']! as int,

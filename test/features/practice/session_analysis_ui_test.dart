@@ -51,6 +51,13 @@ void main() {
       await tester.tap(abort.hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('Abort solve?'), findsOneWidget);
+      final cancel = tester.getCenter(find.text('Cancel').hitTestable());
+      final discard = tester.getCenter(find.text('Discard').hitTestable());
+      final save = tester.getCenter(find.text('Save as DNF').hitTestable());
+      expect(discard.dy, closeTo(cancel.dy, 0.5));
+      expect(save.dy, closeTo(cancel.dy, 0.5));
+      expect(discard.dx, greaterThan(cancel.dx));
+      expect(save.dx, greaterThan(discard.dx));
 
       clock.value = const Duration(seconds: 5);
       await tester.tap(find.text('Cancel').hitTestable());
@@ -70,6 +77,10 @@ void main() {
       if (saveAsDnf) {
         expect(practice.solves.single.outcome, SolveOutcome.dnf);
         expect(practice.solves.single.elapsed, const Duration(seconds: 5));
+        await tester.tap(find.text('Analyze').last);
+        await tester.pumpAndSettle();
+        expect(find.text('DNF').hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Eligible for averages'), findsOneWidget);
       } else {
         expect(practice.solves, isEmpty);
       }
@@ -233,7 +244,7 @@ void main() {
       );
       expect(unavailableValues, findsNWidgets(2));
       expect(find.byTooltip('No telemetry recorded'), findsOneWidget);
-      expect(find.byTooltip('Verified solve time'), findsOneWidget);
+      expect(find.byTooltip('Eligible for averages'), findsOneWidget);
       expect(
         tester
             .widgetList<Text>(unavailableValues)
@@ -357,7 +368,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       await tester.scrollUntilVisible(
-        find.text('ADD STAGE'),
+        find.text('ADD STEP'),
         100,
         scrollable: find
             .descendant(
@@ -366,7 +377,7 @@ void main() {
             )
             .first,
       );
-      expect(find.text('ADD STAGE').hitTestable(), findsOneWidget);
+      expect(find.text('ADD STEP').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.byIcon(Icons.close).first);
       await tester.tap(find.byIcon(Icons.close).first);
@@ -706,14 +717,11 @@ void main() {
     expect(find.byKey(const Key('average-member-solves')), findsOneWidget);
     expect(find.text('BEST OUT'), findsOneWidget);
     expect(find.text('WORST OUT'), findsOneWidget);
-    expect(
-      find.byTooltip('Telemetry used in stage averages'),
-      findsNWidgets(2),
-    );
+    expect(find.byTooltip('Telemetry used in step averages'), findsNWidgets(2));
     expect(find.byTooltip('No telemetry recorded'), findsNWidgets(3));
     await tester.tap(find.descendant(of: detail, matching: find.text('INFO')));
     await tester.pumpAndSettle();
-    expect(find.text('STAGE DATA FROM'), findsOneWidget);
+    expect(find.text('STEP DATA FROM'), findsOneWidget);
     expect(find.text('2 SOLVES'), findsOneWidget);
     await tester.tap(
       find.descendant(of: detail, matching: find.text('SOLVES')),

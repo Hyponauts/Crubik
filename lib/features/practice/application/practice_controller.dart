@@ -179,7 +179,7 @@ final class PracticeController extends ChangeNotifier {
   Duration? _inspectionElapsed;
   Duration? _solveStartedAt;
   Object? _activeSolveToken;
-  bool _isTimingReliable = true;
+  final Set<SolveTimingIssue> _timingIssues = {};
   SolveStartTrigger? _startTrigger;
   CubeMove? _lastAppliedMove;
   int _cubeMoveRevision = 0;
@@ -700,7 +700,7 @@ final class PracticeController extends ChangeNotifier {
         if (_phase == PracticePhase.solving) {
           _recordingBuilder.recordSmartCubeGap(event);
           if (event.reason == SmartCubeDataGapReason.recoveryTimeout) {
-            _isTimingReliable = false;
+            _timingIssues.add(SolveTimingIssue.recoveryTimedOut);
             _completeSolve(
               inputSource: SolveInputSource.smartCube,
               completedAtHostTimestamp: event.hostTimestamp,
@@ -814,7 +814,7 @@ final class PracticeController extends ChangeNotifier {
     }
     if (update
         case SmartCubeStateEvent() || SmartCubeMoveEvent(recovered: true)) {
-      _isTimingReliable = false;
+      _timingIssues.add(SolveTimingIssue.startNotObserved);
     }
     _startSolvingFromInspection(update.hostTimestamp);
     if (update is SmartCubeStateEvent) {
@@ -901,7 +901,7 @@ final class PracticeController extends ChangeNotifier {
     if (!_cubeState.isSolved) return false;
     if (update
         case SmartCubeStateEvent() || SmartCubeMoveEvent(recovered: true)) {
-      _isTimingReliable = false;
+      _timingIssues.add(SolveTimingIssue.finishNotObserved);
     }
     _completeSolve(
       inputSource: update is SmartCubeMoveEvent
@@ -1014,7 +1014,7 @@ final class PracticeController extends ChangeNotifier {
   }) {
     if (_phase != PracticePhase.solving) return;
     if (completedAtHostTimestamp < _solveStartedAt!) {
-      _isTimingReliable = false;
+      _timingIssues.add(SolveTimingIssue.finishBeforeStart);
     }
     _clock.stopAt(completedAtHostTimestamp);
     _ticker?.cancel();
@@ -1032,7 +1032,7 @@ final class PracticeController extends ChangeNotifier {
       inputSource: inputSource,
       inspectionElapsed: _inspectionElapsed,
       startTrigger: _startTrigger,
-      isTimingReliable: _isTimingReliable,
+      timingIssues: _timingIssues,
       hasRecording: recording != null,
       outcome: outcome,
       sessionId: session.id,
@@ -1324,7 +1324,7 @@ final class PracticeController extends ChangeNotifier {
     _startTrigger = null;
     _solveStartedAt = null;
     _activeSolveToken = null;
-    _isTimingReliable = true;
+    _timingIssues.clear();
     _attemptInputMode = null;
     _attemptSession = null;
     _restoreSessionSettings();

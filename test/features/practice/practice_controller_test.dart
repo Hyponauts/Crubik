@@ -1089,6 +1089,7 @@ void main() {
       final solve = controller.solves.single;
       expect(solve.outcome, SolveOutcome.unknown);
       expect(solve.isTimingReliable, isFalse);
+      expect(solve.timingIssues, {SolveTimingIssue.recoveryTimedOut});
       expect(solve.isAverageEligible, isFalse);
       expect(solve.hasRecording, isTrue);
       expect(controller.pendingSolveReview?.outcome, SolveOutcome.unknown);
@@ -1097,6 +1098,7 @@ void main() {
       expect(recorded['elapsed_ms'], isNull);
       expect(recorded['recorded_elapsed_ms'], 120000);
       expect(recorded['outcome'], 'unknown');
+      expect(recorded['timing_issues'], ['recovery_timed_out']);
       expect(recorded['recording'], isNotNull);
     },
   );

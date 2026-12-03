@@ -17,15 +17,14 @@ String formatPracticeDuration(Duration duration) {
 String formatOptionalPracticeDuration(Duration? duration) =>
     duration == null ? '—' : formatPracticeDuration(duration);
 
-String formatSolveResult(SolveRecord solve, {String unavailableLabel = '—'}) =>
-    switch (solve.outcome) {
-      SolveOutcome.dnf => 'DNF',
-      SolveOutcome.dns => 'DNS',
-      SolveOutcome.unknown => 'Unknown outcome',
-      SolveOutcome.completed when solve.isTimingReliable =>
-        formatPracticeDuration(solve.elapsed),
-      _ => unavailableLabel,
-    };
+String formatSolveResult(SolveRecord solve) => switch (solve.outcome) {
+  SolveOutcome.dnf => 'DNF',
+  SolveOutcome.dns => 'DNS',
+  SolveOutcome.completed when solve.hasVerifiedTime => formatPracticeDuration(
+    solve.elapsed,
+  ),
+  _ => 'Result unavailable',
+};
 
 String formatAverageResult(SolveAverageRecord? average) =>
     switch (average?.status) {

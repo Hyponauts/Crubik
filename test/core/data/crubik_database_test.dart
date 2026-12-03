@@ -18,6 +18,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 void main() {
+  test('retains multiple timing issues in a solve summary', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = DriftSolveHistoryRepository(database);
+    final solve = SolveRecord(
+      id: 'unverified-solve',
+      scramble: 'R U',
+      elapsed: const Duration(seconds: 12),
+      moveCount: 2,
+      createdAt: DateTime.utc(2026),
+      timingIssues: {
+        SolveTimingIssue.startNotObserved,
+        SolveTimingIssue.finishNotObserved,
+      },
+    );
+
+    await repository.add(solve);
+    final restored = (await repository.load()).single;
+
+    expect(restored.timingIssues, solve.timingIssues);
+    expect(restored.hasVerifiedTime, isFalse);
+    expect(restored.elapsed, solve.elapsed);
+    expect(
+      SolveRecord.fromJson(restored.toJson()).timingIssues,
+      solve.timingIssues,
+    );
+  });
+
   test('precise attempt order and rolling membership survive reload', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -658,7 +686,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6, 7, 8]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -741,7 +769,7 @@ void main() {
           'CREATE INDEX solve_averages_end_solve_id ON solve_averages (end_solve_id)',
         );
       }
-      if (version == 8) {
+      if (version >= 8) {
         legacy.execute(
           'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
         );
@@ -803,9 +831,9 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 9);
+      expect(database.schemaVersion, 10);
       expect(restored.createdAt, DateTime.utc(2025));
-      expect(await repository.loadAverages(), isEmpty);
+      expect(await repository.loadAverages(), hasLength(version >= 9 ? 1 : 0));
       expect(restored.id, 'legacy-solve');
       expect(restored.elapsed, const Duration(seconds: 12));
       expect(
@@ -817,6 +845,7 @@ void main() {
         version >= 2 ? SolveStartTrigger.firstMove : null,
       );
       expect(restored.isTimingReliable, isTrue);
+      expect(restored.timingIssues, isEmpty);
       expect(restored.outcome, SolveOutcome.completed);
       expect(restored.sessionId, defaultPracticeSessionId);
       expect(restored.method.preset, SolveMethodPreset.cfop);

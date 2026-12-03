@@ -646,10 +646,7 @@ class _SolveRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    formatSolveResult(
-                      solve,
-                      unavailableLabel: 'Timing unavailable',
-                    ),
+                    formatSolveResult(solve),
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -682,17 +679,13 @@ class _SolveRow extends StatelessWidget {
                 const SizedBox(height: 4),
                 SolveEvidenceIcon(
                   key: Key('single-timing-${solve.id}'),
-                  icon: solve.hasVerifiedTime
+                  icon: solve.isAverageEligible
                       ? Icons.timer_outlined
-                      : solve.outcome.isFailure
-                      ? Icons.timer_off_outlined
-                      : Icons.warning_amber_rounded,
-                  label: solve.hasVerifiedTime
-                      ? 'Verified solve time'
-                      : solve.outcome.isFailure
-                      ? 'No finishing time for this result'
-                      : 'Unverified solve time',
-                  highlighted: solve.hasVerifiedTime,
+                      : Icons.timer_off_outlined,
+                  label: solve.isAverageEligible
+                      ? 'Eligible for averages'
+                      : 'Excluded from averages',
+                  highlighted: solve.isAverageEligible,
                 ),
               ],
             ),

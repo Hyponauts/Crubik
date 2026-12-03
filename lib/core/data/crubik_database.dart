@@ -28,6 +28,8 @@ class SolveEntries extends Table {
   BoolColumn get timingReliable =>
       boolean().withDefault(const Constant(true))();
 
+  IntColumn get timingIssueMask => integer().withDefault(const Constant(0))();
+
   TextColumn get outcome => text().withDefault(const Constant('completed'))();
 
   DateTimeColumn get createdAt => dateTime()();
@@ -135,7 +137,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -179,6 +181,9 @@ final class CrubikDatabase extends _$CrubikDatabase {
       if (from < 9) {
         // The window membership rules now exclude attempts without verified times.
         await delete(solveAverages).go();
+      }
+      if (from < 10) {
+        await migrator.addColumn(solveEntries, solveEntries.timingIssueMask);
       }
       // Drift stamps the version after onUpgrade. Commit it with the schema
       // so a restart between those steps cannot rerun completed DDL.
@@ -395,6 +400,10 @@ final class DriftSolveHistoryRepository
             scramble: row.scramble,
             elapsed: Duration(milliseconds: row.elapsedMs),
             isTimingReliable: row.timingReliable,
+            timingIssues: {
+              for (final issue in SolveTimingIssue.values)
+                if ((row.timingIssueMask & issue.storageBit) != 0) issue,
+            },
             outcome: SolveOutcome.fromSerializedValue(row.outcome),
             hasRecording: result.read(hasRecording) ?? false,
             moveCount: row.moveCount,
@@ -450,6 +459,12 @@ final class DriftSolveHistoryRepository
                 ),
                 inputSource: solve.inputSource.serializedValue,
                 timingReliable: Value(solve.isTimingReliable),
+                timingIssueMask: Value(
+                  solve.timingIssues.fold(
+                    0,
+                    (mask, issue) => mask | issue.storageBit,
+                  ),
+                ),
                 outcome: Value(solve.outcome.name),
                 inspectionElapsedMs: Value(
                   solve.inspectionElapsed?.inMilliseconds,

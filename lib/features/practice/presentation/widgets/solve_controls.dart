@@ -34,6 +34,9 @@ Future<void> requestSolveAbort(
   final token = practice.activeSolveToken;
   if (token == null || ModalRoute.isCurrentOf(context) != true) return;
 
+  const actionStyle = ButtonStyle(
+    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6)),
+  );
   final choice = await showDialog<_AbortChoice>(
     context: context,
     builder: (context) => ListenableBuilder(
@@ -48,25 +51,50 @@ Future<void> requestSolveAbort(
           });
         }
         return AlertDialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 24,
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           title: const Text('Abort solve?'),
           content: const Text('Discard this attempt or save it as DNF.'),
           actions: [
-            TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: stillActive
-                  ? () => Navigator.pop(context, _AbortChoice.discard)
-                  : null,
-              child: const Text('Discard'),
-            ),
-            FilledButton(
-              onPressed: stillActive
-                  ? () => Navigator.pop(context, _AbortChoice.saveAsDnf)
-                  : null,
-              child: const Text('Save as DNF'),
+            Row(
+              spacing: 6,
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: TextButton(
+                    style: actionStyle,
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel', textAlign: TextAlign.center),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: TextButton(
+                    style: actionStyle,
+                    onPressed: stillActive
+                        ? () => Navigator.pop(context, _AbortChoice.discard)
+                        : null,
+                    child: const Text('Discard', textAlign: TextAlign.center),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: FilledButton(
+                    style: actionStyle,
+                    onPressed: stillActive
+                        ? () => Navigator.pop(context, _AbortChoice.saveAsDnf)
+                        : null,
+                    child: const Text(
+                      'Save as DNF',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         );

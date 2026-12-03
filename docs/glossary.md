@@ -38,14 +38,14 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Countable solve | A move sequence prepared for counting. `CountableSolve` pairs adjacent identical quarter turns (`R R` or `R' R'` → `R2`) without changing raw evidence. Analysis folds within a stage, not across stage boundaries; it does not cancel inverse turns or optimize the algorithm. |
 | AUF | Adjustment of the U face, usually a final alignment turn. Crubik's solved-position checks include alignment; there is no separate AUF statistics row. |
 
-### Methods and stages
+### Methods and steps
 
 | Term | Meaning |
 | --- | --- |
 | Method | A solving approach represented in Crubik by an ordered sequence of milestones. |
 | Preset | A built-in sequence of milestones for a solving method. |
 | Custom | A method configuration where the user selects and reorders supported milestones. The final stage still requires a fully solved cube. |
-| Stage | The part of a solve ending at a configured cube-state milestone. The Steps table shows the recorded intervals for each stage. |
+| Solve step | The part of a solve ending at a configured cube-state milestone. The Steps table shows the recorded intervals for each step. The code calls this a stage. |
 | Milestone | A cube-state condition that marks progress. It identifies an achieved state, not the algorithm the cuber used. |
 | Cross | Four first-layer edges solved and aligned with the side centers. Crubik currently evaluates only the U/D Cross faces: U is white and D is yellow in the model's fixed color scheme, regardless of how the cuber holds the cube. |
 | F2L | First Two Layers: solving the first-layer corners and middle-layer edges, commonly by pairing and inserting them. |
@@ -67,7 +67,7 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | CFOP 4-look LL | A preset with EOLL → OCLL → CPLL → EPLL: four looks for the last layer. |
 | Layer by Layer (LBL) | A family of beginner methods solving layers successively. Crubik's preset is Cross → FL → SL → EOLL → OCLL → CPLL → EPLL; other tutorials may use different last-layer orders. |
 | Case | A recognizable arrangement addressed by an algorithm. Crubik does not currently identify cases. |
-| Skipped stage | A stage whose milestone is already satisfied initially or at the same move as an earlier milestone. This does not prove the cuber intentionally skipped an algorithm. |
+| Skipped step | A step whose milestone is already satisfied initially or at the same move as an earlier milestone. This does not prove the cuber intentionally skipped an algorithm. |
 
 ### Attempts and statistics
 
@@ -80,7 +80,7 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Inspection | Time to examine the scrambled cube before the timed solve. It is recorded separately when observed. |
 | Recognition | A telemetry-based estimate of the pause before a stage's first move, not a direct measure of how long the cuber spends thinking. |
 | Execution | The elapsed intervals from a stage's first move through its final move, including any pauses between those moves. |
-| Step time | The duration of one stage: recognition plus execution. |
+| Step time | The duration of one step: recognition plus execution. |
 | Total time | In the Steps table, the cumulative time on the host clock from solve start to the end of that stage. |
 | TPS | Turns per second. Stage TPS uses the full step duration, including recognition; whole-solve TPS uses reliable elapsed solve time. Aggregate TPS is a mean of available individual TPS values, not total turns divided by total duration. |
 | Regrip | A change of hand grip in cubing. Crubik estimates distinct whole-cube orientation-change episodes, not actual hand contacts; a grip change with no sensed rotation cannot be counted. Without usable orientation telemetry this value is unavailable, not zero. |
