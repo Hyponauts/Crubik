@@ -20,6 +20,41 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  testWidgets('Single rounds a bound upwards but marks it excluded', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.reset);
+    final repository = MemorySolveHistoryRepository();
+    await repository.add(
+      SolveRecord(
+        id: 'bounded-solve',
+        scramble: 'R U',
+        elapsed: const Duration(seconds: 8),
+        elapsedUpperBound: const Duration(seconds: 8, microseconds: 1),
+        moveCount: 1,
+        createdAt: DateTime.utc(2026),
+        timingIssues: {SolveTimingIssue.finishNotObserved},
+      ),
+    );
+    final practice = createTestPracticeController(repository: repository)
+      ..activateDemoInput();
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analyze').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('≤ 8.01'), findsOneWidget);
+    expect(find.byTooltip('Excluded from averages'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final (viewport, saveAsDnf) in [
     (const Size(320, 568), false),
     (const Size(1200, 800), true),

@@ -178,6 +178,7 @@ final class PracticeController extends ChangeNotifier {
   Duration? _inspectionDeadline;
   Duration? _inspectionElapsed;
   Duration? _solveStartedAt;
+  bool _canBoundFromInspectionDeadline = false;
   Object? _activeSolveToken;
   final Set<SolveTimingIssue> _timingIssues = {};
   SolveStartTrigger? _startTrigger;
@@ -667,6 +668,7 @@ final class PracticeController extends ChangeNotifier {
 
   void markSmartCubeDisconnected() {
     if (!smartCubeWorkflowActive) return;
+    _canBoundFromInspectionDeadline = false;
     if (_phase == PracticePhase.solving) {
       _recordingBuilder.recordGap(
         RecordingGapReason.connectionDiscontinuity,
@@ -697,6 +699,7 @@ final class PracticeController extends ChangeNotifier {
       case SmartCubeCapabilitiesEvent(:final capabilities):
         _recordingBuilder.configureSource(capabilities: capabilities);
       case SmartCubeDataGapEvent():
+        _canBoundFromInspectionDeadline = false;
         if (_phase == PracticePhase.solving) {
           _recordingBuilder.recordSmartCubeGap(event);
           if (event.reason == SmartCubeDataGapReason.recoveryTimeout) {
@@ -828,6 +831,9 @@ final class PracticeController extends ChangeNotifier {
   }
 
   bool _handleSolvingUpdate(SmartCubeUpdate update, String previousFacelets) {
+    if (update.hostTimestamp < _solveStartedAt!) {
+      _canBoundFromInspectionDeadline = false;
+    }
     if (update case SmartCubeMoveEvent(:final move)) {
       _currentMoves.add(move);
     }
@@ -908,8 +914,22 @@ final class PracticeController extends ChangeNotifier {
           ? SolveInputSource.smartCube
           : SolveInputSource.smartCubeState,
       completedAtHostTimestamp: update.hostTimestamp,
+      elapsedUpperBound: _trySolveTimeUpperBound(update),
     );
     return true;
+  }
+
+  Duration? _trySolveTimeUpperBound(SmartCubeUpdate finish) {
+    // A first-move receipt is not a lower bound on the physical start. Only
+    // use the deadline when the timer itself started the attempt without any
+    // known discontinuity. The solved state's receipt bounds the finish.
+    if (!_canBoundFromInspectionDeadline || finish is! SmartCubeStateEvent) {
+      return null;
+    }
+    final receipt = finish.hostTimestamp;
+    final elapsed = receipt - _solveStartedAt!;
+    if (elapsed <= Duration.zero || receipt > _monotonicClock.now) return null;
+    return elapsed;
   }
 
   void _recordPreparationMove(CubeMove move) {
@@ -1011,6 +1031,7 @@ final class PracticeController extends ChangeNotifier {
     required SolveInputSource inputSource,
     required Duration completedAtHostTimestamp,
     SolveOutcome outcome = SolveOutcome.completed,
+    Duration? elapsedUpperBound,
   }) {
     if (_phase != PracticePhase.solving) return;
     if (completedAtHostTimestamp < _solveStartedAt!) {
@@ -1027,6 +1048,7 @@ final class PracticeController extends ChangeNotifier {
       id: createdAt.microsecondsSinceEpoch.toString(),
       scramble: _scramble!.toString(),
       elapsed: _clock.elapsed,
+      elapsedUpperBound: elapsedUpperBound,
       moveCount: CountableSolve.fromMoves(_currentMoves).moves.length,
       createdAt: createdAt,
       inputSource: inputSource,
@@ -1111,6 +1133,8 @@ final class PracticeController extends ChangeNotifier {
     _clearAttemptTiming();
     _attemptInputMode = _inputMode;
     _attemptSession = selectedSession;
+    _canBoundFromInspectionDeadline =
+        smartCubeWorkflowActive && _hasAuthoritativeCubeState;
     final startedAt = _monotonicClock.now;
     if (preInspectionDelay == Duration.zero) {
       _beginInspection(startedAt: startedAt);
@@ -1133,7 +1157,7 @@ final class PracticeController extends ChangeNotifier {
     _phase = PracticePhase.inspection;
     final now = _monotonicClock.now;
     if (now >= _inspectionDeadline!) {
-      _startSolvingFromInspection(now);
+      _startSolvingFromInspection(now, triggeredByDeadline: true);
       notifyListeners();
       return;
     }
@@ -1141,11 +1165,15 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _startSolvingFromInspection(Duration hostTimestamp) {
+  void _startSolvingFromInspection(
+    Duration hostTimestamp, {
+    bool triggeredByDeadline = false,
+  }) {
     if (_phase != PracticePhase.inspection) return;
     final startedAt = _inspectionStartedAt!;
     final deadline = _inspectionDeadline!;
     final solveStartedAt = hostTimestamp >= deadline ? deadline : hostTimestamp;
+    _canBoundFromInspectionDeadline &= triggeredByDeadline;
     if (hostTimestamp >= deadline) {
       _inspectionElapsed = inspectionDuration;
       _startTrigger = SolveStartTrigger.inspectionTimeout;
@@ -1180,7 +1208,7 @@ final class PracticeController extends ChangeNotifier {
         final now = _monotonicClock.now;
         final deadline = _inspectionDeadline!;
         if (now >= deadline) {
-          _startSolvingFromInspection(now);
+          _startSolvingFromInspection(now, triggeredByDeadline: true);
           notifyListeners();
           return;
         }
@@ -1323,6 +1351,7 @@ final class PracticeController extends ChangeNotifier {
     _inspectionElapsed = null;
     _startTrigger = null;
     _solveStartedAt = null;
+    _canBoundFromInspectionDeadline = false;
     _activeSolveToken = null;
     _timingIssues.clear();
     _attemptInputMode = null;

@@ -18,6 +18,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 void main() {
+  test('retains a time bound separately from the timer reading', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = DriftSolveHistoryRepository(database);
+    const upperBound = Duration(seconds: 12, microseconds: 1);
+    final solve = SolveRecord(
+      id: 'bounded-solve',
+      scramble: 'R U',
+      elapsed: const Duration(seconds: 12),
+      elapsedUpperBound: upperBound,
+      moveCount: 2,
+      createdAt: DateTime.utc(2026),
+      timingIssues: {SolveTimingIssue.finishNotObserved},
+    );
+
+    await repository.add(solve);
+    final restored = (await repository.load()).single;
+
+    expect(restored.elapsedUpperBound, upperBound);
+    expect(restored.elapsed, solve.elapsed);
+    expect(restored.isAverageEligible, isFalse);
+    expect(restored.toJson()['elapsed_ms'], isNull);
+    expect(
+      SolveRecord.fromJson(restored.toJson()).elapsedUpperBound,
+      upperBound,
+    );
+  });
+
   test('retains multiple timing issues in a solve summary', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -686,7 +714,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -709,11 +737,14 @@ void main() {
       final microsecondsColumn = version >= 8
           ? ', created_at_microseconds INTEGER NOT NULL DEFAULT 0'
           : '';
+      final issuesColumn = version >= 10
+          ? ', timing_issue_mask INTEGER NOT NULL DEFAULT 0'
+          : '';
       legacy.execute("""
         CREATE TABLE solve_entries (
           id TEXT NOT NULL PRIMARY KEY, scramble TEXT NOT NULL, elapsed_ms INTEGER NOT NULL,
           move_count INTEGER NOT NULL, created_at INTEGER NOT NULL, input_source TEXT NOT NULL
-          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn $microsecondsColumn
+          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn $microsecondsColumn $issuesColumn
         )
       """);
       legacy.execute(
@@ -831,7 +862,7 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 10);
+      expect(database.schemaVersion, 11);
       expect(restored.createdAt, DateTime.utc(2025));
       expect(await repository.loadAverages(), hasLength(version >= 9 ? 1 : 0));
       expect(restored.id, 'legacy-solve');
@@ -846,6 +877,7 @@ void main() {
       );
       expect(restored.isTimingReliable, isTrue);
       expect(restored.timingIssues, isEmpty);
+      expect(restored.elapsedUpperBound, isNull);
       expect(restored.outcome, SolveOutcome.completed);
       expect(restored.sessionId, defaultPracticeSessionId);
       expect(restored.method.preset, SolveMethodPreset.cfop);

@@ -1090,6 +1090,7 @@ void main() {
       expect(solve.outcome, SolveOutcome.unknown);
       expect(solve.isTimingReliable, isFalse);
       expect(solve.timingIssues, {SolveTimingIssue.recoveryTimedOut});
+      expect(solve.elapsedUpperBound, isNull);
       expect(solve.isAverageEligible, isFalse);
       expect(solve.hasRecording, isTrue);
       expect(controller.pendingSolveReview?.outcome, SolveOutcome.unknown);
@@ -1135,8 +1136,56 @@ void main() {
       controller.solves.single.startTrigger,
       SolveStartTrigger.inspectionTimeout,
     );
+    expect(controller.solves.single.elapsedUpperBound, isNull);
     controller.dispose();
   });
+
+  for (final hasGap in [false, true]) {
+    testWidgets(
+      'bounds state-confirmed finish from timer deadline, gap=$hasGap',
+      (tester) async {
+        var now = DateTime.utc(2026);
+        final clock = PracticeTestClock(wallTime: () => now);
+        final controller = createTestPracticeController(
+          clock: MonotonicSolveClock(clock),
+          monotonicClock: clock,
+          now: () => now,
+          preInspectionDelay: Duration.zero,
+        );
+        addTearDown(controller.dispose);
+        _prepareConnectedCube(controller, now);
+        now = now.add(PracticeController.defaultInspectionDuration);
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(controller.phase, PracticePhase.solving);
+
+        const untilReport = Duration(seconds: 8, microseconds: 1);
+        now = now.add(untilReport);
+        if (hasGap) {
+          controller.handleSmartCubeEvent(
+            SmartCubeDataGapEvent(
+              reason: SmartCubeDataGapReason.missedMoves,
+              receivedAt: now,
+              hostTimestamp: clock.now,
+            ),
+          );
+        }
+        controller.syncCubeState(CubeState.solved(), hostTimestamp: clock.now);
+
+        final solve = controller.solves.single;
+        expect(solve.outcome, SolveOutcome.completed);
+        expect(solve.elapsedUpperBound, hasGap ? null : untilReport);
+        expect(solve.isAverageEligible, isFalse);
+        expect(solve.turnsPerSecond, isNull);
+        expect(controller.lastTime, isNull);
+        expect(controller.bestTime, isNull);
+        expect(solve.toJson()['elapsed_ms'], isNull);
+        expect(
+          solve.toJson()['elapsed_upper_bound_us'],
+          hasGap ? null : untilReport.inMicroseconds,
+        );
+      },
+    );
+  }
 
   test('inspection timeout automatically enters solving', () async {
     final clock = PracticeTestClock();

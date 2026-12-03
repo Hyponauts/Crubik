@@ -100,6 +100,7 @@ final class SolveRecord {
     required this.id,
     required this.scramble,
     required this.elapsed,
+    Duration? elapsedUpperBound,
     required this.moveCount,
     required this.createdAt,
     this.inputSource = SolveInputSource.manual,
@@ -112,7 +113,14 @@ final class SolveRecord {
     this.sessionId = defaultPracticeSessionId,
     this.sessionName = 'SpeedSolving',
     SolveMethodConfig? method,
-  }) : isTimingReliable = isTimingReliable && timingIssues.isEmpty,
+  }) : elapsedUpperBound =
+           outcome == SolveOutcome.completed &&
+               (!isTimingReliable || timingIssues.isNotEmpty) &&
+               elapsedUpperBound != null &&
+               elapsedUpperBound > Duration.zero
+           ? elapsedUpperBound
+           : null,
+       isTimingReliable = isTimingReliable && timingIssues.isEmpty,
        timingIssues = Set.unmodifiable(timingIssues),
        method = method ?? SolveMethodConfig.preset(SolveMethodPreset.cfop);
 
@@ -121,6 +129,9 @@ final class SolveRecord {
 
   /// The observed elapsed time, which may end at an abort or interruption.
   final Duration elapsed;
+
+  /// Conservative upper bound, never used as a measured result.
+  final Duration? elapsedUpperBound;
 
   /// Face-turn count for new solves; older saved summaries retain their count.
   final int moveCount;
@@ -148,6 +159,7 @@ final class SolveRecord {
     id: id,
     scramble: scramble,
     elapsed: elapsed,
+    elapsedUpperBound: elapsedUpperBound,
     moveCount: moveCount ?? this.moveCount,
     createdAt: createdAt,
     inputSource: inputSource,
@@ -186,6 +198,8 @@ final class SolveRecord {
     'scramble': scramble,
     'elapsed_ms': hasVerifiedTime ? elapsed.inMilliseconds : null,
     'recorded_elapsed_ms': elapsed.inMilliseconds,
+    if (elapsedUpperBound case final bound?)
+      'elapsed_upper_bound_us': bound.inMicroseconds,
     'timing_reliable': isTimingReliable,
     if (timingIssues.isNotEmpty)
       'timing_issues': [for (final issue in timingIssues) issue.code],
@@ -209,6 +223,10 @@ final class SolveRecord {
           (json['elapsed_ms'] as int?) ??
           0,
     ),
+    elapsedUpperBound: switch (json['elapsed_upper_bound_us']) {
+      final int microseconds => Duration(microseconds: microseconds),
+      _ => null,
+    },
     isTimingReliable:
         (json['timing_reliable'] as bool?) ?? json['elapsed_ms'] != null,
     timingIssues: {

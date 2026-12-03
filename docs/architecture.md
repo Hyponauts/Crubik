@@ -342,6 +342,8 @@ Schema version 9 invalidates the derived average cache for the new window member
 
 Schema version 10 adds `solve_entries.timing_issue_mask`. The stable flags describe unobserved start (1), unobserved exact finish (2), recovery timeout (4), and a finish timestamp before start (8). Existing rows get zero flags, which means no specific cause was saved. The upgrade does not rewrite solves or rebuild their averages.
 
+Schema version 11 adds nullable `solve_entries.elapsed_upper_bound_us` to retain a proved bound independently of the timer reading. Existing entries are not backfilled: their clock reading alone cannot establish a bound.
+
 An upgrade commits schema changes, backfills, and SQLite's schema version in one transaction. If a step fails, the previous schema remains intact and a later open can retry.
 
 ### Export and timing reliability
@@ -350,7 +352,9 @@ Crubik JSON version 6 includes each solve's outcome and session/method snapshot,
 
 Completed attempts with unverified timing and interrupted attempts remain visible in Single history, but are excluded before the app selects rolling windows and the Last result. Best and mean require verified times. A confirmed DNF or DNS remains eligible for rolling windows and ranks as worst even when no finishing time is available.
 
-Single's stopwatch represents eligibility for an Ao window, not whether a finishing time exists. The recording indicator is independent. Unverified times and unknown outcomes display **Result unavailable**. **Info → Issues** explains each known cause once or shows a generic explanation for older records without a cause. JSON v6 exports the same reasons in the optional `timing_issues` array (`start_not_observed`, `finish_not_observed`, `recovery_timed_out`, `finish_before_start`).
+Single's stopwatch represents eligibility for an Ao window, not whether a finishing time exists. The recording indicator is independent. An unverified time without a bound, or an unknown outcome, displays **Result unavailable**. **Info → Issues** explains each known cause once or shows a generic explanation for older records without a cause. JSON v6 exports the same reasons in the optional `timing_issues` array (`start_not_observed`, `finish_not_observed`, `recovery_timed_out`, `finish_before_start`).
+
+For a smart-cube attempt started automatically by the scheduled inspection deadline, the received time of an authoritative solved-state report bounds the finish on the same host clock. Crubik retains the difference from that deadline only if no disconnect, explicit telemetry gap, or pre-start event has undermined that evidence and the report is later than the deadline and not in the future. A move receipt (even one processed after the deadline) cannot establish the same start boundary. The bound describes the timed attempt, not the instant of the physical final turn. The UI rounds it up to a centisecond and displays `≤`; it remains excluded from averages, Last/Best and overall TPS. Export uses optional `elapsed_upper_bound_us`; `elapsed_ms` remains null. Recovery timeout alone or a state report received after an interrupted attempt has closed does not confirm that attempt's finish.
 
 SQLite keeps the original clock values inside the compressed recording. Export decompresses each recording on demand and emits readable, uncompressed JSON with calculated move intervals and the clock used for each interval. The first move's time from solve start is a separate value from its “time since previous move,” which is always unavailable because there is no previous move.
 

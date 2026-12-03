@@ -93,6 +93,7 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Did Not Finish (DNF) | The result of an unfinished or disqualified attempt. Loss of telemetry does not establish a DNF. DNF and DNS rank as worst during trimming. More than one such result makes Ao5 or Ao12 DNF; more than five makes Ao100 DNF. |
 | Did Not Start (DNS) | A result for an attempt that did not start. It is treated like DNF when computing rolling averages. |
 | Unavailable | Missing or unreliable timing or telemetry, not a zero. An unverified solve time does not occupy an Ao slot. A verified time can count even when stage analysis is unavailable. |
+| Time upper bound | A duration that the timed attempt did not exceed, shown with `≤` when supported by evidence. It is not a verified finishing time and does not enter statistics. |
 | Last | The newest eligible result in the session for the given statistic, including a confirmed DNF or DNS. |
 | Best | The fastest valid result in the session for the given statistic. |
 | Ao stage breakdown | An expanded Ao entry uses its time-trimmed members. Stage averages use current, complete analyses from the anchor's method and omit missing values per metric. |
