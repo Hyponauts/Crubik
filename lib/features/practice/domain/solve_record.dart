@@ -109,6 +109,7 @@ final class SolveRecord {
     bool isTimingReliable = true,
     Set<SolveTimingIssue> timingIssues = const {},
     this.hasRecording = false,
+    this.hasUsableStepAnalysis = false,
     this.outcome = SolveOutcome.completed,
     this.sessionId = defaultPracticeSessionId,
     this.sessionName = 'SpeedSolving',
@@ -147,6 +148,7 @@ final class SolveRecord {
   final bool isTimingReliable;
   final Set<SolveTimingIssue> timingIssues;
   final bool hasRecording;
+  final bool hasUsableStepAnalysis;
   final SolveOutcome outcome;
 
   bool get hasVerifiedTime =>
@@ -155,7 +157,16 @@ final class SolveRecord {
   /// A confirmed failure occupies a window slot regardless of timing evidence.
   bool get isAverageEligible => hasVerifiedTime || outcome.isFailure;
 
-  SolveRecord copyWith({int? moveCount, bool? hasRecording}) => SolveRecord(
+  /// Eligibility before the method filter and time trim of any particular window.
+  bool canContributeStepData([SolveAnalysis? analysis]) =>
+      hasVerifiedTime &&
+      (analysis?.supportsStepAverages ?? hasUsableStepAnalysis);
+
+  SolveRecord copyWith({
+    int? moveCount,
+    bool? hasRecording,
+    bool? hasUsableStepAnalysis,
+  }) => SolveRecord(
     id: id,
     scramble: scramble,
     elapsed: elapsed,
@@ -168,6 +179,7 @@ final class SolveRecord {
     isTimingReliable: isTimingReliable,
     timingIssues: timingIssues,
     hasRecording: hasRecording ?? this.hasRecording,
+    hasUsableStepAnalysis: hasUsableStepAnalysis ?? this.hasUsableStepAnalysis,
     outcome: outcome,
     sessionId: sessionId,
     sessionName: sessionName,
@@ -381,7 +393,13 @@ final class MemorySolveHistoryRepository
   }
 
   @override
-  Future<List<SolveRecord>> load() async => List.unmodifiable(_solves);
+  Future<List<SolveRecord>> load() async => List.unmodifiable([
+    for (final solve in _solves)
+      solve.copyWith(
+        hasUsableStepAnalysis:
+            _analysesBySolveId[solve.id]?.supportsStepAverages ?? false,
+      ),
+  ]);
 
   @override
   Future<SolveRecording?> loadRecording(String solveId) async =>

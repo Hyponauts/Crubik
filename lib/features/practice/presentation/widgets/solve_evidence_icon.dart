@@ -10,6 +10,13 @@ class SolveEvidenceIcon extends StatelessWidget {
     super.key,
   });
 
+  const SolveEvidenceIcon.telemetry({required bool eligible, super.key})
+    : icon = eligible ? Icons.sensors : Icons.sensors_off,
+      label = eligible
+          ? 'Eligible for step averages'
+          : 'Not eligible for step averages',
+      highlighted = eligible;
+
   final IconData icon;
   final String label;
   final bool highlighted;

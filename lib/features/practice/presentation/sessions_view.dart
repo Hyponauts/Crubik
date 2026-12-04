@@ -655,40 +655,7 @@ class _SolveRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            _SolveMetric(
-              label: 'TURNS',
-              value: solve.measuredTurnCountFor(analysis)?.toString() ?? '—',
-            ),
-            const SizedBox(width: 10),
-            _SolveMetric(
-              label: 'TPS',
-              value:
-                  solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? '—',
-            ),
-            const SizedBox(width: 4),
-            Column(
-              children: [
-                SolveEvidenceIcon(
-                  key: Key('single-telemetry-${solve.id}'),
-                  icon: solve.hasRecording ? Icons.sensors : Icons.sensors_off,
-                  label: solve.hasRecording
-                      ? 'Telemetry recorded'
-                      : 'No telemetry recorded',
-                  highlighted: solve.hasRecording,
-                ),
-                const SizedBox(height: 4),
-                SolveEvidenceIcon(
-                  key: Key('single-timing-${solve.id}'),
-                  icon: solve.isAverageEligible
-                      ? Icons.timer_outlined
-                      : Icons.timer_off_outlined,
-                  label: solve.isAverageEligible
-                      ? 'Eligible for averages'
-                      : 'Excluded from averages',
-                  highlighted: solve.isAverageEligible,
-                ),
-              ],
-            ),
+            _SolveMetrics(solve: solve, analysis: analysis),
             const SizedBox(width: 4),
             IconButton(
               onPressed: onDelete,
@@ -702,36 +669,76 @@ class _SolveRow extends StatelessWidget {
   }
 }
 
-class _SolveMetric extends StatelessWidget {
-  const _SolveMetric({required this.label, required this.value});
+class _SolveMetrics extends StatelessWidget {
+  const _SolveMetrics({required this.solve, required this.analysis});
 
-  final String label;
-  final String value;
+  final SolveRecord solve;
+  final SolveAnalysis? analysis;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 38,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final labelStyle = theme.labelSmall?.copyWith(
+      color: CrubikColors.muted,
+      fontSize: 8,
+    );
+    final valueStyle = theme.bodySmall?.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+      fontWeight: FontWeight.w600,
+    );
+    Widget metric(String value) => Text(
+      value,
+      maxLines: 1,
+      textAlign: TextAlign.end,
+      semanticsLabel: value == '—' ? 'Unavailable' : null,
+      style: valueStyle,
+    );
+    Widget evidence(Widget icon) => Padding(
+      padding: const EdgeInsets.only(left: 10),
+      child: Center(child: icon),
+    );
+    return Table(
+      columnWidths: const {
+        0: FixedColumnWidth(38),
+        1: FixedColumnWidth(48),
+        2: FixedColumnWidth(25),
+      },
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
       children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: CrubikColors.muted,
-            fontSize: 8,
-          ),
+        TableRow(
+          children: [
+            for (final label in ['TURNS', 'TPS'])
+              Text(label, textAlign: TextAlign.end, style: labelStyle),
+            evidence(
+              SolveEvidenceIcon.telemetry(
+                key: Key('single-telemetry-${solve.id}'),
+                eligible: solve.canContributeStepData(analysis),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 3),
-        Text(
-          value,
-          maxLines: 1,
-          semanticsLabel: value == '—' ? 'Unavailable' : null,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            fontFeatures: const [FontFeature.tabularFigures()],
-            fontWeight: FontWeight.w600,
-          ),
+        const TableRow(children: [SizedBox(height: 3), SizedBox(), SizedBox()]),
+        TableRow(
+          children: [
+            metric(solve.measuredTurnCountFor(analysis)?.toString() ?? '—'),
+            metric(
+              solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? '—',
+            ),
+            evidence(
+              SolveEvidenceIcon(
+                key: Key('single-timing-${solve.id}'),
+                icon: solve.isAverageEligible
+                    ? Icons.timer_outlined
+                    : Icons.timer_off_outlined,
+                label: solve.isAverageEligible
+                    ? 'Eligible for averages'
+                    : 'Excluded from averages',
+                highlighted: solve.isAverageEligible,
+              ),
+            ),
+          ],
         ),
       ],
-    ),
-  );
+    );
+  }
 }

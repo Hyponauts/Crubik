@@ -90,6 +90,8 @@ class SolveAnalyses extends Table {
 
   IntColumn get analyzerVersion => integer()();
 
+  BoolColumn get isComplete => boolean().withDefault(const Constant(false))();
+
   TextColumn get payload => text()();
 
   @override
@@ -139,7 +141,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -192,6 +194,15 @@ final class CrubikDatabase extends _$CrubikDatabase {
           solveEntries,
           solveEntries.elapsedUpperBoundUs,
         );
+      }
+      if (from >= 5 && from < 12) {
+        await migrator.addColumn(solveAnalyses, solveAnalyses.isComplete);
+        await customStatement(r"""
+          UPDATE solve_analyses
+          SET is_complete = CASE WHEN json_valid(payload)
+            THEN json_extract(payload, '$.complete') IS 1
+            ELSE 0 END
+        """);
       }
       // Drift stamps the version after onUpgrade. Commit it with the schema
       // so a restart between those steps cannot rerun completed DDL.
@@ -385,7 +396,14 @@ final class DriftSolveHistoryRepository
   Future<List<SolveRecord>> load() async {
     final entries = _database.solveEntries;
     final recordings = _database.solveRecordings;
+    final analyses = _database.solveAnalyses;
     final hasRecording = recordings.solveId.isNotNull();
+    final hasUsableStepAnalysis =
+        analyses.isComplete &
+        analyses.analyzerVersion.isBetweenValues(
+          oldestCompatibleFullAnalysisVersion,
+          currentSolveAnalyzerVersion,
+        );
     final query =
         _database.select(entries).join([
             leftOuterJoin(
@@ -393,8 +411,13 @@ final class DriftSolveHistoryRepository
               recordings.solveId.equalsExp(entries.id),
               useColumns: false,
             ),
+            leftOuterJoin(
+              analyses,
+              analyses.solveId.equalsExp(entries.id),
+              useColumns: false,
+            ),
           ])
-          ..addColumns([hasRecording])
+          ..addColumns([hasRecording, hasUsableStepAnalysis])
           ..orderBy([
             OrderingTerm.desc(entries.createdAtMicroseconds),
             OrderingTerm.desc(entries.id),
@@ -418,6 +441,7 @@ final class DriftSolveHistoryRepository
             },
             outcome: SolveOutcome.fromSerializedValue(row.outcome),
             hasRecording: result.read(hasRecording) ?? false,
+            hasUsableStepAnalysis: result.read(hasUsableStepAnalysis) ?? false,
             moveCount: row.moveCount,
             createdAt: DateTime.fromMicrosecondsSinceEpoch(
               row.createdAtMicroseconds,
@@ -586,6 +610,7 @@ final class DriftSolveHistoryRepository
           SolveAnalysesCompanion.insert(
             solveId: solveId,
             analyzerVersion: analysis.analyzerVersion,
+            isComplete: Value(analysis.isComplete),
             payload: jsonEncode(analysis.toJson()),
           ),
         );

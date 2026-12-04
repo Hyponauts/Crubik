@@ -56,6 +56,9 @@ final class SolveAverageWindow {
   final List<SolveRecord> excludedBest;
   final List<SolveRecord> excludedWorst;
 
+  /// The newest attempt sets the reference method, even if it is trimmed.
+  SolveRecord get anchor => solves.first;
+
   static SolveAverageWindow? calculate(
     SolveAverageKind kind,
     List<SolveRecord> newestFirst,

@@ -10,6 +10,7 @@ import '../../domain/solve_analysis.dart';
 import '../../domain/solve_average.dart';
 import '../../domain/solve_method.dart';
 import '../../domain/solve_record.dart';
+import '../../domain/solve_recording.dart';
 import 'practice_formatters.dart';
 import 'practice_panel.dart';
 import 'solve_evidence_icon.dart';
@@ -193,9 +194,21 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
           child: TabBarView(
             controller: _tabs,
             children: [
-              _OverviewTab(analysis: analysis, stageAverages: _stageAverages),
-              _StepsTab(analysis: analysis),
-              _SolutionTab(analysis: analysis),
+              _OverviewTab(
+                analysis: analysis,
+                stageAverages: _stageAverages,
+                isDnf: solve.outcome == SolveOutcome.dnf,
+              ),
+              _StepsTab(solve: solve, analysis: analysis),
+              if (solve.outcome == SolveOutcome.dnf ||
+                  (solve.hasRecording && analysis?.isComplete == false))
+                _RecordedMovesTab(
+                  key: ValueKey(solve.id),
+                  practice: widget.practice,
+                  solve: solve,
+                )
+              else
+                _SolutionTab(analysis: analysis),
               _StatsTab(solve: solve, analysis: analysis),
               _TpsTab(analysis: analysis, stageAverages: _stageAverages),
               _InfoTab(solve: solve, analysis: analysis),
@@ -335,8 +348,7 @@ class _AverageAnalysisPanelState extends State<AverageAnalysisPanel> {
                   _AverageSolves(
                     window: widget.practice.windowForAverage(widget.average),
                     sessionSolves: widget.practice.solves,
-                    telemetryContributorIds:
-                        details?.telemetryContributorIds ?? const {},
+                    analysisForCached: widget.practice.analysisForCached,
                     onOpenSolve: widget.onOpenSolve,
                   ),
                   _AverageInfo(details: details, average: widget.average),
@@ -354,13 +366,13 @@ class _AverageSolves extends StatelessWidget {
   const _AverageSolves({
     required this.window,
     required this.sessionSolves,
-    required this.telemetryContributorIds,
+    required this.analysisForCached,
     required this.onOpenSolve,
   });
 
   final SolveAverageWindow? window;
   final List<SolveRecord> sessionSolves;
-  final Set<String> telemetryContributorIds;
+  final SolveAnalysis? Function(String) analysisForCached;
   final ValueChanged<String> onOpenSolve;
 
   @override
@@ -371,13 +383,19 @@ class _AverageSolves extends StatelessWidget {
     }
     final bestIds = window.excludedBest.map((solve) => solve.id).toSet();
     final worstIds = window.excludedWorst.map((solve) => solve.id).toSet();
+    final anchorMethod = window.anchor.method;
+    final differentMethodIds = {
+      for (final solve in window.solves)
+        if (!solve.method.matches(anchorMethod)) solve.id,
+    };
+    final timeWidth = MediaQuery.textScalerOf(context).scale(56);
     return ListView.separated(
       key: const Key('average-member-solves'),
       itemCount: window.solves.length,
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final solve = window.solves[index];
-        final contributesTelemetry = telemetryContributorIds.contains(solve.id);
+        final differentMethod = differentMethodIds.contains(solve.id);
         final isBest = bestIds.contains(solve.id);
         final isWorst = worstIds.contains(solve.id);
         final position =
@@ -400,6 +418,22 @@ class _AverageSolves extends StatelessWidget {
             color: status == null ? null : statusColor.withValues(alpha: 0.12),
             child: Row(
               children: [
+                if (differentMethodIds.isNotEmpty)
+                  SizedBox(
+                    width: 20,
+                    child: differentMethod
+                        ? Tooltip(
+                            message:
+                                'Different method or step order: ${solve.method.displayName}.',
+                            child: Icon(
+                              Icons.alt_route_rounded,
+                              key: Key('average-different-method-${solve.id}'),
+                              size: 15,
+                              color: CrubikColors.secondaryAccent,
+                            ),
+                          )
+                        : null,
+                  ),
                 Expanded(
                   child: Text(
                     '#$position · ${formatSolveDateTime(solve.createdAt, includeYear: false)}',
@@ -407,20 +441,6 @@ class _AverageSolves extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
-                ),
-                SolveEvidenceIcon(
-                  key: Key('average-telemetry-${solve.id}'),
-                  icon: contributesTelemetry
-                      ? Icons.sensors
-                      : solve.hasRecording
-                      ? Icons.sensors_outlined
-                      : Icons.sensors_off,
-                  label: contributesTelemetry
-                      ? 'Telemetry used in step averages'
-                      : solve.hasRecording
-                      ? 'Telemetry recorded, not used in step averages'
-                      : 'No telemetry recorded',
-                  highlighted: contributesTelemetry,
                 ),
                 const SizedBox(width: 6),
                 if (status != null) ...[
@@ -434,7 +454,25 @@ class _AverageSolves extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                 ],
-                Text(time),
+                SolveEvidenceIcon.telemetry(
+                  key: Key('average-telemetry-${solve.id}'),
+                  eligible: solve.canContributeStepData(
+                    analysisForCached(solve.id),
+                  ),
+                ),
+                SizedBox(
+                  width: timeWidth,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      time,
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 6),
                 const Icon(Icons.arrow_forward, size: 16),
               ],
@@ -835,18 +873,26 @@ Future<bool> confirmSolveDeletion(
 }
 
 class _OverviewTab extends StatelessWidget {
-  const _OverviewTab({required this.analysis, required this.stageAverages});
+  const _OverviewTab({
+    required this.analysis,
+    required this.stageAverages,
+    required this.isDnf,
+  });
 
   final SolveAnalysis? analysis;
   final Map<SolveStageKind, SolveStageTimingAverage> stageAverages;
+  final bool isDnf;
 
   @override
   Widget build(BuildContext context) {
-    final analysis = this.analysis;
-    if (analysis == null || analysis.stages.isEmpty) {
+    final stages = _completedSteps(analysis);
+    if (stages.isEmpty) {
+      if (isDnf) {
+        return const Center(child: Text('DNF · No completed steps recorded'));
+      }
       return _AnalysisUnavailable(analysis: analysis);
     }
-    final maximumMicroseconds = analysis.stages
+    final maximumMicroseconds = stages
         .map(
           (stage) => [
             _stackedTimingMicroseconds(
@@ -863,7 +909,7 @@ class _OverviewTab extends StatelessWidget {
     final axis = _ChartAxis.forMaximum(
       maximumMicroseconds / Duration.microsecondsPerSecond,
     );
-    return _StageColumnChart(
+    final chart = _StageColumnChart(
       axis: axis,
       axisKey: const Key('overview-axis'),
       suffix: 's',
@@ -876,7 +922,7 @@ class _OverviewTab extends StatelessWidget {
         ],
       ),
       columns: [
-        for (final stage in analysis.stages)
+        for (final stage in stages)
           _StageBar(
             stage: stage,
             average: stageAverages[stage.kind],
@@ -884,8 +930,21 @@ class _OverviewTab extends StatelessWidget {
           ),
       ],
     );
+    if (!isDnf && analysis?.isComplete == true) return chart;
+    return Column(
+      children: [
+        Text(
+          isDnf ? 'DNF · Partial breakdown' : 'Partial breakdown · See Info',
+          style: Theme.of(context).textTheme.labelSmall,
+        ),
+        Expanded(child: chart),
+      ],
+    );
   }
 }
+
+List<SolveStageAnalysis> _completedSteps(SolveAnalysis? analysis) =>
+    analysis?.stages.where((step) => !step.interrupted).toList() ?? const [];
 
 int _stackedTimingMicroseconds(Duration? recognition, Duration? execution) =>
     (recognition?.inMicroseconds ?? 0) + (execution?.inMicroseconds ?? 0);
@@ -1318,17 +1377,26 @@ class _StackedTimingBar extends StatelessWidget {
 }
 
 class _StepsTab extends StatelessWidget {
-  const _StepsTab({required this.analysis});
+  const _StepsTab({required this.solve, required this.analysis});
 
+  final SolveRecord solve;
   final SolveAnalysis? analysis;
 
   @override
   Widget build(BuildContext context) {
     final stages = analysis?.stages ?? const <SolveStageAnalysis>[];
-    if (stages.isEmpty) return _AnalysisUnavailable(analysis: analysis);
+    final isDnf = solve.outcome == SolveOutcome.dnf;
+    if (!isDnf && stages.isEmpty) {
+      return _AnalysisUnavailable(analysis: analysis);
+    }
     return _StageMetricsTable(
       includeTotal: true,
-      rows: [for (final stage in stages) _StageMetricRow.fromSolve(stage)],
+      rows: [
+        for (final stage in stages) _StageMetricRow.fromSolve(stage),
+        if (isDnf || analysis?.isComplete == false)
+          for (final kind in solve.method.stages.skip(stages.length))
+            _StageMetricRow.notReached(kind),
+      ],
     );
   }
 }
@@ -1345,6 +1413,7 @@ class _StageMetricRow {
     required this.regrips,
     this.totalTime,
     this.skipped = false,
+    this.interrupted = false,
     this.isAverage = true,
   });
 
@@ -1360,8 +1429,20 @@ class _StageMetricRow {
         tps: stage.turnsPerSecond,
         regrips: stage.regripCount?.toDouble(),
         skipped: stage.skipped,
+        interrupted: stage.interrupted,
         isAverage: false,
       );
+
+  factory _StageMetricRow.notReached(SolveStageKind kind) => _StageMetricRow(
+    label: kind.label,
+    shortLabel: kind.shortLabel,
+    recognition: null,
+    execution: null,
+    stepTime: null,
+    turns: null,
+    tps: null,
+    regrips: null,
+  );
 
   final String label;
   final String shortLabel;
@@ -1369,10 +1450,11 @@ class _StageMetricRow {
   final Duration? execution;
   final Duration? stepTime;
   final Duration? totalTime;
-  final double turns;
+  final double? turns;
   final double? tps;
   final double? regrips;
   final bool skipped;
+  final bool interrupted;
   final bool isAverage;
 }
 
@@ -1395,6 +1477,7 @@ class _StageMetricsTable extends StatelessWidget {
         fontSize: wide ? 12 : 11,
         fontFeatures: const [FontFeature.tabularFigures()],
       );
+      final dnfStyle = valueStyle?.copyWith(color: CrubikColors.danger);
       final headings = [
         'STEP',
         'RECOG',
@@ -1444,18 +1527,25 @@ class _StageMetricsTable extends StatelessWidget {
                       style: valueStyle,
                     ),
                     _StepCell(
-                      row.skipped ? '—' : _shortDuration(row.stepTime),
-                      style: valueStyle,
+                      row.interrupted
+                          ? 'DNF'
+                          : _shortDuration(row.skipped ? null : row.stepTime),
+                      style: row.interrupted ? dnfStyle : valueStyle,
                     ),
                     if (includeTotal)
                       _StepCell(
-                        row.skipped ? '—' : _shortDuration(row.totalTime),
-                        style: valueStyle,
+                        row.interrupted
+                            ? 'DNF'
+                            : _shortDuration(
+                                row.skipped ? null : row.totalTime,
+                              ),
+                        style: row.interrupted ? dnfStyle : valueStyle,
                       ),
                     _StepCell(
                       row.skipped
                           ? '—'
-                          : row.turns.toStringAsFixed(row.isAverage ? 1 : 0),
+                          : row.turns?.toStringAsFixed(row.isAverage ? 1 : 0) ??
+                                '—',
                       style: valueStyle,
                     ),
                     _StepCell(
@@ -1548,6 +1638,60 @@ class _SolutionTab extends StatelessWidget {
   }
 }
 
+class _RecordedMovesTab extends StatefulWidget {
+  const _RecordedMovesTab({
+    required this.practice,
+    required this.solve,
+    super.key,
+  });
+
+  final PracticeController practice;
+  final SolveRecord solve;
+
+  @override
+  State<_RecordedMovesTab> createState() => _RecordedMovesTabState();
+}
+
+class _RecordedMovesTabState extends State<_RecordedMovesTab> {
+  late final _recording = widget.practice.recordingFor(widget.solve);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.solve.hasRecording) {
+      return const Center(child: Text('No moves recorded'));
+    }
+    return FutureBuilder<SolveRecording?>(
+      future: _recording,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final recording = snapshot.data;
+        if (recording == null || recording.moves.isEmpty) {
+          return const Center(child: Text('Recorded moves unavailable'));
+        }
+        return ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            Text(
+              'RECORDED MOVES',
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+            const SizedBox(height: 4),
+            Text(recording.moves.map((event) => event.move.notation).join(' ')),
+            if (recording.events.whereType<RecordedDataGap>().any(
+              (gap) => gap.reason.interruptsMoveSequence,
+            )) ...[
+              const SizedBox(height: 8),
+              const Text('Some moves were not recorded.'),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _StatsTab extends StatelessWidget {
   const _StatsTab({required this.solve, required this.analysis});
 
@@ -1556,6 +1700,7 @@ class _StatsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final completeAnalysis = analysis?.isComplete == true ? analysis : null;
     final values = [
       (
         Icons.visibility_outlined,
@@ -1574,12 +1719,12 @@ class _StatsTab extends StatelessWidget {
       (
         Icons.psychology_outlined,
         'RECOGNITION',
-        _duration(analysis?.totalRecognitionTime),
+        _duration(completeAnalysis?.totalRecognitionTime),
       ),
       (
         Icons.touch_app_outlined,
         'EXECUTION',
-        _duration(analysis?.totalExecutionTime),
+        _duration(completeAnalysis?.totalExecutionTime),
       ),
       (
         Icons.sync_alt,
@@ -1590,7 +1735,7 @@ class _StatsTab extends StatelessWidget {
       (
         Icons.fast_forward_outlined,
         'STEPS SKIPPED',
-        analysis?.skippedStageCount.toString() ?? '—',
+        completeAnalysis?.skippedStageCount.toString() ?? '—',
       ),
       (Icons.rotate_90_degrees_ccw_outlined, 'REGRIPS', _regrips(analysis)),
     ];
@@ -1668,13 +1813,13 @@ class _TpsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final analysis = this.analysis;
-    if (analysis == null || analysis.stages.isEmpty) {
+    final stages = _completedSteps(analysis);
+    if (stages.isEmpty) {
       return _AnalysisUnavailable(analysis: analysis);
     }
     return _StageTpsChart(
       stages: [
-        for (final stage in analysis.stages)
+        for (final stage in stages)
           (
             label: stage.kind.label,
             shortLabel: stage.kind.shortLabel,
@@ -1806,24 +1951,34 @@ class _InfoTab extends StatelessWidget {
       label: solve.outcome == SolveOutcome.completed ? 'SOLVED' : 'RECORDED',
       value: formatSolveDateTime(solve.createdAt),
     );
-    final issues = solve.timingIssues.isEmpty
-        ? [
-            solve.outcome == SolveOutcome.unknown
-                ? 'Finish could not be confirmed.'
-                : 'Timing could not be verified.',
-          ]
-        : [
-            for (final issue in solve.timingIssues)
-              switch (issue) {
-                SolveTimingIssue.startNotObserved => 'Start was not observed.',
-                SolveTimingIssue.finishNotObserved =>
-                  'Exact finish time was not observed.',
-                SolveTimingIssue.recoveryTimedOut =>
-                  'Telemetry recovery timed out; finish not confirmed.',
-                SolveTimingIssue.finishBeforeStart =>
-                  'The finish timestamp was earlier than the start.',
-              },
-          ];
+    final issues = [
+      if (!solve.isAverageEligible)
+        if (solve.timingIssues.isEmpty)
+          solve.outcome == SolveOutcome.unknown
+              ? 'Finish could not be confirmed.'
+              : 'Timing could not be verified.'
+        else
+          for (final issue in solve.timingIssues)
+            switch (issue) {
+              SolveTimingIssue.startNotObserved => 'Start was not observed.',
+              SolveTimingIssue.finishNotObserved =>
+                'Exact finish time was not observed.',
+              SolveTimingIssue.recoveryTimedOut =>
+                'Telemetry recovery timed out; finish not confirmed.',
+              SolveTimingIssue.finishBeforeStart =>
+                'The finish timestamp was earlier than the start.',
+            },
+      for (final issue
+          in analysis?.recordingIssues ?? const <RecordingGapReason>{})
+        if (issue != RecordingGapReason.recoveryTimeout ||
+            !solve.timingIssues.contains(SolveTimingIssue.recoveryTimedOut))
+          _recordingIssueText(issue),
+      if (analysis case final available?
+          when !available.isComplete &&
+              available.recordingIssues.isEmpty &&
+              !solve.outcome.isFailure)
+        if (available.failureReason case final reason?) reason,
+    ];
     final scrambleLabel = Text(
       'SCRAMBLE',
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -1922,11 +2077,20 @@ class _InfoTab extends StatelessWidget {
                         ),
                         scrambleText,
                       ],
-                if (!solve.isAverageEligible) ...[
+                if (issues.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   _InfoValue(
                     label: 'ISSUES',
                     value: issues.join('\n'),
+                    multiline: true,
+                  ),
+                ],
+                if (solve.outcome == SolveOutcome.dnf) ...[
+                  const SizedBox(height: 8),
+                  const _InfoValue(
+                    label: 'AVERAGES',
+                    value:
+                        'Counts as DNF in Ao windows. Not used in step averages.',
                     multiline: true,
                   ),
                 ],
@@ -1983,15 +2147,31 @@ class _AnalysisUnavailable extends StatelessWidget {
     child: Padding(
       padding: const EdgeInsets.all(16),
       child: Text(
-        (analysis?.failureReason ??
-                'Detailed analysis requires a complete smart-cube recording.')
-            .toUpperCase(),
+        analysis?.recordingIssues.isNotEmpty == true
+            ? 'Step breakdown unavailable. See Info → Issues.'
+            : analysis?.failureReason ??
+                  'Detailed analysis requires a complete smart-cube recording.',
         textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.bodySmall,
       ),
     ),
   );
 }
+
+String _recordingIssueText(RecordingGapReason reason) => switch (reason) {
+  RecordingGapReason.cubeClockDiscontinuity =>
+    'The cube clock reset or jumped. The interval across the reset is unavailable; recorded moves can still identify steps.',
+  RecordingGapReason.missedMoves =>
+    'Some moves were not recorded. Only steps confirmed before the gap can be shown.',
+  RecordingGapReason.recoveryTimeout =>
+    'Telemetry recovery timed out. Moves after the gap could not be verified.',
+  RecordingGapReason.malformedPacket =>
+    'A cube message could not be read. Moves after that point could not be verified.',
+  RecordingGapReason.connectionDiscontinuity =>
+    'The cube disconnected. Moves after the disconnect could not be verified.',
+  RecordingGapReason.stateTransition =>
+    'The cube reported a state that the recorded moves could not explain.',
+};
 
 String _duration(Duration? value) {
   if (value == null) return '—';

@@ -20,6 +20,162 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  testWidgets('clock issue stays visible in Info with a verified result', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final repository = await _repositoryWithAnalysedSolves(count: 1);
+    final solve = (await repository.load()).single;
+    final previous = (await repository.loadAnalysis(solve.id))!;
+    await repository.saveAnalysis(
+      solve.id,
+      SolveAnalysis(
+        analyzerVersion: currentSolveAnalyzerVersion,
+        method: previous.method,
+        protocolFamily: previous.protocolFamily,
+        createdAt: previous.createdAt,
+        isComplete: true,
+        stages: previous.stages,
+        recordingIssues: {RecordingGapReason.cubeClockDiscontinuity},
+      ),
+    );
+    final practice = createTestPracticeController(repository: repository)
+      ..activateDemoInput();
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analyze').last);
+    await tester.pumpAndSettle();
+    final row = find.byKey(Key('solve-row-${solve.id}'));
+    Finder inRow(String label) =>
+        find.descendant(of: row, matching: find.text(label));
+    final sensor = tester.getCenter(
+      find.byKey(Key('single-telemetry-${solve.id}')),
+    );
+    final timer = tester.getCenter(
+      find.byKey(Key('single-timing-${solve.id}')),
+    );
+    final tpsLabel = tester.getCenter(inRow('TPS'));
+    final tpsValue = tester.getCenter(inRow('2.0'));
+    expect(sensor.dy, tpsLabel.dy);
+    expect(timer.dy, tpsValue.dy);
+    expect(sensor.dx - tester.getRect(inRow('TPS')).right, greaterThan(10));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('overview-axis')), findsOneWidget);
+    await tester.tap(find.text('INFO'));
+    await tester.pumpAndSettle();
+    expect(find.text('ISSUES'), findsOneWidget);
+    expect(
+      find.textContaining('The cube clock reset or jumped.'),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Eligible for averages'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [const Size(390, 844), const Size(1200, 800)]) {
+    testWidgets('DNF shows recorded steps without averaging them at $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final solve = SolveRecord(
+        id: 'dnf',
+        scramble: "D R'",
+        elapsed: const Duration(seconds: 3),
+        moveCount: 2,
+        createdAt: DateTime.utc(2026),
+        outcome: SolveOutcome.dnf,
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: [
+            SolveStageKind.firstLayer,
+            SolveStageKind.lastLayerCornersPermuted,
+            SolveStageKind.lastLayerPermuted,
+          ],
+        ),
+      );
+      final repository = MemorySolveHistoryRepository();
+      await repository.add(
+        solve,
+        recording: SolveRecording(
+          protocolFamily: CubeProtocolFamily.gan,
+          cubeTimestampsAvailable: false,
+          orientationAvailable: false,
+          events: [
+            for (var index = 0; index < 2; index++)
+              RecordedMove(
+                sequence: index,
+                serial: index,
+                hostOffset: Duration(seconds: index + 1),
+                move: CubeMove.parse('R'),
+                recovered: false,
+              ),
+          ],
+        ),
+      );
+      final practice = createTestPracticeController(repository: repository)
+        ..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Eligible for averages'), findsOneWidget);
+      expect(find.byTooltip('Not eligible for step averages'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('solve-row-dnf')));
+      await tester.pumpAndSettle();
+      expect(find.text('DNF · Partial breakdown'), findsOneWidget);
+
+      final detail = find.byKey(const Key('historical-solve-analysis'));
+      Future<void> openTab(String label) async {
+        final tab = find.descendant(of: detail, matching: find.text(label));
+        await tester.ensureVisible(tab);
+        await tester.pumpAndSettle();
+        await tester.tap(tab.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await openTab('STEPS');
+      final table = find.byKey(const Key('compact-steps-table'));
+      final cells = tester
+          .widgetList<Text>(
+            find.descendant(of: table, matching: find.byType(Text)),
+          )
+          .map((text) => text.data)
+          .toList();
+      expect(cells.sublist(11, 13), ['1.00', '1.00']);
+      expect(cells.sublist(19, 24), ['DNF', 'DNF', '1', '—', '—']);
+      expect(cells.sublist(25), everyElement('—'));
+
+      await openTab('SOLUTION');
+      expect(find.text('RECORDED MOVES'), findsOneWidget);
+      expect(find.text('R R'), findsOneWidget);
+
+      await openTab('INFO');
+      expect(
+        find.text('Counts as DNF in Ao windows. Not used in step averages.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Single rounds a bound upwards but marks it excluded', (
     tester,
   ) async {
@@ -278,7 +434,7 @@ void main() {
         matching: find.text('—'),
       );
       expect(unavailableValues, findsNWidgets(2));
-      expect(find.byTooltip('No telemetry recorded'), findsOneWidget);
+      expect(find.byTooltip('Not eligible for step averages'), findsOneWidget);
       expect(find.byTooltip('Eligible for averages'), findsOneWidget);
       expect(
         tester
@@ -300,7 +456,7 @@ void main() {
       await repository.saveAnalysis(
         solve.id,
         SolveAnalysis(
-          analyzerVersion: currentSolveAnalyzerVersion - 1,
+          analyzerVersion: oldestCompatibleFullAnalysisVersion - 1,
           method: old.method,
           protocolFamily: old.protocolFamily,
           createdAt: old.createdAt,
@@ -718,6 +874,109 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final size in [const Size(320, 568), const Size(1200, 800)]) {
+    testWidgets(
+      'Ao members flag method differences independently of trim at $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final anchorMethod = SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: [SolveStageKind.cross, SolveStageKind.f2lPair1],
+        );
+        final repository = await _repositoryWithAnalysedSolves(
+          methods: {
+            1: SolveMethodConfig.preset(SolveMethodPreset.layerByLayer),
+            2: SolveMethodConfig(
+              preset: SolveMethodPreset.custom,
+              customStages: [SolveStageKind.f2lPair1, SolveStageKind.cross],
+            ),
+            for (final index in [3, 4, 5]) index: anchorMethod,
+          },
+        );
+        final practice = createTestPracticeController(repository: repository)
+          ..activateDemoInput();
+        final connection = CubeConnectionController(gateway: _SilentGateway());
+        addTearDown(practice.dispose);
+        addTearDown(connection.dispose);
+        await tester.pumpWidget(
+          CrubikApp(
+            practiceController: practice,
+            connectionController: connection,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Analyze').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AO5').last);
+        await tester.pumpAndSettle();
+        final row = find.byKey(const Key('average-row-ao5:average-solve-5'));
+        expect(
+          find.descendant(of: row, matching: find.text('3.00')),
+          findsOneWidget,
+        );
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        final detail = find.byKey(
+          const Key('average-detail-ao5:average-solve-5'),
+        );
+        Finder inside(Finder parent, String label) =>
+            find.descendant(of: parent, matching: find.text(label));
+        final solvesTab = inside(detail, 'SOLVES');
+        await tester.ensureVisible(solvesTab);
+        await tester.pumpAndSettle();
+        await tester.tap(solvesTab.hitTestable());
+        await tester.pumpAndSettle();
+
+        final member = find.byKey(const Key('average-member-average-solve-2'));
+        Finder methodIcon(int index) =>
+            find.byKey(Key('average-different-method-average-solve-$index'));
+        expect(methodIcon(2), findsOneWidget);
+        expect(inside(member, 'BEST OUT'), findsNothing);
+        expect(
+          find.descendant(
+            of: member,
+            matching: find.byTooltip('Eligible for step averages'),
+          ),
+          findsOneWidget,
+        );
+        final best = find.byKey(const Key('average-member-average-solve-1'));
+        await tester.ensureVisible(best);
+        await tester.pumpAndSettle();
+        expect(methodIcon(1), findsOneWidget);
+        expect(inside(best, 'BEST OUT'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: best,
+            matching: find.byTooltip('Eligible for step averages'),
+          ),
+          findsOneWidget,
+        );
+        expect(methodIcon(3), findsNothing);
+        Finder telemetryIcon(int index) =>
+            find.byKey(Key('average-telemetry-average-solve-$index'));
+        expect(
+          tester.getCenter(telemetryIcon(1)).dx,
+          tester.getCenter(telemetryIcon(2)).dx,
+        );
+        expect(tester.getSize(best).height, tester.getSize(member).height);
+        expect(
+          tester.getCenter(inside(best, 'BEST OUT')).dx,
+          lessThan(tester.getCenter(telemetryIcon(1)).dx),
+        );
+
+        final infoTab = inside(detail, 'INFO');
+        await tester.ensureVisible(infoTab);
+        await tester.pumpAndSettle();
+        await tester.tap(infoTab.hitTestable());
+        await tester.pumpAndSettle();
+        expect(inside(detail, '2 SOLVES'), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('average members show trimmed solves and open single history', (
     tester,
   ) async {
@@ -752,8 +1011,8 @@ void main() {
     expect(find.byKey(const Key('average-member-solves')), findsOneWidget);
     expect(find.text('BEST OUT'), findsOneWidget);
     expect(find.text('WORST OUT'), findsOneWidget);
-    expect(find.byTooltip('Telemetry used in step averages'), findsNWidgets(2));
-    expect(find.byTooltip('No telemetry recorded'), findsNWidgets(3));
+    expect(find.byTooltip('Eligible for step averages'), findsNWidgets(4));
+    expect(find.byTooltip('Not eligible for step averages'), findsOneWidget);
     await tester.tap(find.descendant(of: detail, matching: find.text('INFO')));
     await tester.pumpAndSettle();
     expect(find.text('STEP DATA FROM'), findsOneWidget);
@@ -1319,10 +1578,12 @@ Future<MemorySolveHistoryRepository> _repositoryWithAnalysedSolves({
   int count = 5,
   bool varyingRecognition = false,
   Set<int> withoutAnalysis = const {},
+  Map<int, SolveMethodConfig> methods = const {},
 }) async {
   final repository = MemorySolveHistoryRepository();
-  final method = SolveMethodConfig.preset(SolveMethodPreset.cfop);
+  final defaultMethod = SolveMethodConfig.preset(SolveMethodPreset.cfop);
   for (var index = 1; index <= count; index++) {
+    final method = methods[index] ?? defaultMethod;
     final solve = SolveRecord(
       id: 'average-solve-$index',
       scramble: 'R U',

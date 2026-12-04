@@ -714,7 +714,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -740,11 +740,14 @@ void main() {
       final issuesColumn = version >= 10
           ? ', timing_issue_mask INTEGER NOT NULL DEFAULT 0'
           : '';
+      final upperBoundColumn = version >= 11
+          ? ', elapsed_upper_bound_us INTEGER'
+          : '';
       legacy.execute("""
         CREATE TABLE solve_entries (
           id TEXT NOT NULL PRIMARY KEY, scramble TEXT NOT NULL, elapsed_ms INTEGER NOT NULL,
           move_count INTEGER NOT NULL, created_at INTEGER NOT NULL, input_source TEXT NOT NULL
-          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn $microsecondsColumn $issuesColumn
+          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn $microsecondsColumn $issuesColumn $upperBoundColumn
         )
       """);
       legacy.execute(
@@ -778,6 +781,21 @@ void main() {
             analyzer_version INTEGER NOT NULL, payload TEXT NOT NULL
           )
         ''');
+        if (version >= 10) {
+          final analysis = SolveAnalysis(
+            analyzerVersion: oldestCompatibleFullAnalysisVersion,
+            method: SolveMethodConfig.preset(SolveMethodPreset.cfop),
+            protocolFamily: 'gan',
+            createdAt: DateTime.utc(2025),
+            isComplete: true,
+            stages: const [],
+          );
+          legacy.execute('INSERT INTO solve_analyses VALUES (?, ?, ?)', [
+            'legacy-solve',
+            analysis.analyzerVersion,
+            version == 11 ? jsonEncode(analysis.toJson()) : 'invalid JSON',
+          ]);
+        }
       }
       if (version >= 6) {
         legacy.execute('''
@@ -862,7 +880,7 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 11);
+      expect(database.schemaVersion, 12);
       expect(restored.createdAt, DateTime.utc(2025));
       expect(await repository.loadAverages(), hasLength(version >= 9 ? 1 : 0));
       expect(restored.id, 'legacy-solve');
@@ -878,6 +896,7 @@ void main() {
       expect(restored.isTimingReliable, isTrue);
       expect(restored.timingIssues, isEmpty);
       expect(restored.elapsedUpperBound, isNull);
+      expect(restored.canContributeStepData(), version == 11);
       expect(restored.outcome, SolveOutcome.completed);
       expect(restored.sessionId, defaultPracticeSessionId);
       expect(restored.method.preset, SolveMethodPreset.cfop);

@@ -219,15 +219,9 @@ final class PracticeController extends ChangeNotifier {
         window.record.status != SolveAverageStatus.completed) {
       return null;
     }
-    final anchor = _history.records.firstWhere(
-      (solve) => solve.id == average.endSolveId,
-    );
+    final anchorMethod = window.anchor.method;
     final sameMethodSolves = window.includedSolves
-        .where(
-          (solve) =>
-              solve.method.preset == anchor.method.preset &&
-              listEquals(solve.method.stages, anchor.method.stages),
-        )
+        .where((solve) => solve.method.matches(anchorMethod))
         .toList();
     final analyses = await _analysesFor(window.includedSolves);
     final analysesById = {
@@ -237,7 +231,7 @@ final class PracticeController extends ChangeNotifier {
     final telemetryContributors = {
       for (final solve in sameMethodSolves)
         if (analysesById[solve.id] case final analysis?
-            when analysis.isComplete && !analysis.isOutdated)
+            when solve.canContributeStepData(analysis))
           solve.id: analysis,
     };
     return SolveAverageDetails(
@@ -245,7 +239,7 @@ final class PracticeController extends ChangeNotifier {
       telemetryContributorIds: telemetryContributors.keys.toSet(),
       stages: SolveStatistics.averageStages(
         telemetryContributors.values,
-        order: anchor.method.stages,
+        order: anchorMethod.stages,
       ),
       metrics: SolveStatistics.averageMetrics(
         includedSolves: window.includedSolves,
@@ -433,6 +427,9 @@ final class PracticeController extends ChangeNotifier {
 
   SolveAnalysis? analysisForCached(String solveId) => _analyses[solveId];
 
+  Future<SolveRecording?> recordingFor(SolveRecord solve) =>
+      _history.loadRecording(solve.id);
+
   Future<SolveAnalysis?> analysisFor(SolveRecord solve) {
     final cached = _analyses[solve.id];
     if (cached != null && !cached.isOutdated) return Future.value(cached);
@@ -464,11 +461,7 @@ final class PracticeController extends ChangeNotifier {
         : recentSolves.where((solve) => solve.hasVerifiedTime);
     final comparable = method == null
         ? included
-        : included.where(
-            (solve) =>
-                solve.method.preset == method.preset &&
-                listEquals(solve.method.stages, method.stages),
-          );
+        : included.where((solve) => solve.method.matches(method));
     final analyses = await _analysesFor(comparable.toList());
 
     return Map.unmodifiable({
