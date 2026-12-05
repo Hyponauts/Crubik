@@ -207,6 +207,7 @@ class _SolveAnalysisPanelState extends State<SolveAnalysisPanel>
                   key: ValueKey(solve.id),
                   practice: widget.practice,
                   solve: solve,
+                  analysis: analysis,
                 )
               else
                 _SolutionTab(analysis: analysis),
@@ -1675,11 +1676,13 @@ class _RecordedMovesTab extends StatefulWidget {
   const _RecordedMovesTab({
     required this.practice,
     required this.solve,
+    required this.analysis,
     super.key,
   });
 
   final PracticeController practice;
   final SolveRecord solve;
+  final SolveAnalysis? analysis;
 
   @override
   State<_RecordedMovesTab> createState() => _RecordedMovesTabState();
@@ -1688,10 +1691,19 @@ class _RecordedMovesTab extends StatefulWidget {
 class _RecordedMovesTabState extends State<_RecordedMovesTab> {
   late final _recording = widget.practice.recordingFor(widget.solve);
 
+  Widget _fallback(String message) {
+    final analysis = widget.analysis;
+    if (analysis != null &&
+        analysis.stages.any((stage) => stage.moves.isNotEmpty)) {
+      return _SolutionTab(analysis: analysis);
+    }
+    return Center(child: Text(message));
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.solve.hasRecording) {
-      return const Center(child: Text('No moves recorded'));
+      return _fallback('No moves recorded');
     }
     return FutureBuilder<SolveRecording?>(
       future: _recording,
@@ -1701,7 +1713,7 @@ class _RecordedMovesTabState extends State<_RecordedMovesTab> {
         }
         final recording = snapshot.data;
         if (recording == null || recording.moves.isEmpty) {
-          return const Center(child: Text('Recorded moves unavailable'));
+          return _fallback('Recorded moves unavailable');
         }
         return ListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1994,22 +2006,20 @@ class _InfoTab extends StatelessWidget {
       value: formatSolveDateTime(solve.createdAt),
     );
     final issues = [
-      if (!solve.isAverageEligible)
-        if (solve.timingIssues.isEmpty)
-          solve.outcome == SolveOutcome.unknown
-              ? 'Finish could not be confirmed.'
-              : 'Timing could not be verified.'
-        else
-          for (final issue in solve.timingIssues)
-            switch (issue) {
-              SolveTimingIssue.startNotObserved => 'Start was not observed.',
-              SolveTimingIssue.finishNotObserved =>
-                'Exact finish time was not observed.',
-              SolveTimingIssue.recoveryTimedOut =>
-                'Telemetry recovery timed out; finish not confirmed.',
-              SolveTimingIssue.finishBeforeStart =>
-                'The finish timestamp was earlier than the start.',
-            },
+      if (!solve.isAverageEligible && solve.timingIssues.isEmpty)
+        solve.outcome == SolveOutcome.unknown
+            ? 'Finish could not be confirmed.'
+            : 'Timing could not be verified.',
+      for (final issue in solve.timingIssues)
+        switch (issue) {
+          SolveTimingIssue.startNotObserved => 'Start was not observed.',
+          SolveTimingIssue.finishNotObserved =>
+            'Exact finish time was not observed.',
+          SolveTimingIssue.recoveryTimedOut =>
+            'Telemetry recovery timed out; finish not confirmed.',
+          SolveTimingIssue.finishBeforeStart =>
+            'The finish timestamp was earlier than the start.',
+        },
       for (final issue
           in analysis?.recordingIssues ?? const <RecordingGapReason>{})
         if (issue != RecordingGapReason.recoveryTimeout ||

@@ -272,6 +272,149 @@ void main() {
     });
   }
 
+  for (final hasEmptyRecording in [false, true]) {
+    testWidgets('DNF keeps cached moves and timing issues with '
+        '${hasEmptyRecording ? 'an empty' : 'no'} recording', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      final repository = MemorySolveHistoryRepository();
+      final solve = SolveRecord(
+        id: 'cached-dnf',
+        scramble: "R' D",
+        elapsed: const Duration(seconds: 3),
+        moveCount: 1,
+        createdAt: DateTime.utc(2026),
+        outcome: SolveOutcome.dnf,
+        timingIssues: {SolveTimingIssue.startNotObserved},
+      );
+      await repository.add(
+        solve,
+        recording: hasEmptyRecording
+            ? SolveRecording(
+                protocolFamily: CubeProtocolFamily.gan,
+                cubeTimestampsAvailable: false,
+                orientationAvailable: false,
+                events: const [],
+              )
+            : null,
+      );
+      await repository.saveAnalysis(
+        solve.id,
+        SolveAnalysis(
+          analyzerVersion: currentSolveAnalyzerVersion,
+          method: solve.method,
+          protocolFamily: 'gan',
+          createdAt: solve.createdAt,
+          isComplete: false,
+          stages: [
+            SolveStageAnalysis(
+              kind: SolveStageKind.cross,
+              recognitionTime: null,
+              executionTime: null,
+              totalTime: null,
+              moves: [CubeMove.parse('R')],
+              regripCount: null,
+              skipped: false,
+              interrupted: true,
+            ),
+          ],
+        ),
+      );
+      final practice = createTestPracticeController(repository: repository)
+        ..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('solve-row-cached-dnf')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('SOLUTION'));
+      await tester.pumpAndSettle();
+      expect(find.text('CROSS'), findsOneWidget);
+      expect(find.text('R'), findsOneWidget);
+      expect(find.text('RECORDED MOVES'), findsNothing);
+
+      await tester.tap(find.text('INFO'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Eligible for averages'), findsOneWidget);
+      expect(find.text('ISSUES'), findsOneWidget);
+      expect(find.text('Start was not observed.'), findsOneWidget);
+    });
+  }
+
+  testWidgets('recovery timeout is explained once in Info', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final repository = MemorySolveHistoryRepository();
+    final solve = SolveRecord(
+      id: 'recovery-timeout',
+      scramble: 'R U',
+      elapsed: const Duration(seconds: 6),
+      moveCount: 1,
+      createdAt: DateTime.utc(2026),
+      outcome: SolveOutcome.unknown,
+      timingIssues: {SolveTimingIssue.recoveryTimedOut},
+    );
+    await repository.add(
+      solve,
+      recording: SolveRecording(
+        protocolFamily: CubeProtocolFamily.gan,
+        cubeTimestampsAvailable: false,
+        orientationAvailable: false,
+        events: [
+          RecordedMove(
+            sequence: 0,
+            serial: 1,
+            hostOffset: const Duration(seconds: 1),
+            move: CubeMove.parse("U'"),
+            recovered: false,
+          ),
+          const RecordedDataGap(
+            sequence: 1,
+            hostOffset: Duration(seconds: 6),
+            reason: RecordingGapReason.recoveryTimeout,
+          ),
+        ],
+      ),
+    );
+    final practice = createTestPracticeController(repository: repository)
+      ..activateDemoInput();
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analyze').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('solve-row-recovery-timeout')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('SOLUTION'));
+    await tester.pumpAndSettle();
+    expect(find.text('Some moves were not recorded.'), findsOneWidget);
+
+    await tester.tap(find.text('INFO'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Excluded from averages'), findsOneWidget);
+    expect(
+      find.text('Telemetry recovery timed out; finish not confirmed.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('Single rounds a bound upwards but marks it excluded', (
     tester,
   ) async {
@@ -368,6 +511,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('DNF').hitTestable(), findsOneWidget);
         expect(find.byTooltip('Eligible for averages'), findsOneWidget);
+        await tester.tap(
+          find.byKey(Key('solve-row-${practice.solves.single.id}')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('SOLUTION'));
+        await tester.pumpAndSettle();
+        expect(find.text('No moves recorded'), findsOneWidget);
       } else {
         expect(practice.solves, isEmpty);
       }
