@@ -166,7 +166,7 @@ final class PracticeController extends ChangeNotifier {
   CubeState? _scrambleTarget;
   CubeState _cubeState = CubeState.solved();
   final _preparationTrail = <({CubeMove move, String faceletsBefore})>[];
-  List<CubeMove> _preparationMoves = const [];
+  final List<CubeMove> _preparationMoves = [];
   final List<CubeMove> _currentMoves = [];
   final SolveRecordingBuilder _recordingBuilder = SolveRecordingBuilder();
   PracticePhase _phase = PracticePhase.manualReady;
@@ -788,7 +788,7 @@ final class PracticeController extends ChangeNotifier {
             : PracticePhase.needsSolvedCube;
       case SmartCubeMoveEvent(:final move):
         _cancelPreInspectionDelay();
-        _recordPreparationMove(move, previousFacelets);
+        _trackPreparationMove(move, previousFacelets);
         _phase = PracticePhase.scrambling;
     }
     return false;
@@ -841,7 +841,7 @@ final class PracticeController extends ChangeNotifier {
     switch (update) {
       case SmartCubeMoveEvent(:final move):
         if (_phase == PracticePhase.scrambling) {
-          _recordPreparationMove(move, previousFacelets);
+          _trackPreparationMove(move, previousFacelets);
           if (_cubeState.facelets == scrambleTarget.facelets) {
             _beginPreInspectionDelay();
             return true;
@@ -902,31 +902,11 @@ final class PracticeController extends ChangeNotifier {
     return true;
   }
 
-  void _recordPreparationMove(CubeMove move, String previousFacelets) {
-    if (_cubeState.isSolved) {
-      _clearPreparationTrail();
-      return;
-    }
-
-    final facelets = _cubeState.facelets;
-    final loopStart = _preparationTrail.indexWhere(
-      (step) => step.faceletsBefore == facelets,
-    );
-    if (loopStart >= 0) {
-      _preparationTrail.removeRange(loopStart, _preparationTrail.length);
-    } else {
-      _preparationTrail.add((move: move, faceletsBefore: previousFacelets));
-    }
-
-    // Keep individual turn checkpoints even when guidance folds a half-turn.
-    _preparationMoves = _reduceMoves(
-      _preparationTrail.map((step) => step.move),
-    );
-  }
-
-  void _clearPreparationTrail() {
-    _preparationTrail.clear();
-    _preparationMoves = const [];
+  void _recordPreparationMove(CubeMove move) {
+    final reducedPreparation = _reduceMoves([..._preparationMoves, move]);
+    _preparationMoves
+      ..clear()
+      ..addAll(reducedPreparation);
   }
 
   void toggleTimer() {
@@ -1248,6 +1228,34 @@ final class PracticeController extends ChangeNotifier {
     _isPreparingScramble = false;
     _scramblePreparationError = error;
     if (notify) notifyListeners();
+  }
+
+  void _trackPreparationMove(CubeMove move, String previousFacelets) {
+    if (_cubeState.isSolved) {
+      _clearPreparationTrail();
+      return;
+    }
+
+    final facelets = _cubeState.facelets;
+    final loopStart = _preparationTrail.indexWhere(
+      (step) => step.faceletsBefore == facelets,
+    );
+    if (loopStart >= 0) {
+      _preparationTrail.removeRange(loopStart, _preparationTrail.length);
+      _preparationMoves
+        ..clear()
+        ..addAll(_reduceMoves(_preparationTrail.map((step) => step.move)));
+      return;
+    }
+
+    // Keep individual turn checkpoints even when guidance folds a half-turn.
+    _preparationTrail.add((move: move, faceletsBefore: previousFacelets));
+    _recordPreparationMove(move);
+  }
+
+  void _clearPreparationTrail() {
+    _preparationTrail.clear();
+    _preparationMoves.clear();
   }
 
   List<CubeMove> _buildScrambleGuidance() {
