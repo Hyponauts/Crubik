@@ -248,17 +248,25 @@ class _TimerStatusContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final phaseLabel = PracticePhasePresentation.label(practice.phase);
-    final phaseColor = PracticePhasePresentation.color(practice.phase);
+    final recovering = practice.isRecoveringCube;
+    final phaseLabel = recovering
+        ? 'CUBE DISCONNECTED'
+        : PracticePhasePresentation.label(practice.phase);
+    final phaseColor = recovering
+        ? CrubikColors.warning
+        : PracticePhasePresentation.color(practice.phase);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          phaseLabel,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-            color: phaseColor,
-            fontWeight: FontWeight.w700,
-            letterSpacing: dense ? 1.2 : 1.8,
+        Semantics(
+          liveRegion: recovering,
+          child: Text(
+            phaseLabel,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: phaseColor,
+              fontWeight: FontWeight.w700,
+              letterSpacing: dense ? 1.2 : 1.8,
+            ),
           ),
         ),
         SizedBox(height: dense ? 1 : 4),

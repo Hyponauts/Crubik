@@ -1313,6 +1313,11 @@ void main() {
     controller.markSmartCubeDisconnected();
     expect(controller.inputMode, PracticeInputMode.smartCube);
     expect(controller.phase, PracticePhase.solving);
+    final faceletsBeforeReconnect = controller.cubeState.facelets;
+    final moveCountBeforeReconnect = controller.currentMoves.length;
+    controller.applyMove(CubeMove.parse('U'), fromSmartCube: true);
+    expect(controller.cubeState.facelets, faceletsBeforeReconnect);
+    expect(controller.currentMoves, hasLength(moveCountBeforeReconnect));
     controller.activateSmartCubeInput();
     controller.syncCubeState(
       CubeState.solved(),

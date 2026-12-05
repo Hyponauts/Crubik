@@ -11,6 +11,9 @@ import 'package:crubik/features/cube/domain/cube_model.dart';
 import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
+import 'package:crubik/features/practice/domain/solve_record.dart';
+import 'package:crubik/features/practice/domain/solve_recording.dart';
+import 'package:crubik/features/practice/presentation/practice_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +23,218 @@ import '../../support/practice_test_clock.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final (scenario, size) in [
+    ('same state', const Size(320, 568)),
+    ('changed state', const Size(390, 844)),
+    ('already solved', const Size(1200, 800)),
+    ('timeout', const Size(390, 844)),
+    ('abort', const Size(390, 844)),
+    ('manual disconnect', const Size(390, 844)),
+    ('switch device', const Size(390, 844)),
+    ('inspection', const Size(390, 844)),
+  ]) {
+    testWidgets('cube link recovery: $scenario', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      var now = DateTime.utc(2026);
+      final clock = PracticeTestClock(wallTime: () => now);
+      final repository = MemorySolveHistoryRepository();
+      final practice = PracticeController(
+        nextScramble: () => CubeScramble.parse('R U F'),
+        repository: repository,
+        monotonicClock: clock,
+        now: () => now,
+        preInspectionDelay: Duration.zero,
+      );
+      final gateway = _SilentCubeConnectionGateway();
+      final connection = CubeConnectionController(gateway: gateway);
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await connection.connect(_supportedGan);
+      gateway.addEvent(
+        SmartCubeStateEvent(
+          state: CubeState.solved(),
+          serial: 0,
+          receivedAt: now,
+          hostTimestamp: clock.now,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> settleLinkChange() async {
+        await tester.pumpAndSettle();
+        // Stream subscription cancellation can finish outside the fake clock.
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+      }
+
+      var serial = 0;
+      void turn(CubeMove move) {
+        now = now.add(const Duration(seconds: 1));
+        gateway.addEvent(
+          SmartCubeMoveEvent(
+            move: move,
+            serial: ++serial,
+            receivedAt: now,
+            hostTimestamp: clock.now,
+          ),
+        );
+      }
+
+      for (final move in practice.scramble.moves) {
+        turn(move);
+      }
+      await tester.pumpAndSettle();
+      expect(practice.phase, PracticePhase.inspection);
+      if (scenario != 'inspection') {
+        turn(CubeMove.parse("F'"));
+        await tester.pumpAndSettle();
+        expect(practice.phase, PracticePhase.solving);
+        now = now.add(const Duration(seconds: 2));
+      }
+      final previousState = practice.cubeState.copy();
+      final elapsedAtLoss = practice.elapsed;
+      if (scenario == 'manual disconnect') {
+        unawaited(connection.disconnect());
+      } else {
+        gateway.loseConnection();
+      }
+      await settleLinkChange();
+
+      if (scenario == 'inspection') {
+        now = now.add(const Duration(seconds: 20));
+        await tester.pump(const Duration(seconds: 20));
+        expect(practice.phase, PracticePhase.awaitingCubeState);
+        expect(practice.solves, isEmpty);
+        expect(gateway.startScanCount, 0);
+        return;
+      }
+      if (scenario == 'manual disconnect') {
+        expect(practice.solves.single.outcome, SolveOutcome.unknown);
+        expect(practice.solves.single.timingIssues, {
+          SolveTimingIssue.cubeConnectionLost,
+        });
+        expect(gateway.startScanCount, 0);
+        return;
+      }
+      expect(practice.isRecoveringCube, isTrue);
+      expect(gateway.startScanCount, 1);
+      expect(find.text('CUBE DISCONNECTED'), findsOneWidget);
+      expect(find.text('ABORT').hitTestable(), findsOneWidget);
+      gateway.addDevice(_supportedMoyu32);
+      await tester.pumpAndSettle();
+      expect(connection.status, CubeConnectionStatus.scanning);
+
+      if (scenario == 'timeout') {
+        // Let the first scan expire and allow the retry loop to start another.
+        await tester.pump(const Duration(seconds: 8));
+        await tester.pump(const Duration(seconds: 3));
+        expect(gateway.startScanCount, greaterThan(1));
+        now = now.add(PracticeController.cubeReconnectWindow);
+        await tester.pump(PracticeController.cubeReconnectWindow);
+        await tester.pumpAndSettle();
+        final solve = practice.solves.single;
+        expect(solve.outcome, SolveOutcome.unknown);
+        expect(solve.timingIssues, {SolveTimingIssue.cubeReconnectTimedOut});
+        expect(solve.elapsed, elapsedAtLoss);
+        expect(solve.isAverageEligible, isFalse);
+        expect(connection.status, CubeConnectionStatus.disconnected);
+      } else if (scenario == 'abort') {
+        await tester.tap(find.text('ABORT').hitTestable());
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Discard').hitTestable());
+        await tester.pumpAndSettle();
+        expect(practice.solves, isEmpty);
+        expect(practice.isRecoveringCube, isFalse);
+        expect(connection.status, CubeConnectionStatus.disconnected);
+      }
+
+      now = now.add(const Duration(seconds: 10));
+      final restoredState = switch (scenario) {
+        'same state' => previousState,
+        'changed state' => previousState..apply(CubeMove.parse("U'")),
+        _ => CubeState.solved(),
+      };
+      gateway.nextInitialEvent = SmartCubeStateEvent(
+        state: restoredState,
+        serial: ++serial,
+        receivedAt: now,
+        hostTimestamp: clock.now,
+      );
+      if (scenario == 'switch device') {
+        final coordinator = (tester.widget<PracticePage>(
+          find.byType(PracticePage),
+        )).inputCoordinator;
+        await coordinator.connect(_supportedMoyu32);
+      } else if (scenario == 'timeout' || scenario == 'abort') {
+        await connection.connect(_supportedGan);
+      } else {
+        gateway.addDevice(_supportedGan);
+      }
+      await tester.pumpAndSettle();
+      expect(practice.isRecoveringCube, isFalse);
+
+      if (scenario == 'same state') {
+        expect(practice.solves, isEmpty);
+        expect(practice.phase, PracticePhase.solving);
+        expect(practice.elapsed, elapsedAtLoss + const Duration(seconds: 10));
+        turn(CubeMove.parse("U'"));
+        turn(CubeMove.parse("R'"));
+        await tester.pumpAndSettle();
+        expect(practice.solves.single.hasVerifiedTime, isTrue);
+        expect(practice.solves.single.isAverageEligible, isTrue);
+        final solve = practice.solves.single;
+        expect(
+          solve.canContributeStepData(practice.analysisForCached(solve.id)),
+          isFalse,
+        );
+        final recording = await repository.loadRecording(solve.id);
+        expect(
+          recording!.events.whereType<RecordedDataGap>().single.reason,
+          RecordingGapReason.connectionDiscontinuity,
+        );
+      } else if (scenario == 'changed state') {
+        final solve = practice.solves.single;
+        expect(solve.outcome, SolveOutcome.unknown);
+        expect(solve.timingIssues, {
+          SolveTimingIssue.cubeStateChangedWhileDisconnected,
+        });
+        expect(solve.isAverageEligible, isFalse);
+        expect(solve.moveCount, 1);
+        expect(practice.cubeState.facelets, restoredState.facelets);
+        await tester.tap(find.text('INFO'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('The cube returned in a different state.'),
+          findsOneWidget,
+        );
+      } else if (scenario == 'already solved') {
+        final solve = practice.solves.single;
+        expect(solve.outcome, SolveOutcome.completed);
+        expect(solve.timingIssues, {SolveTimingIssue.finishNotObserved});
+        expect(solve.isAverageEligible, isFalse);
+        expect(solve.elapsedUpperBound, isNull);
+      } else if (scenario == 'switch device') {
+        expect(connection.connectedCube?.id, _supportedMoyu32.id);
+        expect(practice.solves.single.outcome, SolveOutcome.unknown);
+        expect(practice.solves.single.timingIssues, {
+          SolveTimingIssue.cubeConnectionLost,
+        });
+      } else {
+        expect(practice.solves, hasLength(scenario == 'abort' ? 0 : 1));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('mobile layout supports the core offline practice flow', (
     tester,
@@ -2001,7 +2216,8 @@ final class _SilentCubeConnectionGateway implements CubeConnectionGateway {
   @override
   final List<String> supportedProtocolDisplayNames;
   final _scanController = StreamController<CubeDeviceCandidate>.broadcast();
-  final _SilentSmartCubeSession _session;
+  _SilentSmartCubeSession _session;
+  SmartCubeEvent? nextInitialEvent;
   bool _closed = false;
   int startScanCount = 0;
   int stopScanCount = 0;
@@ -2021,6 +2237,9 @@ final class _SilentCubeConnectionGateway implements CubeConnectionGateway {
     await connectGate?.future;
     final error = connectError;
     if (error != null) throw error;
+    if (_session._closed) {
+      _session = _SilentSmartCubeSession(stateOnRequest: nextInitialEvent);
+    }
     return _session;
   }
 
@@ -2042,6 +2261,8 @@ final class _SilentCubeConnectionGateway implements CubeConnectionGateway {
 
   void addEvent(SmartCubeEvent event) => _session.addEvent(event);
 
+  void loseConnection() => _session._linkStates.add(false);
+
   void addBatteryLevel(int batteryLevel) =>
       _session.addBatteryLevel(batteryLevel);
 
@@ -2062,6 +2283,7 @@ final class _SilentSmartCubeSession implements SmartCubeSession {
   final SmartCubeEvent? stateOnRequest;
   final _eventController = StreamController<SmartCubeEvent>();
   final _batteryController = StreamController<int>.broadcast();
+  final _linkStates = StreamController<bool>.broadcast();
   bool _closed = false;
 
   @override
@@ -2069,7 +2291,7 @@ final class _SilentSmartCubeSession implements SmartCubeSession {
       const CubeCapabilities(initialState: true, battery: true);
 
   @override
-  Stream<bool> get connectionStates => const Stream.empty();
+  Stream<bool> get connectionStates => _linkStates.stream;
 
   @override
   Stream<int> get batteryLevels => _batteryController.stream;
@@ -2095,8 +2317,9 @@ final class _SilentSmartCubeSession implements SmartCubeSession {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    await _eventController.close();
-    await _batteryController.close();
+    unawaited(_eventController.close());
+    unawaited(_batteryController.close());
+    unawaited(_linkStates.close());
   }
 }
 

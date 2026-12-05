@@ -59,6 +59,9 @@ void main() {
       timingIssues: {
         SolveTimingIssue.startNotObserved,
         SolveTimingIssue.finishNotObserved,
+        SolveTimingIssue.cubeConnectionLost,
+        SolveTimingIssue.cubeReconnectTimedOut,
+        SolveTimingIssue.cubeStateChangedWhileDisconnected,
       },
     );
 

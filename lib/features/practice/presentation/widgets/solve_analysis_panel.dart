@@ -2019,6 +2019,12 @@ class _InfoTab extends StatelessWidget {
             'Telemetry recovery timed out; finish not confirmed.',
           SolveTimingIssue.finishBeforeStart =>
             'The finish timestamp was earlier than the start.',
+          SolveTimingIssue.cubeConnectionLost =>
+            'The attempt ended after losing the cube connection.',
+          SolveTimingIssue.cubeReconnectTimedOut =>
+            'The cube did not reconnect within two minutes.',
+          SolveTimingIssue.cubeStateChangedWhileDisconnected =>
+            'The cube returned in a different state. The attempt could not continue.',
         },
       for (final issue
           in analysis?.recordingIssues ?? const <RecordingGapReason>{})

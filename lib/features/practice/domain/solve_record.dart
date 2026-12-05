@@ -42,7 +42,13 @@ enum SolveTimingIssue {
   startNotObserved('start_not_observed', 1),
   finishNotObserved('finish_not_observed', 2),
   recoveryTimedOut('recovery_timed_out', 4),
-  finishBeforeStart('finish_before_start', 8);
+  finishBeforeStart('finish_before_start', 8),
+  cubeConnectionLost('cube_connection_lost', 16),
+  cubeReconnectTimedOut('cube_reconnect_timed_out', 32),
+  cubeStateChangedWhileDisconnected(
+    'cube_state_changed_while_disconnected',
+    64,
+  );
 
   const SolveTimingIssue(this.code, this.storageBit);
 

@@ -95,6 +95,7 @@ final class MonotonicSolveClock implements SolveClock {
 final class PracticeController extends ChangeNotifier {
   static const defaultPreInspectionDelay = Duration(seconds: 3);
   static const defaultInspectionDuration = Duration(seconds: 15);
+  static const cubeReconnectWindow = Duration(minutes: 2);
 
   PracticeController({
     required FutureOr<CubeScramble> Function() nextScramble,
@@ -171,6 +172,8 @@ final class PracticeController extends ChangeNotifier {
   PracticePhase _phase = PracticePhase.manualReady;
   PracticeInputMode _inputMode = PracticeInputMode.unselected;
   Timer? _ticker;
+  Timer? _cubeReconnectTimer;
+  Duration? _cubeLinkLostAt;
   bool _hasAuthoritativeCubeState = false;
   PracticeInputMode? _attemptInputMode;
   Duration? _preInspectionDeadline;
@@ -273,6 +276,7 @@ final class PracticeController extends ChangeNotifier {
       !attemptInProgress &&
       !_isResettingCubeState;
   bool get smartCubeWorkflowActive => _inputMode == PracticeInputMode.smartCube;
+  bool get isRecoveringCube => _cubeLinkLostAt != null;
   CubeMove? get lastAppliedMove => _lastAppliedMove;
   int get cubeMoveRevision => _cubeMoveRevision;
   SolveRecord? get pendingSolveReview => _pendingSolveReview;
@@ -657,31 +661,62 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void markSmartCubeDisconnected() {
+  void markSmartCubeDisconnected({bool allowRecovery = true}) {
     if (!smartCubeWorkflowActive) return;
     _canBoundFromInspectionDeadline = false;
-    if (_phase == PracticePhase.solving) {
-      _recordingBuilder.recordGap(
-        RecordingGapReason.connectionDiscontinuity,
-        _monotonicClock.now,
-      );
-    } else if (_phase == PracticePhase.inspectionDelay ||
-        _phase == PracticePhase.inspection) {
-      _recordingBuilder.queueGap(
-        RecordingGapReason.connectionDiscontinuity,
-        _monotonicClock.now,
-      );
-    }
     _recordingBuilder.clearPose();
     _hasAuthoritativeCubeState = false;
-    if (!attemptInProgress) {
+    if (_phase == PracticePhase.solving) {
+      if (!isRecoveringCube) {
+        final lostAt = _monotonicClock.now;
+        _cubeLinkLostAt = lostAt;
+        _recordingBuilder.recordGap(
+          RecordingGapReason.connectionDiscontinuity,
+          lostAt,
+        );
+      }
+      if (!allowRecovery) {
+        endCubeRecovery();
+        return;
+      }
+      _cubeReconnectTimer ??= Timer(
+        cubeReconnectWindow,
+        () =>
+            _interruptDisconnectedSolve(SolveTimingIssue.cubeReconnectTimedOut),
+      );
+    } else if (attemptInProgress) {
+      abortAttempt();
+      return;
+    } else {
       _phase = PracticePhase.awaitingCubeState;
     }
     notifyListeners();
   }
 
+  /// Stops waiting for the original cube without treating the attempt as DNF.
+  void endCubeRecovery() =>
+      _interruptDisconnectedSolve(SolveTimingIssue.cubeConnectionLost);
+
+  void _interruptDisconnectedSolve(SolveTimingIssue reason) {
+    final lostAt = _cubeLinkLostAt;
+    if (lostAt == null) return;
+    _timingIssues.add(reason);
+    _completeSolve(
+      inputSource: SolveInputSource.smartCube,
+      completedAtHostTimestamp: lostAt,
+      outcome: SolveOutcome.unknown,
+    );
+  }
+
+  void _clearCubeRecovery() {
+    _cubeReconnectTimer?.cancel();
+    _cubeReconnectTimer = null;
+    _cubeLinkLostAt = null;
+  }
+
   void handleSmartCubeEvent(SmartCubeEvent event) {
     if (!smartCubeWorkflowActive) return;
+    if (isRecoveringCube && event is! SmartCubeUpdate) return;
     switch (event) {
       case SmartCubeUpdate():
         _processSmartCubeUpdate(event);
@@ -748,6 +783,25 @@ final class PracticeController extends ChangeNotifier {
   }
 
   void _processSmartCubeUpdate(SmartCubeUpdate update) {
+    if (_cubeLinkLostAt case final lostAt?) {
+      // A new connection can deliver events before its initial facelets.
+      // Never apply those moves to the pre-disconnect state.
+      if (update is! SmartCubeStateEvent) return;
+      if (_monotonicClock.now >= lostAt + cubeReconnectWindow) {
+        _interruptDisconnectedSolve(SolveTimingIssue.cubeReconnectTimedOut);
+      } else if (!update.state.isSolved &&
+          update.state.facelets != _cubeState.facelets) {
+        _cubeState = update.state.copy();
+        _hasAuthoritativeCubeState = true;
+        _interruptDisconnectedSolve(
+          SolveTimingIssue.cubeStateChangedWhileDisconnected,
+        );
+        return;
+      } else {
+        _clearCubeRecovery();
+      }
+    }
+
     final previousFacelets = _cubeState.facelets;
     switch (update) {
       case SmartCubeMoveEvent(:final move):
@@ -1335,6 +1389,7 @@ final class PracticeController extends ChangeNotifier {
       CubeState.solved()..applyAll(scramble.moves);
 
   void _clearAttemptTiming() {
+    _clearCubeRecovery();
     _recordingBuilder.discardAttempt();
     _preInspectionDeadline = null;
     _inspectionStartedAt = null;
@@ -1422,6 +1477,7 @@ final class PracticeController extends ChangeNotifier {
     _disposed = true;
     _scrambleRequest++;
     _ticker?.cancel();
+    _clearCubeRecovery();
     _clockTicks.dispose();
     super.dispose();
   }
