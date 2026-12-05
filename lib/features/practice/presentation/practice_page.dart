@@ -86,7 +86,7 @@ class _PracticePageState extends State<PracticePage> {
                   setState(() => _selectedIndex = index),
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: _desktopContent()),
+            Expanded(child: _withHistoryStatus(_desktopContent())),
           ],
         ),
       ),
@@ -127,7 +127,10 @@ class _PracticePageState extends State<PracticePage> {
                 ),
               ],
             ),
-      body: _mobileContent(focusMode: focusMode),
+      body: _withHistoryStatus(
+        _mobileContent(focusMode: focusMode),
+        insetTop: focusMode,
+      ),
       bottomNavigationBar: focusMode
           ? null
           : BottomNavigationBar(
@@ -196,7 +199,48 @@ class _PracticePageState extends State<PracticePage> {
       onUseDemoCube: widget.inputCoordinator.useDemoCube,
       onExitDemo: widget.inputCoordinator.exitDemo,
       onConnect: widget.inputCoordinator.connect,
+      onStopDiscovery: widget.inputCoordinator.stopDiscovery,
       onResetCubeState: widget.inputCoordinator.resetCubeStateToSolved,
+    );
+  }
+
+  Widget _withHistoryStatus(Widget content, {bool insetTop = false}) {
+    final practice = widget.practiceController;
+    final failed = practice.persistenceError != null;
+    return Column(
+      children: [
+        if (failed || practice.hasPendingHistoryWrites)
+          SafeArea(
+            top: insetTop,
+            bottom: false,
+            child: Semantics(
+              liveRegion: true,
+              child: ColoredBox(
+                color: CrubikColors.elevated,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        failed
+                            ? 'History changes not saved. Keep Crubik open and retry.'
+                            : 'Saving history…',
+                      ),
+                    ),
+                    if (failed)
+                      TextButton(
+                        onPressed: practice.flushPersistence,
+                        child: const Text('RETRY'),
+                      )
+                    else
+                      const SizedBox(width: 12, height: 28),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        Expanded(child: content),
+      ],
     );
   }
 }

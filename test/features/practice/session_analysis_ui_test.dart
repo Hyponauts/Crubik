@@ -21,6 +21,46 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  testWidgets('review distinguishes a pending history write and can retry', (
+    tester,
+  ) async {
+    final repository = _GatedAnalysisRepository(
+      MemorySolveHistoryRepository(),
+      '',
+    )..writeGate = Completer<void>();
+    final practice = createTestPracticeController(
+      repository: repository,
+      preInspectionDelay: Duration.zero,
+      inspectionDuration: Duration.zero,
+    )..activateDemoInput();
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+
+    practice.startSolve();
+    practice.stopSolve();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('finish-card')), findsOneWidget);
+    expect(find.text('Saving history…'), findsOneWidget);
+    expect(await repository.load(), isEmpty);
+
+    repository.failWrite = true;
+    repository.writeGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('History changes not saved.'), findsOneWidget);
+
+    repository.failWrite = false;
+    await tester.tap(find.text('RETRY'));
+    await tester.pumpAndSettle();
+    expect(find.text('RETRY'), findsNothing);
+    expect(find.text('Saving history…'), findsNothing);
+    expect((await repository.load()).single.id, practice.solves.single.id);
+  });
+
   for (final size in [const Size(320, 568), const Size(1200, 800)]) {
     testWidgets(
       'long histories align dates and retain DNF Ao12 details at $size',
@@ -497,6 +537,10 @@ void main() {
       expect(practice.solves, isEmpty);
 
       await tester.tap(abort.hitTestable());
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = viewport.width < 600
+          ? const Size(740, 390)
+          : const Size(390, 844);
       await tester.pumpAndSettle();
       await tester.tap(
         find.text(saveAsDnf ? 'Save as DNF' : 'Discard').hitTestable(),
@@ -1762,6 +1806,8 @@ final class _GatedAnalysisRepository
   final String blockedId;
   final gate = Completer<void>();
   final started = Completer<void>();
+  Completer<void>? writeGate;
+  bool failWrite = false;
   @override
   Future<SolveAnalysis?> loadAnalysis(String id) async {
     final analysis = await memory.loadAnalysis(id);
@@ -1780,8 +1826,12 @@ final class _GatedAnalysisRepository
   @override
   Future<SolveRecording?> loadRecording(String id) => memory.loadRecording(id);
   @override
-  Future<void> add(SolveRecord solve, {SolveRecording? recording}) =>
-      memory.add(solve, recording: recording);
+  Future<void> add(SolveRecord solve, {SolveRecording? recording}) async {
+    if (writeGate case final gate?) await gate.future;
+    if (failWrite) throw StateError('History write failed');
+    await memory.add(solve, recording: recording);
+  }
+
   @override
   Future<void> delete(String id) => memory.delete(id);
   @override

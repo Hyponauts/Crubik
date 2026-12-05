@@ -101,7 +101,7 @@ Future<void> requestSolveAbort(
       },
     ),
   );
-  if (!context.mounted || choice == null) return;
+  if (choice == null) return;
   practice.abortSolve(token, saveAsDnf: choice == _AbortChoice.saveAsDnf);
 }
 

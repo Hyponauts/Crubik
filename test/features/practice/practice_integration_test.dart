@@ -29,6 +29,8 @@ void main() {
     ('changed state', const Size(390, 844)),
     ('already solved', const Size(1200, 800)),
     ('timeout', const Size(390, 844)),
+    ('late report before timeout callback', const Size(390, 844)),
+    ('stop scan', const Size(1200, 800)),
     ('abort', const Size(390, 844)),
     ('manual disconnect', const Size(390, 844)),
     ('switch device', const Size(390, 844)),
@@ -156,6 +158,21 @@ void main() {
         expect(practice.solves, isEmpty);
         expect(practice.isRecoveringCube, isFalse);
         expect(connection.status, CubeConnectionStatus.disconnected);
+      } else if (scenario == 'stop scan') {
+        await tester.tap(find.byKey(const Key('connect-cube-button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.text('Stop scan'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 10));
+        expect(gateway.startScanCount, 1);
+        expect(connection.status, CubeConnectionStatus.disconnected);
+        expect(practice.isRecoveringCube, isTrue);
+      } else if (scenario == 'late report before timeout callback') {
+        // The monotonic deadline passed, but the Dart timer has yet to fire.
+        now = now.add(PracticeController.cubeReconnectWindow);
+        expect(practice.isRecoveringCube, isTrue);
+        expect(practice.solves, isEmpty);
       }
 
       now = now.add(const Duration(seconds: 10));
@@ -175,7 +192,7 @@ void main() {
           find.byType(PracticePage),
         )).inputCoordinator;
         await coordinator.connect(_supportedMoyu32);
-      } else if (scenario == 'timeout' || scenario == 'abort') {
+      } else if (['timeout', 'abort', 'stop scan'].contains(scenario)) {
         await connection.connect(_supportedGan);
       } else {
         gateway.addDevice(_supportedGan);
@@ -230,7 +247,19 @@ void main() {
           SolveTimingIssue.cubeConnectionLost,
         });
       } else {
-        expect(practice.solves, hasLength(scenario == 'abort' ? 0 : 1));
+        expect(connection.connectedCube?.id, _supportedGan.id);
+        expect(practice.cubeState.isSolved, isTrue);
+        if (scenario == 'abort') {
+          expect(practice.solves, isEmpty);
+        } else if (scenario == 'stop scan') {
+          expect(practice.solves.single.outcome, SolveOutcome.completed);
+          expect(practice.solves.single.hasVerifiedTime, isFalse);
+        } else {
+          final solve = practice.solves.single;
+          expect(solve.outcome, SolveOutcome.unknown);
+          expect(solve.timingIssues, {SolveTimingIssue.cubeReconnectTimedOut});
+          expect(solve.isAverageEligible, isFalse);
+        }
       }
       expect(tester.takeException(), isNull);
     });

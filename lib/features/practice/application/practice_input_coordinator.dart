@@ -48,6 +48,11 @@ final class PracticeInputCoordinator {
 
   void exitDemo() => _practice.clearDemoInput();
 
+  Future<void> stopDiscovery() {
+    _cancelReconnectRetry();
+    return _connection.stopScan();
+  }
+
   Future<void> resetCubeStateToSolved() =>
       _practice.resetCubeState(_connection.resetCubeStateToSolved);
 
@@ -107,6 +112,7 @@ final class PracticeInputCoordinator {
   Future<void> _retryCubeConnection(ConnectedCube cube) async {
     bool stillNeeded() =>
         !_disposed &&
+        _reconnectRetry != null &&
         identical(_recoveringCube, cube) &&
         _practice.isRecoveringCube;
 
@@ -126,12 +132,16 @@ final class PracticeInputCoordinator {
   }
 
   void _stopCubeRecovery() {
-    _reconnectRetry?.cancel();
-    _reconnectRetry = null;
+    _cancelReconnectRetry();
     _recoveringCube = null;
     // A handshake already in flight can finish for the next attempt.
     // It may not reopen the interrupted attempt.
     unawaited(_connection.stopAutomaticReconnect());
+  }
+
+  void _cancelReconnectRetry() {
+    _reconnectRetry?.cancel();
+    _reconnectRetry = null;
   }
 
   void _handleCubeEvent(SmartCubeEvent event) {

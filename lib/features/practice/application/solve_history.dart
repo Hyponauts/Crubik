@@ -16,12 +16,14 @@ final class SolveHistory {
   SolveHistory({
     required SolveHistoryRepository repository,
     required DateTime Function() now,
-  }) : this._(repository, now);
+    void Function()? onPersistenceChanged,
+  }) : this._(repository, now, onPersistenceChanged);
 
-  SolveHistory._(this._repository, this._now);
+  SolveHistory._(this._repository, this._now, this._onPersistenceChanged);
 
   final SolveHistoryRepository _repository;
   final DateTime Function() _now;
+  final void Function()? _onPersistenceChanged;
   final List<SolveRecord> _records = [];
   final List<SolveAverageRecord> _averages = [];
   Future<void> _persistenceQueue = Future.value();
@@ -66,6 +68,7 @@ final class SolveHistory {
   }
 
   bool get hasRecords => _records.isNotEmpty;
+  bool get hasPendingWrites => _pendingWrites.isNotEmpty;
   Object? get persistenceError => _persistenceError;
 
   Future<String> exportJson({String? sessionId}) async {
@@ -281,10 +284,14 @@ final class SolveHistory {
         await _repository.add(solve, recording: recording);
       }
       if (analysis != null && _repository is SolveAnalysisRepository) {
-        await (_repository as SolveAnalysisRepository).saveAnalysis(
-          solve.id,
-          analysis,
-        );
+        try {
+          await (_repository as SolveAnalysisRepository).saveAnalysis(
+            solve.id,
+            analysis,
+          );
+        } on Object {
+          // A rebuildable cache must not hold subsequent history writes.
+        }
       }
     });
   }
@@ -440,12 +447,15 @@ final class SolveHistory {
         await _persistPending(sequence);
       }).onError((error, _) {
         _persistenceError = error;
+        _onPersistenceChanged?.call();
       }),
     );
   }
 
   Future<void> _persistPending(int throughSequence) async {
     // Retries keep their original boundary so later writes cannot pass an export.
+    final wasPending = hasPendingWrites;
+    final previousError = _persistenceError;
     try {
       while (_pendingWrites.isNotEmpty &&
           _pendingWrites.first.sequence <= throughSequence) {
@@ -455,6 +465,11 @@ final class SolveHistory {
       _persistenceError = null;
     } catch (error) {
       _persistenceError = error;
+    } finally {
+      if (wasPending != hasPendingWrites ||
+          previousError != _persistenceError) {
+        _onPersistenceChanged?.call();
+      }
     }
   }
 

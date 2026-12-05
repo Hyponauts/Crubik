@@ -135,6 +135,9 @@ final class PracticeController extends ChangeNotifier {
     _history = SolveHistory(
       repository: repository ?? MemorySolveHistoryRepository(),
       now: _now,
+      onPersistenceChanged: () {
+        if (!_disposed) notifyListeners();
+      },
     );
     _sessionStore = sessionStore ?? MemoryPracticeSessionStore();
     final defaultSession = PracticeSession.defaultSession();
@@ -282,6 +285,7 @@ final class PracticeController extends ChangeNotifier {
   SolveRecord? get pendingSolveReview => _pendingSolveReview;
   Listenable get clockTicks => _clockTicks;
   Object? get persistenceError => _history.persistenceError;
+  bool get hasPendingHistoryWrites => _history.hasPendingWrites;
   int get historyRevision => _history.revision;
 
   Duration get preInspectionRemaining {
@@ -1032,7 +1036,7 @@ final class PracticeController extends ChangeNotifier {
   /// Confirms an abort only for the solve that opened the prompt. Live input
   /// may have completed that solve or already started another one.
   void abortSolve(Object token, {required bool saveAsDnf}) {
-    if (!identical(activeSolveToken, token)) return;
+    if (_disposed || !identical(activeSolveToken, token)) return;
     if (!saveAsDnf) {
       abortAttempt();
       return;
