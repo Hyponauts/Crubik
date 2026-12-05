@@ -797,6 +797,32 @@ void main() {
     });
   }
 
+  test('authoritative state changes discard old scramble checkpoints', () {
+    final controller = PracticeController(
+      nextScramble: () => CubeScramble.parse("R U"),
+    );
+    addTearDown(controller.dispose);
+    controller.activateSmartCubeInput();
+    controller.syncCubeState(CubeState.solved());
+    void turn(String notation) =>
+        controller.applyMove(CubeMove.parse(notation), fromSmartCube: true);
+
+    turn('R');
+    turn('U');
+    expect(controller.phase, PracticePhase.inspectionDelay);
+    controller.syncCubeState(CubeState.solved()..apply(CubeMove.parse('F')));
+    expect(controller.phase, PracticePhase.needsSolvedCube);
+    turn("F'");
+    expect(controller.phase, PracticePhase.scrambling);
+    controller.syncCubeState(CubeState.solved());
+    expect(controller.completedScrambleMoveCount, 0);
+    expect(controller.scrambleGuidance, controller.scramble.moves);
+
+    turn('R');
+    turn('U');
+    expect(controller.phase, PracticePhase.inspectionDelay);
+  });
+
   test('either turn direction satisfies a double-turn scramble move', () {
     for (final quarterTurns in [1, 3]) {
       final controller = createTestPracticeController(
