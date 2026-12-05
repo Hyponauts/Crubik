@@ -11,6 +11,7 @@ import 'widgets/practice_brand.dart';
 import 'widgets/practice_connection.dart';
 import 'widgets/practice_panel.dart';
 import 'widgets/session_settings.dart';
+import 'widgets/solve_controls.dart';
 
 /// Coordinates practice/session navigation, input selection, and page chrome.
 class PracticePage extends StatefulWidget {
@@ -52,8 +53,11 @@ class _PracticePageState extends State<PracticePage> {
             return CallbackShortcuts(
               bindings: timerShortcutEnabled
                   ? {
-                      const SingleActivator(LogicalKeyboardKey.space):
-                          widget.practiceController.toggleTimer,
+                      const SingleActivator(LogicalKeyboardKey.space): () =>
+                          handlePracticeTimerAction(
+                            context,
+                            widget.practiceController,
+                          ),
                     }
                   : const {},
               child: Focus(

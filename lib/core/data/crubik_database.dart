@@ -23,10 +23,14 @@ class SolveEntries extends Table {
 
   IntColumn get elapsedMs => integer()();
 
+  IntColumn get elapsedUpperBoundUs => integer().nullable()();
+
   IntColumn get moveCount => integer()();
 
   BoolColumn get timingReliable =>
       boolean().withDefault(const Constant(true))();
+
+  IntColumn get timingIssueMask => integer().withDefault(const Constant(0))();
 
   TextColumn get outcome => text().withDefault(const Constant('completed'))();
 
@@ -86,6 +90,8 @@ class SolveAnalyses extends Table {
 
   IntColumn get analyzerVersion => integer()();
 
+  BoolColumn get isComplete => boolean().withDefault(const Constant(false))();
+
   TextColumn get payload => text()();
 
   @override
@@ -135,7 +141,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -175,8 +181,28 @@ final class CrubikDatabase extends _$CrubikDatabase {
         await customStatement(
           'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
         );
-        // Older second-precision ordering could disagree with cached windows.
+      }
+      if (from < 9) {
+        // The window membership rules now exclude attempts without verified times.
         await delete(solveAverages).go();
+      }
+      if (from < 10) {
+        await migrator.addColumn(solveEntries, solveEntries.timingIssueMask);
+      }
+      if (from < 11) {
+        await migrator.addColumn(
+          solveEntries,
+          solveEntries.elapsedUpperBoundUs,
+        );
+      }
+      if (from >= 5 && from < 12) {
+        await migrator.addColumn(solveAnalyses, solveAnalyses.isComplete);
+        await customStatement(r"""
+          UPDATE solve_analyses
+          SET is_complete = CASE WHEN json_valid(payload)
+            THEN json_extract(payload, '$.complete') IS 1
+            ELSE 0 END
+        """);
       }
       // Drift stamps the version after onUpgrade. Commit it with the schema
       // so a restart between those steps cannot rerun completed DDL.
@@ -368,23 +394,54 @@ final class DriftSolveHistoryRepository
 
   @override
   Future<List<SolveRecord>> load() async {
-    final query = _database.select(_database.solveEntries)
-      ..orderBy([
-        (entry) => OrderingTerm.desc(entry.createdAtMicroseconds),
-        (entry) => OrderingTerm.desc(entry.id),
-      ]);
+    final entries = _database.solveEntries;
+    final recordings = _database.solveRecordings;
+    final analyses = _database.solveAnalyses;
+    final hasRecording = recordings.solveId.isNotNull();
+    final hasUsableStepAnalysis =
+        analyses.isComplete &
+        analyses.analyzerVersion.isBetweenValues(
+          oldestCompatibleFullAnalysisVersion,
+          currentSolveAnalyzerVersion,
+        );
+    final query =
+        _database.select(entries).join([
+            leftOuterJoin(
+              recordings,
+              recordings.solveId.equalsExp(entries.id),
+              useColumns: false,
+            ),
+            leftOuterJoin(
+              analyses,
+              analyses.solveId.equalsExp(entries.id),
+              useColumns: false,
+            ),
+          ])
+          ..addColumns([hasRecording, hasUsableStepAnalysis])
+          ..orderBy([
+            OrderingTerm.desc(entries.createdAtMicroseconds),
+            OrderingTerm.desc(entries.id),
+          ]);
     final rows = await query.get();
     return rows
-        .map(
-          (row) => SolveRecord(
+        .map((result) {
+          final row = result.readTable(entries);
+          return SolveRecord(
             id: row.id,
             scramble: row.scramble,
             elapsed: Duration(milliseconds: row.elapsedMs),
+            elapsedUpperBound: switch (row.elapsedUpperBoundUs) {
+              final int microseconds => Duration(microseconds: microseconds),
+              _ => null,
+            },
             isTimingReliable: row.timingReliable,
-            outcome: SolveOutcome.values.firstWhere(
-              (value) => value.name == row.outcome,
-              orElse: () => SolveOutcome.completed,
-            ),
+            timingIssues: {
+              for (final issue in SolveTimingIssue.values)
+                if ((row.timingIssueMask & issue.storageBit) != 0) issue,
+            },
+            outcome: SolveOutcome.fromSerializedValue(row.outcome),
+            hasRecording: result.read(hasRecording) ?? false,
+            hasUsableStepAnalysis: result.read(hasUsableStepAnalysis) ?? false,
             moveCount: row.moveCount,
             createdAt: DateTime.fromMicrosecondsSinceEpoch(
               row.createdAtMicroseconds,
@@ -400,8 +457,8 @@ final class DriftSolveHistoryRepository
             sessionId: row.sessionId,
             sessionName: row.sessionName,
             method: _decodeMethod(row.methodJson),
-          ),
-        )
+          );
+        })
         .toList(growable: false);
   }
 
@@ -422,46 +479,53 @@ final class DriftSolveHistoryRepository
   }
 
   @override
-  Future<void> add(SolveRecord solve, {SolveRecording? recording}) =>
-      _database.transaction(() async {
-        await _database
-            .into(_database.solveEntries)
-            .insertOnConflictUpdate(
-              SolveEntriesCompanion.insert(
-                id: solve.id,
-                scramble: solve.scramble,
-                elapsedMs: solve.elapsed.inMilliseconds,
-                moveCount: solve.moveCount,
-                createdAt: solve.createdAt,
-                createdAtMicroseconds: Value(
-                  solve.createdAt.microsecondsSinceEpoch,
-                ),
-                inputSource: solve.inputSource.serializedValue,
-                timingReliable: Value(solve.isTimingReliable),
-                outcome: Value(solve.outcome.name),
-                inspectionElapsedMs: Value(
-                  solve.inspectionElapsed?.inMilliseconds,
-                ),
-                startTrigger: Value(solve.startTrigger?.serializedValue),
-                sessionId: Value(solve.sessionId),
-                sessionName: Value(solve.sessionName),
-                methodJson: Value(jsonEncode(solve.method.toJson())),
+  Future<void> add(
+    SolveRecord solve, {
+    SolveRecording? recording,
+  }) => _database.transaction(() async {
+    await _database
+        .into(_database.solveEntries)
+        .insertOnConflictUpdate(
+          SolveEntriesCompanion.insert(
+            id: solve.id,
+            scramble: solve.scramble,
+            elapsedMs: solve.elapsed.inMilliseconds,
+            elapsedUpperBoundUs: Value(solve.elapsedUpperBound?.inMicroseconds),
+            moveCount: solve.moveCount,
+            createdAt: solve.createdAt,
+            createdAtMicroseconds: Value(
+              solve.createdAt.microsecondsSinceEpoch,
+            ),
+            inputSource: solve.inputSource.serializedValue,
+            timingReliable: Value(solve.isTimingReliable),
+            timingIssueMask: Value(
+              solve.timingIssues.fold(
+                0,
+                (mask, issue) => mask | issue.storageBit,
               ),
-            );
-        await (_database.delete(
-          _database.solveRecordings,
-        )..where((entry) => entry.solveId.equals(solve.id))).go();
-        if (recording != null) {
-          await _database
-              .into(_database.solveRecordings)
-              .insert(
-                SolveRecordingsCompanion.insert(
-                  solveId: solve.id,
-                  payload: encodeSolveRecording(recording),
-                ),
-              );
-        }
-      });
+            ),
+            outcome: Value(solve.outcome.name),
+            inspectionElapsedMs: Value(solve.inspectionElapsed?.inMilliseconds),
+            startTrigger: Value(solve.startTrigger?.serializedValue),
+            sessionId: Value(solve.sessionId),
+            sessionName: Value(solve.sessionName),
+            methodJson: Value(jsonEncode(solve.method.toJson())),
+          ),
+        );
+    await (_database.delete(
+      _database.solveRecordings,
+    )..where((entry) => entry.solveId.equals(solve.id))).go();
+    if (recording != null) {
+      await _database
+          .into(_database.solveRecordings)
+          .insert(
+            SolveRecordingsCompanion.insert(
+              solveId: solve.id,
+              payload: encodeSolveRecording(recording),
+            ),
+          );
+    }
+  });
 
   @override
   Future<List<SolveAverageRecord>> loadAverages() async {
@@ -546,6 +610,7 @@ final class DriftSolveHistoryRepository
           SolveAnalysesCompanion.insert(
             solveId: solveId,
             analyzerVersion: analysis.analyzerVersion,
+            isComplete: Value(analysis.isComplete),
             payload: jsonEncode(analysis.toJson()),
           ),
         );

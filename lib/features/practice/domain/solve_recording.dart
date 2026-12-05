@@ -48,6 +48,9 @@ enum RecordingGapReason {
 
   final String serializedValue;
 
+  /// A reset of the device clock invalidates an interval, not the move order.
+  bool get interruptsMoveSequence => this != cubeClockDiscontinuity;
+
   static RecordingGapReason fromSerializedValue(String value) {
     return values.firstWhere(
       (reason) => reason.serializedValue == value,

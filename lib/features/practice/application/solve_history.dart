@@ -51,9 +51,7 @@ final class SolveHistory {
   );
 
   SolveAverageWindow? windowFor(SolveAverageRecord average) {
-    final sessionSolves = _records
-        .where((solve) => solve.sessionId == average.sessionId)
-        .toList();
+    final sessionSolves = _averageEligibleSolves(average.sessionId);
     final anchorIndex = sessionSolves.indexWhere(
       (solve) => solve.id == average.endSolveId,
     );
@@ -147,7 +145,7 @@ final class SolveHistory {
     output
       ..writeln('{')
       ..writeln('  "format": "crubik-solve-history",')
-      ..writeln('  "version": 5,')
+      ..writeln('  "version": 6,')
       ..writeln('  "exported_at": ${jsonEncode(exportedAt)},')
       ..writeln(
         '  "averages": ${jsonEncode([
@@ -197,10 +195,9 @@ final class SolveHistory {
       }
       if (_repository case final SolveAverageRepository averageRepository) {
         final persistedAverages = await averageRepository.loadAverages();
-        final expectedCount = _expectedAverageCount(_records);
         final expectedAnchors = _expectedAverageAnchors(_records);
         if (!_mutatedDuringInitialization &&
-            persistedAverages.length == expectedCount &&
+            persistedAverages.length == expectedAnchors.length &&
             persistedAverages.every(
               (average) => expectedAnchors.contains(average.id),
             )) {
@@ -248,27 +245,26 @@ final class SolveHistory {
     }
     _records.insert(insertionIndex, solve);
     _revision++;
-    final sessionSolves = _records
-        .where((record) => record.sessionId == solve.sessionId)
-        .toList();
+    final sessionSolves = _averageEligibleSolves(solve.sessionId);
     final sessionIndex = sessionSolves.indexWhere(
       (record) => record.id == solve.id,
     );
     final newAverages = [
-      for (final kind in SolveAverageKind.values)
-        for (
-          var anchorIndex = (sessionIndex - kind.windowSize + 1).clamp(
-            0,
-            sessionIndex,
-          );
-          anchorIndex <= sessionIndex &&
-              anchorIndex + kind.windowSize <= sessionSolves.length;
-          anchorIndex++
-        )
-          SolveAverageWindow.calculate(
-            kind,
-            sessionSolves.sublist(anchorIndex, anchorIndex + kind.windowSize),
-          )!.record,
+      if (sessionIndex >= 0)
+        for (final kind in SolveAverageKind.values)
+          for (
+            var anchorIndex = (sessionIndex - kind.windowSize + 1).clamp(
+              0,
+              sessionIndex,
+            );
+            anchorIndex <= sessionIndex &&
+                anchorIndex + kind.windowSize <= sessionSolves.length;
+            anchorIndex++
+          )
+            SolveAverageWindow.calculate(
+              kind,
+              sessionSolves.sublist(anchorIndex, anchorIndex + kind.windowSize),
+            )!.record,
     ];
     final updatedIds = newAverages.map((average) => average.id).toSet();
     _averages.removeWhere((average) => updatedIds.contains(average.id));
@@ -317,9 +313,7 @@ final class SolveHistory {
       return;
     }
     _revision++;
-    final oldSessionSolves = _records
-        .where((record) => record.sessionId == solve.sessionId)
-        .toList();
+    final oldSessionSolves = _averageEligibleSolves(solve.sessionId);
     final deletedIndex = oldSessionSolves.indexWhere(
       (record) => record.id == id,
     );
@@ -342,9 +336,7 @@ final class SolveHistory {
     _averages.removeWhere(
       (average) => affectedEndSolveIds.contains(average.endSolveId),
     );
-    final sessionSolves = _records
-        .where((record) => record.sessionId == solve.sessionId)
-        .toList();
+    final sessionSolves = _averageEligibleSolves(solve.sessionId);
     final replacements = <SolveAverageRecord>[];
     for (final kind in SolveAverageKind.values) {
       for (var index = 0; index < sessionSolves.length; index++) {
@@ -406,6 +398,10 @@ final class SolveHistory {
   /// Keeps settings writes ordered with session deletion and its retries.
   void saveSessionSettings(Future<void> Function() save) =>
       _schedulePersistence(save);
+
+  List<SolveRecord> _averageEligibleSolves(String sessionId) => _records
+      .where((solve) => solve.sessionId == sessionId && solve.isAverageEligible)
+      .toList();
 
   void _sortAverages() {
     final positions = {
@@ -472,31 +468,20 @@ final class SolveHistory {
   }
 }
 
-int _expectedAverageCount(List<SolveRecord> records) {
-  final counts = <String, int>{};
+Map<String, List<SolveRecord>> _groupAverageEligibleSolves(
+  List<SolveRecord> records,
+) {
+  final bySession = <String, List<SolveRecord>>{};
   for (final solve in records) {
-    counts.update(solve.sessionId, (count) => count + 1, ifAbsent: () => 1);
+    if (!solve.isAverageEligible) continue;
+    bySession.putIfAbsent(solve.sessionId, () => []).add(solve);
   }
-  return counts.values.fold<int>(
-    0,
-    (sum, count) =>
-        sum +
-        SolveAverageKind.values.fold<int>(
-          0,
-          (kindSum, kind) =>
-              kindSum +
-              (count >= kind.windowSize ? count - kind.windowSize + 1 : 0),
-        ),
-  );
+  return bySession;
 }
 
 Set<String> _expectedAverageAnchors(List<SolveRecord> records) {
-  final bySession = <String, List<SolveRecord>>{};
-  for (final solve in records) {
-    bySession.putIfAbsent(solve.sessionId, () => []).add(solve);
-  }
   return {
-    for (final solves in bySession.values)
+    for (final solves in _groupAverageEligibleSolves(records).values)
       for (final kind in SolveAverageKind.values)
         for (var index = 0; index <= solves.length - kind.windowSize; index++)
           '${kind.name}:${solves[index].id}',
@@ -504,12 +489,8 @@ Set<String> _expectedAverageAnchors(List<SolveRecord> records) {
 }
 
 List<SolveAverageRecord> _calculateAllAverages(List<SolveRecord> records) {
-  final bySession = <String, List<SolveRecord>>{};
-  for (final solve in records) {
-    bySession.putIfAbsent(solve.sessionId, () => []).add(solve);
-  }
   return [
-    for (final solves in bySession.values)
+    for (final solves in _groupAverageEligibleSolves(records).values)
       for (final kind in SolveAverageKind.values)
         for (var index = 0; index <= solves.length - kind.windowSize; index++)
           SolveAverageWindow.calculate(

@@ -1,7 +1,11 @@
 import '../../cube/domain/cube_model.dart';
 import 'solve_method.dart';
+import 'solve_recording.dart';
 
-const currentSolveAnalyzerVersion = 7;
+const currentSolveAnalyzerVersion = 9;
+
+// Versions 8 and 9 extend partial analysis without changing full breakdowns.
+const oldestCompatibleFullAnalysisVersion = 7;
 
 final class SolveStageAnalysis {
   SolveStageAnalysis({
@@ -12,6 +16,7 @@ final class SolveStageAnalysis {
     required List<CubeMove> moves,
     required this.regripCount,
     required this.skipped,
+    this.interrupted = false,
   }) : moves = List.unmodifiable(moves);
 
   final SolveStageKind kind;
@@ -21,8 +26,10 @@ final class SolveStageAnalysis {
   final List<CubeMove> moves;
   final int? regripCount;
   final bool skipped;
+  final bool interrupted;
 
   Duration? get stepTime {
+    if (interrupted) return null;
     final recognition = recognitionTime;
     final execution = executionTime;
     return recognition == null || execution == null
@@ -46,6 +53,7 @@ final class SolveStageAnalysis {
     'moves': moves.map((move) => move.notation).toList(),
     'regrips': regripCount,
     'skipped': skipped,
+    if (interrupted) 'interrupted': true,
   };
 
   factory SolveStageAnalysis.fromJson(Map<String, Object?> json) =>
@@ -60,6 +68,7 @@ final class SolveStageAnalysis {
         ],
         regripCount: json['regrips'] as int?,
         skipped: json['skipped']! as bool,
+        interrupted: json['interrupted'] == true,
       );
 }
 
@@ -87,8 +96,10 @@ final class SolveAnalysis {
     required this.createdAt,
     required this.isComplete,
     required List<SolveStageAnalysis> stages,
+    Set<RecordingGapReason> recordingIssues = const {},
     this.failureReason,
-  }) : stages = List.unmodifiable(stages);
+  }) : stages = List.unmodifiable(stages),
+       recordingIssues = Set.unmodifiable(recordingIssues);
 
   final int analyzerVersion;
   final SolveMethodConfig method;
@@ -96,9 +107,15 @@ final class SolveAnalysis {
   final DateTime createdAt;
   final bool isComplete;
   final String? failureReason;
+  final Set<RecordingGapReason> recordingIssues;
   final List<SolveStageAnalysis> stages;
 
-  bool get isOutdated => analyzerVersion != currentSolveAnalyzerVersion;
+  bool get isOutdated =>
+      analyzerVersion != currentSolveAnalyzerVersion &&
+      !(isComplete &&
+          analyzerVersion >= oldestCompatibleFullAnalysisVersion &&
+          analyzerVersion < currentSolveAnalyzerVersion);
+  bool get supportsStepAverages => isComplete && !isOutdated;
   int get skippedStageCount => stages.where((stage) => stage.skipped).length;
   int get moveCount => stages.fold(0, (sum, stage) => sum + stage.moves.length);
 
@@ -115,6 +132,10 @@ final class SolveAnalysis {
     'created_at': createdAt.toUtc().toIso8601String(),
     'complete': isComplete,
     'failure_reason': failureReason,
+    if (recordingIssues.isNotEmpty)
+      'recording_issues': [
+        for (final issue in recordingIssues) issue.serializedValue,
+      ],
     'stages': stages.map((stage) => stage.toJson()).toList(),
   };
 
@@ -125,6 +146,11 @@ final class SolveAnalysis {
     createdAt: DateTime.parse(json['created_at']! as String),
     isComplete: json['complete']! as bool,
     failureReason: json['failure_reason'] as String?,
+    recordingIssues: {
+      if (json['recording_issues'] case final List<Object?> values)
+        for (final reason in RecordingGapReason.values)
+          if (values.contains(reason.serializedValue)) reason,
+    },
     stages: [
       for (final stage in json['stages']! as List<Object?>)
         SolveStageAnalysis.fromJson(stage! as Map<String, Object?>),

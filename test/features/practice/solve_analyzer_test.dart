@@ -11,6 +11,142 @@ import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final reason in [
+    RecordingGapReason.cubeClockDiscontinuity,
+    RecordingGapReason.missedMoves,
+  ]) {
+    test('completed solve retains the supported breakdown for $reason', () {
+      final solve = SolveRecord(
+        id: 'finish-with-gap',
+        scramble: "D R'",
+        elapsed: const Duration(seconds: 2),
+        moveCount: 2,
+        createdAt: DateTime.utc(2026),
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: [
+            SolveStageKind.firstLayer,
+            SolveStageKind.lastLayerPermuted,
+          ],
+        ),
+      );
+      final recording = SolveRecording(
+        protocolFamily: CubeProtocolFamily.gan,
+        cubeTimestampsAvailable: true,
+        orientationAvailable: false,
+        events: [
+          RecordedMove(
+            sequence: 0,
+            serial: 1,
+            hostOffset: const Duration(seconds: 1),
+            cubeTimestamp: const Duration(seconds: 9),
+            move: CubeMove.parse('R'),
+            recovered: false,
+          ),
+          RecordedDataGap(
+            sequence: 1,
+            hostOffset: const Duration(seconds: 2),
+            reason: reason,
+          ),
+          RecordedMove(
+            sequence: 2,
+            serial: 2,
+            hostOffset: const Duration(seconds: 2),
+            cubeTimestamp: const Duration(milliseconds: 50),
+            move: CubeMove.parse("D'"),
+            recovered: false,
+          ),
+        ],
+      );
+
+      final analysis = const SolveAnalyzer(
+        orientation: SolveOrientation(crossFace: CubeFace.up),
+      ).analyze(solve: solve, recording: recording);
+      final restored = SolveAnalysis.fromJson(analysis.toJson());
+
+      expect(restored.recordingIssues, {reason});
+      expect(restored.stages.first.stepTime, const Duration(seconds: 1));
+      expect(restored.stages.first.kind, SolveStageKind.firstLayer);
+      if (reason == RecordingGapReason.cubeClockDiscontinuity) {
+        expect(restored.supportsStepAverages, isTrue);
+        expect(restored.stages.length, 2);
+        expect(restored.stages.last.stepTime, isNull);
+        expect(restored.stages.last.totalTime, const Duration(seconds: 2));
+      } else {
+        expect(restored.supportsStepAverages, isFalse);
+        expect(restored.stages.length, 1);
+        expect(restored.stages.single.interrupted, isFalse);
+      }
+    });
+  }
+
+  for (final (label, moves, hasGap, interrupted) in [
+    ('during the next step', ['R', 'R'], false, true),
+    ('between steps', ['R'], false, false),
+    ('after a telemetry gap', ['R', 'R'], true, false),
+  ]) {
+    test('keeps only established DNF steps $label', () {
+      final solve = SolveRecord(
+        id: 'partial',
+        scramble: "D R'",
+        elapsed: const Duration(seconds: 3),
+        moveCount: moves.length,
+        createdAt: DateTime.utc(2026),
+        outcome: SolveOutcome.dnf,
+        method: SolveMethodConfig(
+          preset: SolveMethodPreset.custom,
+          customStages: const [
+            SolveStageKind.firstLayer,
+            SolveStageKind.lastLayerCornersPermuted,
+            SolveStageKind.lastLayerPermuted,
+          ],
+        ),
+      );
+      final recording = SolveRecording(
+        protocolFamily: CubeProtocolFamily.gan,
+        cubeTimestampsAvailable: false,
+        orientationAvailable: false,
+        events:
+            [
+              for (var index = 0; index < moves.length; index++)
+                RecordedMove(
+                  sequence: index * 2,
+                  serial: index,
+                  hostOffset: Duration(seconds: index + 1),
+                  move: CubeMove.parse(moves[index]),
+                  recovered: false,
+                ),
+            ]..insertAll(1, [
+              if (hasGap)
+                const RecordedDataGap(
+                  sequence: 1,
+                  hostOffset: Duration(milliseconds: 1500),
+                  reason: RecordingGapReason.missedMoves,
+                ),
+            ]),
+      );
+
+      final analysis = const SolveAnalyzer(
+        orientation: SolveOrientation(crossFace: CubeFace.up),
+      ).analyze(solve: solve, recording: recording);
+      final restored = SolveAnalysis.fromJson(analysis.toJson());
+
+      expect(restored.isComplete, isFalse);
+      expect(restored.supportsStepAverages, isFalse);
+      expect(restored.stages.map((step) => step.kind), [
+        SolveStageKind.firstLayer,
+        if (interrupted) SolveStageKind.lastLayerCornersPermuted,
+      ]);
+      expect(restored.stages.first.totalTime, const Duration(seconds: 1));
+      expect(restored.stages.last.interrupted, interrupted);
+      if (interrupted) {
+        expect(restored.stages.last.stepTime, isNull);
+        expect(restored.stages.last.turnsPerSecond, isNull);
+        expect(restored.stages.last.moves.single.notation, 'R');
+      }
+    });
+  }
+
   for (final (scramble, moves) in [
     ("D R'", ['R', 'R', "R'", "D'"]),
     ('D R', ["R'", "R'", 'R', "D'"]),
@@ -66,7 +202,7 @@ void main() {
         const Duration(milliseconds: 200),
       );
       expect(analysis.moveCount, 4);
-      expect(solve.withMoveCount(analysis.moveCount).moveCount, 4);
+      expect(solve.copyWith(moveCount: analysis.moveCount).moveCount, 4);
     });
   }
 

@@ -57,7 +57,7 @@ class SessionSummaryPanel extends StatelessWidget {
                       style: labelStyle,
                       alignment: Alignment.centerLeft,
                     ),
-                    _SingleCell(practice.solves.firstOrNull),
+                    _SingleCell(practice.lastEligibleSolve),
                     _AverageCell(
                       practice.averagesFor(SolveAverageKind.ao5).firstOrNull,
                     ),
