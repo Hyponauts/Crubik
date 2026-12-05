@@ -27,6 +27,9 @@ class SolveEntries extends Table {
 
   IntColumn get moveCount => integer()();
 
+  BoolColumn get moveCountReliable =>
+      boolean().withDefault(const Constant(true))();
+
   BoolColumn get timingReliable =>
       boolean().withDefault(const Constant(true))();
 
@@ -141,7 +144,7 @@ final class CrubikDatabase extends _$CrubikDatabase {
       );
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -203,6 +206,22 @@ final class CrubikDatabase extends _$CrubikDatabase {
             THEN json_extract(payload, '$.complete') IS 1
             ELSE 0 END
         """);
+      }
+      if (from < 13) {
+        await migrator.addColumn(solveEntries, solveEntries.moveCountReliable);
+        final gaps = [
+          for (final reason in RecordingGapReason.values)
+            if (reason.interruptsMoveSequence) reason.serializedValue,
+        ];
+        await customStatement('''
+          UPDATE solve_entries SET move_count_reliable = 0
+          WHERE id IN (
+            SELECT solve_id FROM solve_analyses,
+              json_each(CASE WHEN json_valid(payload)
+                THEN json_extract(payload, '\$.recording_issues') END) AS issue
+            WHERE issue.value IN (${List.filled(gaps.length, '?').join(', ')})
+          )
+        ''', gaps);
       }
       // Drift stamps the version after onUpgrade. Commit it with the schema
       // so a restart between those steps cannot rerun completed DDL.
@@ -443,6 +462,7 @@ final class DriftSolveHistoryRepository
             hasRecording: result.read(hasRecording) ?? false,
             hasUsableStepAnalysis: result.read(hasUsableStepAnalysis) ?? false,
             moveCount: row.moveCount,
+            isMoveCountReliable: row.moveCountReliable,
             createdAt: DateTime.fromMicrosecondsSinceEpoch(
               row.createdAtMicroseconds,
               isUtc: true,
@@ -492,6 +512,7 @@ final class DriftSolveHistoryRepository
             elapsedMs: solve.elapsed.inMilliseconds,
             elapsedUpperBoundUs: Value(solve.elapsedUpperBound?.inMicroseconds),
             moveCount: solve.moveCount,
+            moveCountReliable: Value(solve.isMoveCountReliable),
             createdAt: solve.createdAt,
             createdAtMicroseconds: Value(
               solve.createdAt.microsecondsSinceEpoch,

@@ -682,6 +682,8 @@ class _AverageInfo extends StatelessWidget {
   final SolveAverageDetails? details;
   final SolveAverageRecord average;
 
+  String _solveCount(int count) => '$count ${count == 1 ? 'SOLVE' : 'SOLVES'}';
+
   @override
   Widget build(BuildContext context) => ListView(
     children: [
@@ -693,11 +695,11 @@ class _AverageInfo extends StatelessWidget {
       ),
       _AverageInfoRow(
         'SAME METHOD',
-        details == null ? '—' : '${details!.eligibleSolveCount} SOLVES',
+        details == null ? '—' : _solveCount(details!.eligibleSolveCount),
       ),
       _AverageInfoRow(
         'STEP DATA FROM',
-        '${details?.telemetryContributorIds.length ?? 0} SOLVES',
+        _solveCount(details?.telemetryContributorIds.length ?? 0),
       ),
       _AverageInfoRow('LAST SOLVE', formatSolveDateTime(average.createdAt)),
     ],

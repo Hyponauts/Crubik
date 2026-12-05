@@ -1099,6 +1099,11 @@ final class PracticeController extends ChangeNotifier {
       elapsed: _clock.elapsed,
       elapsedUpperBound: elapsedUpperBound,
       moveCount: CountableSolve.fromMoves(_currentMoves).moves.length,
+      isMoveCountReliable:
+          !(recording?.events.whereType<RecordedDataGap>().any(
+                (gap) => gap.reason.interruptsMoveSequence,
+              ) ??
+              false),
       createdAt: createdAt,
       inputSource: inputSource,
       inspectionElapsed: _inspectionElapsed,

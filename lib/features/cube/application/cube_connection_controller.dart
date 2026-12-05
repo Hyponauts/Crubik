@@ -78,6 +78,7 @@ final class CubeConnectionController extends ChangeNotifier {
   int? get batteryLevel => _batteryLevel;
   String? get errorMessage => _errorMessage;
   bool get isConnected => _status == CubeConnectionStatus.connected;
+  bool get supportsAutomaticReconnect => !kIsWeb;
   bool get canResetCubeState =>
       isConnected &&
       _connectedCube?.vendor == CubeVendor.gan &&
@@ -124,7 +125,7 @@ final class CubeConnectionController extends ChangeNotifier {
     bool Function()? stillNeeded,
   }) async {
     if (_closed ||
-        kIsWeb ||
+        !supportsAutomaticReconnect ||
         (_status != CubeConnectionStatus.disconnected &&
             _status != CubeConnectionStatus.error)) {
       return;

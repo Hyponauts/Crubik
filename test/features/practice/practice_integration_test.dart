@@ -34,6 +34,7 @@ void main() {
     ('abort', const Size(390, 844)),
     ('manual disconnect', const Size(390, 844)),
     ('switch device', const Size(390, 844)),
+    ('failed switch device', const Size(390, 844)),
     ('inspection', const Size(390, 844)),
   ]) {
     testWidgets('cube link recovery: $scenario', (tester) async {
@@ -177,7 +178,7 @@ void main() {
 
       now = now.add(const Duration(seconds: 10));
       final restoredState = switch (scenario) {
-        'same state' => previousState,
+        'same state' || 'failed switch device' => previousState,
         'changed state' => previousState..apply(CubeMove.parse("U'")),
         _ => CubeState.solved(),
       };
@@ -187,11 +188,23 @@ void main() {
         receivedAt: now,
         hostTimestamp: clock.now,
       );
-      if (scenario == 'switch device') {
+      if (scenario == 'switch device' || scenario == 'failed switch device') {
         final coordinator = (tester.widget<PracticePage>(
           find.byType(PracticePage),
         )).inputCoordinator;
+        if (scenario == 'failed switch device') {
+          gateway.failedDeviceId = _supportedMoyu32.id;
+        }
         await coordinator.connect(_supportedMoyu32);
+        if (scenario == 'failed switch device') {
+          await tester.pumpAndSettle();
+          expect(connection.status, CubeConnectionStatus.error);
+          expect(practice.isRecoveringCube, isTrue);
+          expect(practice.solves, isEmpty);
+          await tester.pump(const Duration(seconds: 3));
+          expect(connection.status, CubeConnectionStatus.scanning);
+          gateway.addDevice(_supportedGan);
+        }
       } else if (['timeout', 'abort', 'stop scan'].contains(scenario)) {
         await connection.connect(_supportedGan);
       } else {
@@ -200,7 +213,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(practice.isRecoveringCube, isFalse);
 
-      if (scenario == 'same state') {
+      if (scenario == 'same state' || scenario == 'failed switch device') {
         expect(practice.solves, isEmpty);
         expect(practice.phase, PracticePhase.solving);
         expect(practice.elapsed, elapsedAtLoss + const Duration(seconds: 10));
@@ -210,6 +223,9 @@ void main() {
         expect(practice.solves.single.hasVerifiedTime, isTrue);
         expect(practice.solves.single.isAverageEligible, isTrue);
         final solve = practice.solves.single;
+        expect(solve.isMoveCountReliable, isFalse);
+        expect(solve.measuredTurnCountFor(null), isNull);
+        expect(solve.turnsPerSecond, isNull);
         expect(
           solve.canContributeStepData(practice.analysisForCached(solve.id)),
           isFalse,
@@ -242,6 +258,7 @@ void main() {
         expect(solve.elapsedUpperBound, isNull);
       } else if (scenario == 'switch device') {
         expect(connection.connectedCube?.id, _supportedMoyu32.id);
+        expect(practice.cubeState.isSolved, isTrue);
         expect(practice.solves.single.outcome, SolveOutcome.unknown);
         expect(practice.solves.single.timingIssues, {
           SolveTimingIssue.cubeConnectionLost,
@@ -2241,6 +2258,7 @@ final class _SilentCubeConnectionGateway implements CubeConnectionGateway {
   }) : _session = _SilentSmartCubeSession(stateOnRequest: initialEvent);
 
   final Object? connectError;
+  String? failedDeviceId;
   final Completer<void>? connectGate;
   @override
   final List<String> supportedProtocolDisplayNames;
@@ -2266,6 +2284,7 @@ final class _SilentCubeConnectionGateway implements CubeConnectionGateway {
     await connectGate?.future;
     final error = connectError;
     if (error != null) throw error;
+    if (device.id == failedDeviceId) throw StateError('Handshake failed');
     if (_session._closed) {
       _session = _SilentSmartCubeSession(stateOnRequest: nextInitialEvent);
     }

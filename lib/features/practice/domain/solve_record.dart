@@ -108,6 +108,7 @@ final class SolveRecord {
     required this.elapsed,
     Duration? elapsedUpperBound,
     required this.moveCount,
+    this.isMoveCountReliable = true,
     required this.createdAt,
     this.inputSource = SolveInputSource.manual,
     this.inspectionElapsed,
@@ -142,6 +143,7 @@ final class SolveRecord {
 
   /// Face-turn count for new solves; older saved summaries retain their count.
   final int moveCount;
+  final bool isMoveCountReliable;
   final DateTime createdAt;
   final SolveInputSource inputSource;
   final Duration? inspectionElapsed;
@@ -178,6 +180,7 @@ final class SolveRecord {
     elapsed: elapsed,
     elapsedUpperBound: elapsedUpperBound,
     moveCount: moveCount ?? this.moveCount,
+    isMoveCountReliable: isMoveCountReliable,
     createdAt: createdAt,
     inputSource: inputSource,
     inspectionElapsed: inspectionElapsed,
@@ -199,17 +202,25 @@ final class SolveRecord {
       : moveCount;
 
   int? measuredTurnCountFor(SolveAnalysis? analysis) =>
-      hasMoveMetrics ? turnCountFor(analysis) : null;
+      hasMoveMetrics &&
+          !(analysis?.recordingIssues.any(
+                (issue) => issue.interruptsMoveSequence,
+              ) ??
+              false)
+      ? turnCountFor(analysis)
+      : null;
 
-  double? turnsPerSecondFor(SolveAnalysis? analysis) =>
-      !hasMoveMetrics || !hasVerifiedTime || elapsed.inMilliseconds == 0
-      ? null
-      : turnCountFor(analysis) / (elapsed.inMilliseconds / 1000);
+  double? turnsPerSecondFor(SolveAnalysis? analysis) {
+    if (!hasVerifiedTime || elapsed.inMilliseconds == 0) return null;
+    final turns = measuredTurnCountFor(analysis);
+    return turns == null ? null : turns / (elapsed.inMilliseconds / 1000);
+  }
 
   double? get turnsPerSecond => turnsPerSecondFor(null);
 
   bool get hasMoveMetrics =>
-      moveCount > 0 || inputSource != SolveInputSource.manual;
+      isMoveCountReliable &&
+      (moveCount > 0 || inputSource != SolveInputSource.manual);
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -223,6 +234,7 @@ final class SolveRecord {
       'timing_issues': [for (final issue in timingIssues) issue.code],
     'outcome': outcome.name,
     'move_count': moveCount,
+    if (!isMoveCountReliable) 'move_count_reliable': false,
     'created_at': createdAt.toIso8601String(),
     'input_source': inputSource.serializedValue,
     'inspection_elapsed_ms': inspectionElapsed?.inMilliseconds,
@@ -255,6 +267,7 @@ final class SolveRecord {
     outcome: SolveOutcome.fromSerializedValue(json['outcome'] as String?),
     hasRecording: json['recording'] is Map,
     moveCount: json['move_count']! as int,
+    isMoveCountReliable: json['move_count_reliable'] != false,
     createdAt: DateTime.parse(json['created_at']! as String),
     inputSource: SolveInputSource.fromSerializedValue(
       (json['input_source'] as String?) ??

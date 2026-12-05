@@ -661,7 +661,18 @@ class _SolveRow extends StatelessWidget {
           builder: (context, constraints) {
             final prefix = [disclosure, const SizedBox(width: 4), number];
             final actions = [metrics, const SizedBox(width: 4), delete];
-            if (constraints.maxWidth < positionWidth + 300) {
+            final resultPainter = TextPainter(
+              text: TextSpan(text: result.data, style: result.style),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            )..layout();
+            final resultWidth = resultPainter.width.ceilToDouble();
+            resultPainter.dispose();
+            // The one-line layout reserves 205 logical pixels for its controls
+            // and gaps before allocating space to the date and result.
+            if (constraints.maxWidth < positionWidth + 300 ||
+                constraints.maxWidth < positionWidth + 205 + resultWidth) {
               return Column(
                 children: [
                   Row(

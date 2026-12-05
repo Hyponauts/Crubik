@@ -35,6 +35,7 @@ final class PracticeInputCoordinator {
   ConnectedCube? _recoveringCube;
   Timer? _reconnectRetry;
   bool _isStartingReconnect = false;
+  int _manualConnectionRequests = 0;
   bool _disposed = false;
 
   Future<void> useDemoCube() async {
@@ -57,7 +58,7 @@ final class PracticeInputCoordinator {
       _practice.resetCubeState(_connection.resetCubeStateToSolved);
 
   Future<void> connect(CubeDeviceCandidate device) async {
-    final previousCubeId = _recoveringCube?.id ?? _connection.connectedCube?.id;
+    final previousCubeId = _connection.connectedCube?.id;
     if (previousCubeId != null &&
         previousCubeId != device.id &&
         _practice.attemptInProgress) {
@@ -66,7 +67,12 @@ final class PracticeInputCoordinator {
     if (_practice.inputMode == PracticeInputMode.demo) {
       _practice.clearDemoInput();
     }
-    await _connection.connect(device);
+    _manualConnectionRequests++;
+    try {
+      await _connection.connect(device);
+    } finally {
+      _manualConnectionRequests--;
+    }
   }
 
   void _handleConnectionChange() {
@@ -74,22 +80,28 @@ final class PracticeInputCoordinator {
     switch (_connection.status) {
       case CubeConnectionStatus.connected:
         final connectedCube = _connection.connectedCube;
-        if (_recoveringCube case final recovering?
-            when connectedCube?.id != recovering.id) {
+        final replacedCube =
+            _recoveringCube != null && connectedCube?.id != _recoveringCube!.id;
+        if (replacedCube) {
           _practice.endCubeRecovery();
         }
         _practice.activateSmartCubeInput(
           protocolFamily: connectedCube?.protocolFamily,
           capabilities: connectedCube?.capabilities,
         );
+        if (_connection.latestStateEvent case final state? when replacedCube) {
+          _applyCubeEvent(state);
+        }
       case CubeConnectionStatus.disconnected || CubeConnectionStatus.error:
         _lastAppliedStateEvent = null;
         if (!_practice.smartCubeWorkflowActive) return;
         final lostCube = _connection.unexpectedlyDisconnectedCube;
         if (lostCube != null && !identical(lostCube, _handledCubeLoss)) {
           _handledCubeLoss = lostCube;
-          if (_recoveringCube?.id == lostCube.id) return;
-          _practice.markSmartCubeDisconnected();
+          if (_recoveringCube != null) return;
+          _practice.markSmartCubeDisconnected(
+            allowRecovery: _connection.supportsAutomaticReconnect,
+          );
           if (_practice.isRecoveringCube) _startCubeRecovery(lostCube);
         } else if (!_practice.isRecoveringCube || lostCube == null) {
           _practice.markSmartCubeDisconnected(allowRecovery: false);
@@ -112,6 +124,7 @@ final class PracticeInputCoordinator {
   Future<void> _retryCubeConnection(ConnectedCube cube) async {
     bool stillNeeded() =>
         !_disposed &&
+        _manualConnectionRequests == 0 &&
         _reconnectRetry != null &&
         identical(_recoveringCube, cube) &&
         _practice.isRecoveringCube;

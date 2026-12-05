@@ -717,7 +717,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -778,10 +778,14 @@ void main() {
         ''');
       }
       if (version >= 5) {
+        final completeColumn = version >= 12
+            ? ', is_complete INTEGER NOT NULL DEFAULT 0'
+            : '';
         legacy.execute('''
           CREATE TABLE solve_analyses (
             solve_id TEXT NOT NULL PRIMARY KEY REFERENCES solve_entries(id) ON DELETE CASCADE,
             analyzer_version INTEGER NOT NULL, payload TEXT NOT NULL
+            $completeColumn
           )
         ''');
         if (version >= 10) {
@@ -790,14 +794,24 @@ void main() {
             method: SolveMethodConfig.preset(SolveMethodPreset.cfop),
             protocolFamily: 'gan',
             createdAt: DateTime.utc(2025),
-            isComplete: true,
+            isComplete: version == 11,
+            recordingIssues: {
+              if (version == 11) RecordingGapReason.cubeClockDiscontinuity,
+              if (version == 12) RecordingGapReason.connectionDiscontinuity,
+            },
             stages: const [],
           );
-          legacy.execute('INSERT INTO solve_analyses VALUES (?, ?, ?)', [
-            'legacy-solve',
-            analysis.analyzerVersion,
-            version == 11 ? jsonEncode(analysis.toJson()) : 'invalid JSON',
-          ]);
+          legacy.execute(
+            '''
+            INSERT INTO solve_analyses (solve_id, analyzer_version, payload)
+            VALUES (?, ?, ?)
+          ''',
+            [
+              'legacy-solve',
+              analysis.analyzerVersion,
+              version >= 11 ? jsonEncode(analysis.toJson()) : 'invalid JSON',
+            ],
+          );
         }
       }
       if (version >= 6) {
@@ -883,7 +897,7 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 12);
+      expect(database.schemaVersion, 13);
       expect(restored.createdAt, DateTime.utc(2025));
       expect(await repository.loadAverages(), hasLength(version >= 9 ? 1 : 0));
       expect(restored.id, 'legacy-solve');
@@ -897,6 +911,8 @@ void main() {
         version >= 2 ? SolveStartTrigger.firstMove : null,
       );
       expect(restored.isTimingReliable, isTrue);
+      expect(restored.isMoveCountReliable, version != 12);
+      expect(restored.measuredTurnCountFor(null), version == 12 ? null : 2);
       expect(restored.timingIssues, isEmpty);
       expect(restored.elapsedUpperBound, isNull);
       expect(restored.canContributeStepData(), version == 11);
@@ -912,6 +928,7 @@ void main() {
         scramble: 'R',
         elapsed: const Duration(seconds: 1),
         moveCount: 1,
+        isMoveCountReliable: false,
         createdAt: DateTime.utc(2026),
         inputSource: SolveInputSource.smartCube,
       );
@@ -928,11 +945,21 @@ void main() {
             recovered: false,
             cubeTimestamp: const Duration(seconds: 1),
           ),
+          const RecordedDataGap(
+            sequence: 1,
+            hostOffset: Duration(milliseconds: 300),
+            reason: RecordingGapReason.connectionDiscontinuity,
+          ),
         ],
       );
 
       await repository.add(newSolve, recording: newRecording);
       final savedRecording = await repository.loadRecording(newSolve.id);
+      final savedSolve = (await repository.load()).firstWhere(
+        (solve) => solve.id == newSolve.id,
+      );
+      expect(savedSolve.isMoveCountReliable, isFalse);
+      expect(savedSolve.hasVerifiedTime, isTrue);
 
       expect(
         savedRecording?.toJson(includeDerivedTiming: false),
