@@ -45,6 +45,8 @@ Open **Analyze**, choose **Single** or an Ao tab, and expand an entry. In an Ao 
 
 In **Ao → Solves**, a cyan branch icon marks an attempt with a different preset or step order from the last attempt in the window. Its time can still contribute if it is not trimmed. **Best out** and **Worst out** remain separate markers to the left of the fixed telemetry and time columns.
 
+History numbers reserve space for the largest number in the list and keep a consistent gap before the date. An Ao result of DNF still shows metrics from the verified finishes left after the same time-based trim. The panel names the size of that sample without presenting those metrics as a valid Ao finishing time.
+
 **Overview** and **Steps** preserve confirmed steps for aborted attempts and recordings with missing moves. For a DNF, **Steps** shows `DNF` in Time and Total for a step with recorded moves that was interrupted, and dashes for later steps. Stopping between steps does not mark the next step as DNF. **Solution → Recorded moves** shows captured moves and warns about broken sequences. **Info → Issues** explains recording or timing problems even for a verified time; a device-clock reset can invalidate one timing interval without losing the step breakdown. **Info → Averages** explains why a DNF enters Ao windows but does not contribute to step averages.
 
 Analyze retains a session selector on desktop as well as mobile, without adding a duplicate session-name heading. A solve review kept open under another active session shows a compact label for its saved session. Session Settings scrolls as a whole when the keyboard limits height; the custom stage list retains bounded scrolling and drag handles. The background practice layout does not shrink underneath a dialog's keyboard.

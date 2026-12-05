@@ -52,6 +52,8 @@ final class SolveAverageWindow {
 
   final SolveAverageRecord record;
   final List<SolveRecord> solves;
+
+  /// Verified finishes surviving the trim, even if the whole average is DNF.
   final List<SolveRecord> includedSolves;
   final List<SolveRecord> excludedBest;
   final List<SolveRecord> excludedWorst;
@@ -71,7 +73,9 @@ final class SolveAverageWindow {
     final ranked = _rank(window, kind.trimCount);
     final excludedBest = ranked.best;
     final excludedWorst = ranked.worst;
-    final included = ranked.included;
+    final included = ranked.included
+        .where((solve) => solve.hasVerifiedTime)
+        .toList();
     final anchor = window.first;
     final dnfCount = window.where((solve) => solve.outcome.isFailure).length;
     final status = dnfCount > kind.trimCount
@@ -98,7 +102,7 @@ final class SolveAverageWindow {
         elapsed: elapsed,
       ),
       window,
-      status == SolveAverageStatus.completed ? included : const [],
+      included,
       excludedBest,
       excludedWorst,
     );
@@ -157,6 +161,7 @@ final class SolveAverageStage {
 
 final class SolveAverageDetails {
   SolveAverageDetails({
+    required this.finishedSolveCount,
     required this.eligibleSolveCount,
     required Set<String> telemetryContributorIds,
     required List<SolveAverageStage> stages,
@@ -164,6 +169,7 @@ final class SolveAverageDetails {
   }) : stages = List.unmodifiable(stages),
        telemetryContributorIds = Set.unmodifiable(telemetryContributorIds);
 
+  final int finishedSolveCount;
   final int eligibleSolveCount;
   final Set<String> telemetryContributorIds;
   final List<SolveAverageStage> stages;

@@ -12,10 +12,11 @@ import '../domain/solve_record.dart';
 import 'solve_export_file_stub.dart'
     if (dart.library.io) 'solve_export_file_io.dart'
     as export_file;
-import 'widgets/practice_panel.dart';
+import 'widgets/history_position.dart';
 import 'widgets/practice_formatters.dart';
-import 'widgets/solve_analysis_panel.dart';
+import 'widgets/practice_panel.dart';
 import 'widgets/session_settings.dart';
+import 'widgets/solve_analysis_panel.dart';
 import 'widgets/solve_evidence_icon.dart';
 
 class SessionsView extends StatefulWidget {
@@ -208,6 +209,7 @@ class _RecentAverages extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final averages = practice.averagesFor(kind);
+    final positionWidth = HistoryPosition.widthFor(context, averages.length);
     return PracticePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -259,10 +261,11 @@ class _RecentAverages extends StatelessWidget {
                                     color: CrubikColors.muted,
                                   ),
                                   const SizedBox(width: 6),
-                                  SizedBox(
-                                    width: 42,
-                                    child: Text('#${averages.length - index}'),
+                                  HistoryPosition(
+                                    position: averages.length - index,
+                                    width: positionWidth,
                                   ),
+                                  HistoryPosition.dateGap,
                                   Expanded(
                                     child: Text(
                                       formatSolveDateTime(average.createdAt),
@@ -442,6 +445,7 @@ class _RecentSolves extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final solves = practice.solves;
+    final positionWidth = HistoryPosition.widthFor(context, solves.length);
     final list = solves.isEmpty
         ? const _EmptySolves()
         : ListView.separated(
@@ -455,6 +459,7 @@ class _RecentSolves extends StatelessWidget {
               final item = _SolveItem(
                 practice: practice,
                 position: solves.length - index,
+                positionWidth: positionWidth,
                 solve: solve,
                 expanded: solve.id == selectedSolveId,
                 onSelected: onSelected,
@@ -476,7 +481,7 @@ class _RecentSolves extends StatelessWidget {
               const PracticeSectionLabel('SOLVES'),
               const Spacer(),
               Text(
-                '${practice.solves.length} TOTAL',
+                '${solves.length} TOTAL',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -491,6 +496,7 @@ class _RecentSolves extends StatelessWidget {
               _SolveItem(
                 practice: practice,
                 position: solves.length - index,
+                positionWidth: positionWidth,
                 solve: solves[index],
                 expanded: solves[index].id == selectedSolveId,
                 onSelected: onSelected,
@@ -507,6 +513,7 @@ class _SolveItem extends StatelessWidget {
   const _SolveItem({
     required this.practice,
     required this.position,
+    required this.positionWidth,
     required this.solve,
     required this.expanded,
     required this.onSelected,
@@ -514,6 +521,7 @@ class _SolveItem extends StatelessWidget {
 
   final PracticeController practice;
   final int position;
+  final double positionWidth;
   final SolveRecord solve;
   final bool expanded;
   final ValueChanged<String?> onSelected;
@@ -531,6 +539,7 @@ class _SolveItem extends StatelessWidget {
       children: [
         _SolveRow(
           position: position,
+          positionWidth: positionWidth,
           solve: solve,
           analysis: practice.analysisForCached(solve.id),
           expanded: expanded,
@@ -590,6 +599,7 @@ class _EmptySolves extends StatelessWidget {
 class _SolveRow extends StatelessWidget {
   const _SolveRow({
     required this.position,
+    required this.positionWidth,
     required this.solve,
     required this.analysis,
     required this.expanded,
@@ -598,6 +608,7 @@ class _SolveRow extends StatelessWidget {
   });
 
   final int position;
+  final double positionWidth;
   final SolveRecord solve;
   final SolveAnalysis? analysis;
   final bool expanded;
@@ -606,63 +617,86 @@ class _SolveRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    final disclosure = Icon(
+      expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
+      key: Key('solve-expand-${solve.id}'),
+      size: 18,
+      color: CrubikColors.muted,
+    );
+    final number = HistoryPosition(
+      key: Key('solve-position-${solve.id}'),
+      position: position,
+      width: positionWidth,
+    );
+    final date = Text(
+      formatSolveDateTime(solve.createdAt),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.labelSmall?.copyWith(
+        color: CrubikColors.muted,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+    final result = Text(
+      formatSolveResult(solve),
+      style: theme.titleMedium?.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+    final metrics = _SolveMetrics(solve: solve, analysis: analysis);
+    final delete = IconButton(
+      onPressed: onDelete,
+      icon: const Icon(Icons.delete_outline, size: 18),
+      tooltip: 'Delete solve',
+    );
+
     return InkWell(
       key: Key('solve-row-${solve.id}'),
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
-        child: Row(
-          children: [
-            Icon(
-              expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
-              key: Key('solve-expand-${solve.id}'),
-              size: 18,
-              color: CrubikColors.muted,
-            ),
-            const SizedBox(width: 4),
-            SizedBox(
-              key: Key('solve-position-${solve.id}'),
-              width: 36,
-              child: Text(
-                '#$position',
-                style: Theme.of(
-                  context,
-                ).textTheme.labelMedium?.copyWith(color: CrubikColors.muted),
-              ),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final prefix = [disclosure, const SizedBox(width: 4), number];
+            final actions = [metrics, const SizedBox(width: 4), delete];
+            if (constraints.maxWidth < positionWidth + 300) {
+              return Column(
                 children: [
-                  Text(
-                    formatSolveDateTime(solve.createdAt),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: CrubikColors.muted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  Row(
+                    children: [
+                      ...prefix,
+                      HistoryPosition.dateGap,
+                      Expanded(child: date),
+                    ],
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    formatSolveResult(solve),
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  Row(
+                    children: [
+                      const SizedBox(width: 22),
+                      Expanded(child: result),
+                      const SizedBox(width: 8),
+                      ...actions,
+                    ],
                   ),
                 ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            _SolveMetrics(solve: solve, analysis: analysis),
-            const SizedBox(width: 4),
-            IconButton(
-              onPressed: onDelete,
-              icon: const Icon(Icons.delete_outline, size: 18),
-              tooltip: 'Delete solve',
-            ),
-          ],
+              );
+            }
+            return Row(
+              children: [
+                ...prefix,
+                HistoryPosition.dateGap,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [date, const SizedBox(height: 3), result],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ...actions,
+              ],
+            );
+          },
         ),
       ),
     );

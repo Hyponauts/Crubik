@@ -280,6 +280,8 @@ The selected session can change only outside an active attempt; solve review doe
 
 The Solves tab marks a different preset or step order with an accessible branch icon in a fixed column. It uses the same method comparison as the detailed statistics, independent of the time-based trim. Best/worst labels precede the fixed telemetry and time columns.
 
+Single history, Ao history and Ao membership share a number column measured once per list from its largest position at the current text scale. Dates share a fixed gap after the measured width. When an Ao result is DNF, detail metrics still use the verified finishes surviving the same trim, with their count shown separately from the result.
+
 A DNF or a solve with an interrupted move sequence can retain a partial breakdown. The analyzer replays the continuous prefix before the first sequence-breaking gap and retains the milestones it can establish. Without a sequence break, a DNF with moves after the last completed boundary marks the next step as interrupted. A DNF between steps marks no interrupted step. Steps renders DNF in Time and Total for the interrupted step and dashes for later steps. Solution exposes the captured moves, not a reconstruction across gaps. Partial analyses never contribute to step averages.
 
 A cube-clock discontinuity alone is not evidence of missing moves. Analyzer v9 can segment the whole ordered move sequence if replay reaches solved. It leaves the interval across the clock reset unavailable, which propagates to dependent step timings but not unrelated steps or the verified host-timed result. Review shows recording issues in Info independently of result eligibility. Newly analyzed recordings store distinct normalized `recording_issues` in the derived analysis payload.

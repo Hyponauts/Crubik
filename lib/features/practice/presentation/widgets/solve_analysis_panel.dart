@@ -11,6 +11,7 @@ import '../../domain/solve_average.dart';
 import '../../domain/solve_method.dart';
 import '../../domain/solve_record.dart';
 import '../../domain/solve_recording.dart';
+import 'history_position.dart';
 import 'practice_formatters.dart';
 import 'practice_panel.dart';
 import 'solve_evidence_icon.dart';
@@ -339,7 +340,7 @@ class _AverageAnalysisPanelState extends State<AverageAnalysisPanel> {
                 return const Center(child: CircularProgressIndicator());
               }
               final details = snapshot.data;
-              return TabBarView(
+              final tabs = TabBarView(
                 children: [
                   _AverageOverview(details: details),
                   _AverageSteps(details: details),
@@ -352,6 +353,25 @@ class _AverageAnalysisPanelState extends State<AverageAnalysisPanel> {
                     onOpenSolve: widget.onOpenSolve,
                   ),
                   _AverageInfo(details: details, average: widget.average),
+                ],
+              );
+              if (details == null ||
+                  widget.average.status != SolveAverageStatus.dnf) {
+                return tabs;
+              }
+              final count = details.finishedSolveCount;
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(
+                      count == 0
+                          ? 'No finished solves after trimming'
+                          : 'Metrics from $count finished ${count == 1 ? 'solve' : 'solves'}',
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                  Expanded(child: tabs),
                 ],
               );
             },
@@ -389,6 +409,10 @@ class _AverageSolves extends StatelessWidget {
         if (!solve.method.matches(anchorMethod)) solve.id,
     };
     final timeWidth = MediaQuery.textScalerOf(context).scale(56);
+    final positionWidth = HistoryPosition.widthFor(
+      context,
+      sessionSolves.length,
+    );
     return ListView.separated(
       key: const Key('average-member-solves'),
       itemCount: window.solves.length,
@@ -434,9 +458,11 @@ class _AverageSolves extends StatelessWidget {
                           )
                         : null,
                   ),
+                HistoryPosition(position: position, width: positionWidth),
+                HistoryPosition.dateGap,
                 Expanded(
                   child: Text(
-                    '#$position · ${formatSolveDateTime(solve.createdAt, includeYear: false)}',
+                    formatSolveDateTime(solve.createdAt, includeYear: false),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall,
@@ -444,12 +470,19 @@ class _AverageSolves extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 if (status != null) ...[
-                  Text(
-                    status,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: statusColor,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
+                  SizedBox(
+                    width: MediaQuery.textScalerOf(context).scale(52),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        status,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: statusColor,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -1749,57 +1782,66 @@ class _StatsGrid extends StatelessWidget {
   final List<(IconData, String, String)> values;
 
   @override
-  Widget build(BuildContext context) => GridView.builder(
-    padding: const EdgeInsets.symmetric(vertical: 6),
-    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-      crossAxisCount: 2,
-      childAspectRatio: 2.8,
-      crossAxisSpacing: 8,
-      mainAxisSpacing: 8,
-    ),
-    itemCount: values.length,
-    itemBuilder: (context, index) {
-      final value = values[index];
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: CrubikColors.elevated,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: CrubikColors.border),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final tileHeight = math.max(
+        (constraints.maxWidth - 8) / 2 / 2.8,
+        MediaQuery.textScalerOf(context).scale(56),
+      );
+      return GridView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisExtent: tileHeight,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                value.$3,
-                semanticsLabel: value.$3 == '—' ? 'Unavailable' : null,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+        itemCount: values.length,
+        itemBuilder: (context, index) {
+          final value = values[index];
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: CrubikColors.elevated,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: CrubikColors.border),
             ),
-            const SizedBox(height: 2),
-            Row(
+            child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(value.$1, size: 12, color: CrubikColors.muted),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      value.$2,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: CrubikColors.muted,
-                        fontSize: 9,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    value.$3,
+                    semanticsLabel: value.$3 == '—' ? 'Unavailable' : null,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(value.$1, size: 12, color: CrubikColors.muted),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          value.$2,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: CrubikColors.muted,
+                                fontSize: 9,
+                              ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
+          );
+        },
       );
     },
   );

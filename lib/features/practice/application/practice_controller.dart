@@ -215,10 +215,7 @@ final class PracticeController extends ChangeNotifier {
     SolveAverageRecord average,
   ) async {
     final window = _history.windowFor(average);
-    if (window == null ||
-        window.record.status != SolveAverageStatus.completed) {
-      return null;
-    }
+    if (window == null) return null;
     final anchorMethod = window.anchor.method;
     final sameMethodSolves = window.includedSolves
         .where((solve) => solve.method.matches(anchorMethod))
@@ -235,6 +232,7 @@ final class PracticeController extends ChangeNotifier {
           solve.id: analysis,
     };
     return SolveAverageDetails(
+      finishedSolveCount: window.includedSolves.length,
       eligibleSolveCount: sameMethodSolves.length,
       telemetryContributorIds: telemetryContributors.keys.toSet(),
       stages: SolveStatistics.averageStages(

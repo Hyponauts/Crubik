@@ -56,10 +56,10 @@ void main() {
       )!.record.elapsed,
       const Duration(seconds: 3),
     );
-    expect(
-      SolveAverageWindow.calculate(SolveAverageKind.ao5, twoDnf)!.record.status,
-      SolveAverageStatus.dnf,
-    );
+    final failed = SolveAverageWindow.calculate(SolveAverageKind.ao5, twoDnf)!;
+    expect(failed.record.status, SolveAverageStatus.dnf);
+    expect(failed.record.elapsed, isNull);
+    expect(failed.includedSolves.map((solve) => solve.id), ['2', '3']);
     final twelve = [
       for (var index = 12; index >= 1; index--)
         _solve(
@@ -292,6 +292,25 @@ void main() {
       expect(details?.stages.single.turnsPerSecond, 0.5);
     },
   );
+
+  test('a DNF Ao window with no finishes has no numeric detail', () async {
+    final repository = MemorySolveHistoryRepository();
+    for (var index = 1; index <= 5; index++) {
+      await repository.add(_solve(index, outcome: SolveOutcome.dnf));
+    }
+    final practice = createTestPracticeController(repository: repository);
+    addTearDown(practice.dispose);
+    await practice.initialize();
+    final average = practice.averagesFor(SolveAverageKind.ao5).single;
+
+    final details = (await practice.detailsForAverage(average))!;
+
+    expect(average.status, SolveAverageStatus.dnf);
+    expect(details.finishedSolveCount, 0);
+    expect(details.stages, isEmpty);
+    expect(details.metrics.turns, isNull);
+    expect(details.metrics.turnsPerSecond, isNull);
+  });
 }
 
 SolveRecord _solve(

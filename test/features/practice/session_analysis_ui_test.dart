@@ -12,6 +12,7 @@ import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
+import 'package:crubik/features/practice/presentation/widgets/practice_formatters.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,101 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  for (final size in [const Size(320, 568), const Size(1200, 800)]) {
+    testWidgets(
+      'long histories align dates and retain DNF Ao12 details at $size',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        final repository = await _repositoryWithAnalysedSolves(
+          count: 1012,
+          failures: {1011, 1012},
+        );
+        final practice = createTestPracticeController(repository: repository)
+          ..activateDemoInput();
+        final connection = CubeConnectionController(gateway: _SilentGateway());
+        addTearDown(practice.dispose);
+        addTearDown(connection.dispose);
+        await tester.pumpWidget(
+          CrubikApp(
+            practiceController: practice,
+            connectionController: connection,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Analyze').last);
+        await tester.pumpAndSettle();
+
+        Finder inside(Finder parent, String label) =>
+            find.descendant(of: parent, matching: find.text(label));
+        double dateX(Finder row, String date) =>
+            tester.getTopLeft(inside(row, date)).dx;
+        final solves = practice.solves;
+        final first = find.byKey(Key('solve-row-${solves[0].id}'));
+        final second = find.byKey(Key('solve-row-${solves[1].id}'));
+        final firstDate = formatSolveDateTime(solves[0].createdAt);
+        final secondDate = formatSolveDateTime(solves[1].createdAt);
+        final firstDateX = dateX(first, firstDate);
+        expect(firstDateX - tester.getRect(inside(first, '#1012')).right, 12);
+        await tester.scrollUntilVisible(
+          second,
+          60,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('recent-solves-list')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(dateX(second, secondDate), firstDateX);
+
+        await tester.tap(find.text('AO12').last);
+        await tester.pumpAndSettle();
+        final average = find.byKey(
+          const Key('average-row-ao12:average-solve-1012'),
+        );
+        expect(inside(average, 'DNF'), findsOneWidget);
+        expect(
+          dateX(average, firstDate) -
+              tester.getRect(inside(average, '#1001')).right,
+          12,
+        );
+        await tester.tap(average);
+        await tester.pumpAndSettle();
+        expect(find.text('Metrics from 9 finished solves'), findsOneWidget);
+        expect(find.text('Recognition'), findsOneWidget);
+
+        final detail = find.byKey(
+          const Key('average-detail-ao12:average-solve-1012'),
+        );
+        Future<void> openTab(String label) async {
+          final tab = inside(detail, label);
+          await tester.ensureVisible(tab);
+          await tester.pumpAndSettle();
+          await tester.tap(tab.hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        await openTab('STATS');
+        expect(inside(detail, 'DNF'), findsOneWidget);
+        expect(inside(detail, '0.50S'), findsAtLeast(1));
+        await openTab('SOLVES');
+        final member = find.byKey(
+          const Key('average-member-average-solve-1012'),
+        );
+        final memberDate = formatSolveDateTime(
+          solves[0].createdAt,
+          includeYear: false,
+        );
+        expect(
+          dateX(member, memberDate) -
+              tester.getRect(inside(member, '#1012')).right,
+          12,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('clock issue stays visible in Info with a verified result', (
     tester,
   ) async {
@@ -1578,6 +1674,7 @@ Future<MemorySolveHistoryRepository> _repositoryWithAnalysedSolves({
   int count = 5,
   bool varyingRecognition = false,
   Set<int> withoutAnalysis = const {},
+  Set<int> failures = const {},
   Map<int, SolveMethodConfig> methods = const {},
 }) async {
   final repository = MemorySolveHistoryRepository();
@@ -1591,9 +1688,12 @@ Future<MemorySolveHistoryRepository> _repositoryWithAnalysedSolves({
       moveCount: 2,
       createdAt: DateTime.utc(2026, 10, 28, 12, 0, index),
       method: method,
+      outcome: failures.contains(index)
+          ? SolveOutcome.dnf
+          : SolveOutcome.completed,
     );
     await repository.add(solve);
-    if (withoutAnalysis.contains(index)) continue;
+    if (withoutAnalysis.contains(index) || failures.contains(index)) continue;
     await repository.saveAnalysis(
       solve.id,
       SolveAnalysis(
