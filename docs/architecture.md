@@ -248,6 +248,8 @@ The adapter registry currently selects packet-tested adapters for GAN Gen2–4, 
 
 The diagram is a user-flow view. `PreparingScramble`, `InputSelection`, and `Review` are conceptual states rather than `PracticePhase` enum values. Review is represented by `pendingSolveReview`; after completion, preparation of the next scramble begins immediately and the review can remain visible while that asynchronous work completes.
 
+Scramble guidance keeps facelet checkpoints for the preparation path. If a sequence returns to a prior checkpoint, it removes just that closed detour and recomputes guidance from the remaining path. Individual turn checkpoints are preserved even when adjacent turns are combined for display. This retains valid scramble progress or any correction still needed before the detour, without changing timed solve recordings.
+
 ```mermaid
 stateDiagram-v2
     [*] --> PreparingScramble

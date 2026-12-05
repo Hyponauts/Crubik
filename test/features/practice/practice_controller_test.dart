@@ -744,6 +744,59 @@ void main() {
     controller.dispose();
   });
 
+  for (final (label, prefix, loop, completed, partial, recovery) in [
+    ('solved baseline', '', "U D U' D'", 0, 0, ''),
+    (
+      'six sexy moves after two scramble moves',
+      'F2 U',
+      List.filled(6, "U R U' R'").join(' '),
+      2,
+      0,
+      '',
+    ),
+    ('during an unfinished half-turn', 'F', "U D U' D'", 0, 1, ''),
+    ('after an earlier wrong turn', 'F2 U L', "U D U' D'", 2, 0, "L'"),
+  ]) {
+    test('closed scramble detour: $label', () {
+      final controller = PracticeController(
+        nextScramble: () => CubeScramble.parse("F2 U R2 D'"),
+      );
+      addTearDown(controller.dispose);
+      controller.activateSmartCubeInput();
+      controller.syncCubeState(CubeState.solved());
+      void turn(CubeMove move) =>
+          controller.applyMove(move, fromSmartCube: true);
+
+      for (final move in CubeScramble.parse(prefix).moves) {
+        turn(move);
+      }
+      final stateBeforeLoop = controller.cubeState.facelets;
+      final guidanceBeforeLoop = controller.scrambleGuidance;
+      final detour = CubeScramble.parse(loop).moves;
+      turn(detour.first);
+      expect(controller.guidanceIsCorrection, isTrue);
+      for (final move in detour.skip(1)) {
+        turn(move);
+      }
+
+      expect(controller.cubeState.facelets, stateBeforeLoop);
+      expect(controller.phase, PracticePhase.scrambling);
+      expect(controller.completedScrambleMoveCount, completed);
+      expect(controller.partialScrambleMoveTurnCount, partial);
+      expect(
+        controller.scrambleRecoveryMoves,
+        CubeScramble.parse(recovery).moves,
+      );
+      expect(controller.guidanceIsCorrection, recovery.isNotEmpty);
+      expect(controller.scrambleGuidance, guidanceBeforeLoop);
+
+      for (final move in controller.scrambleGuidance) {
+        turn(move);
+      }
+      expect(controller.phase, PracticePhase.inspectionDelay);
+    });
+  }
+
   test('either turn direction satisfies a double-turn scramble move', () {
     for (final quarterTurns in [1, 3]) {
       final controller = createTestPracticeController(

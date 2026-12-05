@@ -165,7 +165,8 @@ final class PracticeController extends ChangeNotifier {
   CubeScramble? _scramble;
   CubeState? _scrambleTarget;
   CubeState _cubeState = CubeState.solved();
-  final List<CubeMove> _preparationMoves = [];
+  final _preparationTrail = <({CubeMove move, String faceletsBefore})>[];
+  List<CubeMove> _preparationMoves = const [];
   final List<CubeMove> _currentMoves = [];
   final SolveRecordingBuilder _recordingBuilder = SolveRecordingBuilder();
   PracticePhase _phase = PracticePhase.manualReady;
@@ -713,7 +714,7 @@ final class PracticeController extends ChangeNotifier {
     } finally {
       _isResettingCubeState = false;
       if (smartCubeWorkflowActive) {
-        _preparationMoves.clear();
+        _clearPreparationTrail();
         _phase = !_hasAuthoritativeCubeState
             ? PracticePhase.awaitingCubeState
             : _cubeState.isSolved
@@ -758,7 +759,10 @@ final class PracticeController extends ChangeNotifier {
     }
 
     final completedInternally = switch (_phase) {
-      PracticePhase.inspectionDelay => _handleReadinessUpdate(update),
+      PracticePhase.inspectionDelay => _handleReadinessUpdate(
+        update,
+        previousFacelets,
+      ),
       PracticePhase.inspection => _handleInspectionUpdate(update),
       PracticePhase.solving => _handleSolvingUpdate(update, previousFacelets),
       PracticePhase.awaitingCubeState ||
@@ -772,20 +776,19 @@ final class PracticeController extends ChangeNotifier {
     if (!completedInternally) notifyListeners();
   }
 
-  bool _handleReadinessUpdate(SmartCubeUpdate update) {
+  bool _handleReadinessUpdate(SmartCubeUpdate update, String previousFacelets) {
     final scrambleTarget = _scrambleTarget!;
     switch (update) {
       case SmartCubeStateEvent():
         if (_cubeState.facelets == scrambleTarget.facelets) return false;
         _cancelPreInspectionDelay();
-        _preparationMoves.clear();
+        _clearPreparationTrail();
         _phase = _cubeState.isSolved
             ? PracticePhase.scrambling
             : PracticePhase.needsSolvedCube;
       case SmartCubeMoveEvent(:final move):
         _cancelPreInspectionDelay();
-        _recordPreparationMove(move);
-        if (_cubeState.isSolved) _preparationMoves.clear();
+        _recordPreparationMove(move, previousFacelets);
         _phase = PracticePhase.scrambling;
     }
     return false;
@@ -838,14 +841,14 @@ final class PracticeController extends ChangeNotifier {
     switch (update) {
       case SmartCubeMoveEvent(:final move):
         if (_phase == PracticePhase.scrambling) {
-          _recordPreparationMove(move);
+          _recordPreparationMove(move, previousFacelets);
           if (_cubeState.facelets == scrambleTarget.facelets) {
             _beginPreInspectionDelay();
             return true;
           }
         } else if (_phase == PracticePhase.needsSolvedCube &&
             _cubeState.isSolved) {
-          _preparationMoves.clear();
+          _clearPreparationTrail();
           _phase = PracticePhase.scrambling;
         }
       case SmartCubeStateEvent():
@@ -856,25 +859,25 @@ final class PracticeController extends ChangeNotifier {
         switch (_phase) {
           case PracticePhase.awaitingCubeState:
             if (_cubeState.isSolved) {
-              _preparationMoves.clear();
+              _clearPreparationTrail();
               _phase = PracticePhase.scrambling;
             } else if (_preparationMoves.isNotEmpty &&
                 _cubeState.facelets == previousFacelets) {
               _phase = PracticePhase.scrambling;
             } else {
-              _preparationMoves.clear();
+              _clearPreparationTrail();
               _phase = PracticePhase.needsSolvedCube;
             }
           case PracticePhase.needsSolvedCube:
             if (_cubeState.isSolved) {
-              _preparationMoves.clear();
+              _clearPreparationTrail();
               _phase = PracticePhase.scrambling;
             }
           case PracticePhase.scrambling:
             if (_cubeState.isSolved) {
-              _preparationMoves.clear();
+              _clearPreparationTrail();
             } else if (_cubeState.facelets != previousFacelets) {
-              _preparationMoves.clear();
+              _clearPreparationTrail();
               _phase = PracticePhase.needsSolvedCube;
             }
           case _:
@@ -899,11 +902,31 @@ final class PracticeController extends ChangeNotifier {
     return true;
   }
 
-  void _recordPreparationMove(CubeMove move) {
-    final reducedPreparation = _reduceMoves([..._preparationMoves, move]);
-    _preparationMoves
-      ..clear()
-      ..addAll(reducedPreparation);
+  void _recordPreparationMove(CubeMove move, String previousFacelets) {
+    if (_cubeState.isSolved) {
+      _clearPreparationTrail();
+      return;
+    }
+
+    final facelets = _cubeState.facelets;
+    final loopStart = _preparationTrail.indexWhere(
+      (step) => step.faceletsBefore == facelets,
+    );
+    if (loopStart >= 0) {
+      _preparationTrail.removeRange(loopStart, _preparationTrail.length);
+    } else {
+      _preparationTrail.add((move: move, faceletsBefore: previousFacelets));
+    }
+
+    // Keep individual turn checkpoints even when guidance folds a half-turn.
+    _preparationMoves = _reduceMoves(
+      _preparationTrail.map((step) => step.move),
+    );
+  }
+
+  void _clearPreparationTrail() {
+    _preparationTrail.clear();
+    _preparationMoves = const [];
   }
 
   void toggleTimer() {
@@ -961,7 +984,7 @@ final class PracticeController extends ChangeNotifier {
     _clearAttemptTiming();
     if (attemptInputMode == PracticeInputMode.smartCube &&
         smartCubeWorkflowActive) {
-      _preparationMoves.clear();
+      _clearPreparationTrail();
       _phase = !_hasAuthoritativeCubeState
           ? PracticePhase.awaitingCubeState
           : _cubeState.isSolved
@@ -1156,7 +1179,7 @@ final class PracticeController extends ChangeNotifier {
     _ticker?.cancel();
     _ticker = null;
     _clock.reset();
-    _preparationMoves.clear();
+    _clearPreparationTrail();
     _currentMoves.clear();
     _clearAttemptTiming();
     _pendingSolveReview = null;
@@ -1167,7 +1190,7 @@ final class PracticeController extends ChangeNotifier {
     _scrambleTarget = null;
     _isPreparingScramble = true;
     _scramblePreparationError = null;
-    _preparationMoves.clear();
+    _clearPreparationTrail();
     _currentMoves.clear();
     _clock.reset();
     _clearAttemptTiming();
