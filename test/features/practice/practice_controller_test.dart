@@ -1333,6 +1333,41 @@ void main() {
     controller.dispose();
   });
 
+  test(
+    'a solved report at the reconnect deadline cannot finish the attempt',
+    () {
+      var now = DateTime.utc(2026);
+      final clock = PracticeTestClock(wallTime: () => now);
+      final controller = createTestPracticeController(
+        clock: MonotonicSolveClock(clock),
+        now: () => now,
+        preInspectionDelay: Duration.zero,
+        monotonicClock: clock,
+      );
+      addTearDown(controller.dispose);
+      _prepareConnectedCube(controller, now);
+      controller.applyMove(
+        CubeMove.parse('R'),
+        fromSmartCube: true,
+        hostTimestamp: clock.now,
+      );
+      now = now.add(const Duration(seconds: 8));
+      controller.markSmartCubeDisconnected();
+
+      now = now.add(PracticeController.cubeReconnectWindow);
+      controller.activateSmartCubeInput();
+      controller.syncCubeState(CubeState.solved());
+
+      final solve = controller.solves.single;
+      expect(solve.outcome, SolveOutcome.unknown);
+      expect(solve.timingIssues, {SolveTimingIssue.cubeReconnectTimedOut});
+      expect(solve.elapsed, const Duration(seconds: 8));
+      expect(solve.isAverageEligible, isFalse);
+      expect(controller.isRecoveringCube, isFalse);
+      expect(controller.cubeState.isSolved, isTrue);
+    },
+  );
+
   test('exposes async scramble preparation without a fallback', () async {
     final next = Completer<CubeScramble>();
     final controller = PracticeController(nextScramble: () => next.future);

@@ -670,6 +670,52 @@ void main() {
     expect(analysis.stages.first.regripCount, isNull);
   });
 
+  for (final (version, complete, outdated, usable) in [
+    (6, true, true, false),
+    (7, true, false, true),
+    (8, true, false, true),
+    (8, false, true, false),
+    (9, false, false, false),
+    (9, true, false, true),
+    (10, true, true, false),
+  ]) {
+    test('cached analyzer version $version (complete: $complete)', () {
+      final analysis = SolveAnalysis(
+        analyzerVersion: version,
+        method: SolveMethodConfig.preset(SolveMethodPreset.cfop),
+        protocolFamily: 'gan',
+        createdAt: DateTime.utc(2026),
+        isComplete: complete,
+        stages: const [],
+      );
+
+      expect(analysis.isOutdated, outdated);
+      expect(analysis.supportsStepAverages, usable);
+    });
+  }
+
+  test('method comparison requires the same preset and ordered stages', () {
+    final cfop = SolveMethodConfig.preset(SolveMethodPreset.cfop);
+    final custom = SolveMethodConfig(
+      preset: SolveMethodPreset.custom,
+      customStages: cfop.stages,
+    );
+    final restored = SolveMethodConfig.fromJson(custom.toJson());
+    final reordered = SolveMethodConfig(
+      preset: SolveMethodPreset.custom,
+      customStages: custom.stages.reversed.toList(),
+    );
+    final shortened = SolveMethodConfig(
+      preset: SolveMethodPreset.custom,
+      customStages: custom.stages.skip(1).toList(),
+    );
+
+    expect(custom.matches(restored), isTrue);
+    expect(custom.matches(cfop), isFalse);
+    expect(custom.matches(reordered), isFalse);
+    expect(custom.matches(shortened), isFalse);
+  });
+
   test('round trips versioned analysis JSON', () {
     final analysis = SolveAnalysis(
       analyzerVersion: currentSolveAnalyzerVersion,

@@ -648,6 +648,64 @@ void main() {
     expect(await repository.loadAnalysis(solve.id), isNull);
   });
 
+  test(
+    'history summaries distinguish recordings from usable cached analysis',
+    () async {
+      final database = CrubikDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = DriftSolveHistoryRepository(database);
+      final recording = SolveRecording(
+        protocolFamily: CubeProtocolFamily.gan,
+        cubeTimestampsAvailable: false,
+        orientationAvailable: false,
+        events: const [],
+      );
+      for (final (id, rawEvidence, version, complete) in [
+        ('recording-only', true, null, false),
+        ('legacy-complete', false, 7, true),
+        ('current-partial', true, currentSolveAnalyzerVersion, false),
+        ('future-complete', true, currentSolveAnalyzerVersion + 1, true),
+      ]) {
+        final solve = SolveRecord(
+          id: id,
+          scramble: 'R',
+          elapsed: const Duration(seconds: 2),
+          moveCount: 1,
+          createdAt: DateTime.utc(2026),
+        );
+        await repository.add(solve, recording: rawEvidence ? recording : null);
+        if (version != null) {
+          await repository.saveAnalysis(
+            id,
+            SolveAnalysis(
+              analyzerVersion: version,
+              method: solve.method,
+              protocolFamily: 'gan',
+              createdAt: solve.createdAt,
+              isComplete: complete,
+              stages: const [],
+            ),
+          );
+        }
+      }
+
+      final summaries = await repository.load();
+
+      expect(
+        {
+          for (final solve in summaries)
+            solve.id: (solve.hasRecording, solve.hasUsableStepAnalysis),
+        },
+        {
+          'recording-only': (true, false),
+          'legacy-complete': (false, true),
+          'current-partial': (true, false),
+          'future-complete': (true, false),
+        },
+      );
+    },
+  );
+
   test('persists sessions and selected session in app settings', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);
