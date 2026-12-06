@@ -316,26 +316,41 @@ class _AnalyzeHeader extends StatelessWidget {
   final bool showSessionControl;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.end,
-    children: [
-      Expanded(
-        child: Text(
-          'ANALYZE',
-          style: Theme.of(context).textTheme.headlineMedium,
+  Widget build(BuildContext context) {
+    final title = Text(
+      'ANALYZE',
+      style: Theme.of(context).textTheme.headlineMedium,
+    );
+    final export = _SolveExportButton(
+      key: const Key('export-solves-button'),
+      practice: practice,
+      label: exportLabel,
+    );
+    if (!showSessionControl &&
+        MediaQuery.textScalerOf(context).scale(1) >=
+            CrubikLayout.largeTextScale) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [title, export],
         ),
-      ),
-      _SolveExportButton(
-        key: const Key('export-solves-button'),
-        practice: practice,
-        label: exportLabel,
-      ),
-      if (showSessionControl) ...[
-        const SizedBox(width: 12),
-        PracticeSessionButton(practice: practice),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(child: title),
+        export,
+        if (showSessionControl) ...[
+          const SizedBox(width: 12),
+          PracticeSessionButton(practice: practice),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }
 
 class _SolveExportButton extends StatefulWidget {
@@ -615,40 +630,104 @@ class _SolveRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
+  static const _disclosureWidth = 22.0;
+  static const _trackGap = 3.0;
+  static const _deleteWidth = 44.0;
+
+  Widget _fit(Widget child, {Alignment alignment = Alignment.centerLeft}) =>
+      FittedBox(fit: BoxFit.scaleDown, alignment: alignment, child: child);
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).textTheme;
-    final disclosure = Icon(
-      expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
-      key: Key('solve-expand-${solve.id}'),
-      size: 18,
+    final scaler = MediaQuery.textScalerOf(context);
+    final topHeight = scaler.scale(theme.labelSmall?.fontSize ?? 11) + 9;
+    final bottomHeight = scaler.scale(theme.titleMedium?.fontSize ?? 16) + 8;
+    final dateStyle = theme.labelSmall?.copyWith(
       color: CrubikColors.muted,
+      fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final number = HistoryPosition(
-      key: Key('solve-position-${solve.id}'),
-      position: position,
-      width: positionWidth,
+    final metricLabelStyle = dateStyle?.copyWith(fontSize: 9);
+    final metricValueStyle = theme.bodySmall?.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+      fontWeight: FontWeight.w600,
     );
-    final date = Text(
-      formatSolveDateTime(solve.createdAt),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: theme.labelSmall?.copyWith(
-        color: CrubikColors.muted,
-        fontFeatures: const [FontFeature.tabularFigures()],
+    final fullDate = formatSolveDateTime(solve.createdAt);
+
+    Widget metric(String value, {required bool isLabel}) => SizedBox(
+      height: isLabel ? topHeight : bottomHeight,
+      child: _fit(
+        Text(
+          value,
+          maxLines: 1,
+          semanticsLabel: value == '—' ? 'Unavailable' : null,
+          style: isLabel ? metricLabelStyle : metricValueStyle,
+        ),
+        alignment: Alignment.centerRight,
       ),
     );
-    final result = Text(
-      formatSolveResult(solve),
-      style: theme.titleMedium?.copyWith(
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
+    Widget evidence(Widget icon) => Padding(
+      padding: const EdgeInsets.only(left: 5),
+      child: Center(child: icon),
     );
-    final metrics = _SolveMetrics(solve: solve, analysis: analysis);
-    final delete = IconButton(
-      onPressed: onDelete,
-      icon: const Icon(Icons.delete_outline, size: 18),
-      tooltip: 'Delete solve',
+    final metadata = LayoutBuilder(
+      builder: (context, constraints) {
+        final remaining =
+            constraints.maxWidth -
+            _disclosureWidth -
+            HistoryPosition.dateGap.width! -
+            4;
+        // Keep room for the date even with four digits and large text.
+        final numberWidth = (remaining - 36).clamp(0.0, positionWidth);
+        final date = remaining - numberWidth < scaler.scale(100)
+            ? formatSolveDateTime(solve.createdAt, includeYear: false)
+            : fullDate;
+        return Row(
+          children: [
+            SizedBox(
+              width: _disclosureWidth - 4,
+              child: Icon(
+                expanded
+                    ? Icons.keyboard_arrow_down
+                    : Icons.keyboard_arrow_right,
+                key: Key('solve-expand-${solve.id}'),
+                size: 18,
+                color: CrubikColors.muted,
+              ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: numberWidth,
+              child: _fit(
+                HistoryPosition(
+                  key: Key('solve-position-${solve.id}'),
+                  position: position,
+                  width: positionWidth,
+                ),
+                alignment: Alignment.centerRight,
+              ),
+            ),
+            HistoryPosition.dateGap,
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Tooltip(
+                  message: fullDate,
+                  excludeFromSemantics: true,
+                  child: _fit(
+                    Text(
+                      date,
+                      maxLines: 1,
+                      semanticsLabel: fullDate,
+                      style: dateStyle,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
 
     return InkWell(
@@ -656,134 +735,106 @@ class _SolveRow extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 4),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final prefix = [disclosure, const SizedBox(width: 4), number];
-            final actions = [metrics, const SizedBox(width: 4), delete];
-            final resultPainter = TextPainter(
-              text: TextSpan(text: result.data, style: result.style),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: 1,
-            )..layout();
-            final resultWidth = resultPainter.width.ceilToDouble();
-            resultPainter.dispose();
-            // The one-line layout reserves 205 logical pixels for its controls
-            // and gaps before allocating space to the date and result.
-            if (constraints.maxWidth < positionWidth + 300 ||
-                constraints.maxWidth < positionWidth + 205 + resultWidth) {
-              return Column(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Table(
+                columnWidths: const {
+                  0: FlexColumnWidth(),
+                  1: FixedColumnWidth(32),
+                  2: FixedColumnWidth(29),
+                  3: FixedColumnWidth(25),
+                },
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                 children: [
-                  Row(
+                  TableRow(
                     children: [
-                      ...prefix,
-                      HistoryPosition.dateGap,
-                      Expanded(child: date),
+                      SizedBox(height: topHeight, child: metadata),
+                      metric('TURNS', isLabel: true),
+                      metric('TPS', isLabel: true),
+                      evidence(
+                        SolveEvidenceIcon.telemetry(
+                          key: Key('single-telemetry-${solve.id}'),
+                          eligible: solve.canContributeStepData(analysis),
+                        ),
+                      ),
                     ],
                   ),
-                  Row(
+                  const TableRow(
                     children: [
-                      const SizedBox(width: 22),
-                      Expanded(child: result),
-                      const SizedBox(width: 8),
-                      ...actions,
+                      SizedBox(height: _trackGap),
+                      SizedBox(),
+                      SizedBox(),
+                      SizedBox(),
+                    ],
+                  ),
+                  TableRow(
+                    children: [
+                      SizedBox(
+                        height: bottomHeight,
+                        child: Padding(
+                          padding: const EdgeInsets.only(
+                            left: _disclosureWidth,
+                            right: 4,
+                          ),
+                          child: _fit(
+                            Text(
+                              formatSolveResult(solve),
+                              maxLines: 1,
+                              style: theme.titleMedium?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      metric(
+                        solve.measuredTurnCountFor(analysis)?.toString() ?? '—',
+                        isLabel: false,
+                      ),
+                      metric(
+                        solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ??
+                            '—',
+                        isLabel: false,
+                      ),
+                      evidence(
+                        SolveEvidenceIcon(
+                          key: Key('single-timing-${solve.id}'),
+                          icon: solve.isAverageEligible
+                              ? Icons.timer_outlined
+                              : Icons.timer_off_outlined,
+                          label: solve.isAverageEligible
+                              ? 'Eligible for averages'
+                              : 'Excluded from averages',
+                          highlighted: solve.isAverageEligible,
+                        ),
+                      ),
                     ],
                   ),
                 ],
-              );
-            }
-            return Row(
-              children: [
-                ...prefix,
-                HistoryPosition.dateGap,
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [date, const SizedBox(height: 3), result],
-                  ),
+              ),
+            ),
+            IconButton(
+              onPressed: onDelete,
+              icon: const Icon(Icons.delete_outline),
+              iconSize: 18,
+              tooltip: 'Delete solve',
+              style: IconButton.styleFrom(
+                fixedSize: Size(
+                  _deleteWidth,
+                  topHeight + _trackGap + bottomHeight,
                 ),
-                const SizedBox(width: 8),
-                ...actions,
-              ],
-            );
-          },
+                minimumSize: Size.zero,
+                padding: EdgeInsets.only(bottom: _trackGap + bottomHeight),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+          ],
         ),
       ),
-    );
-  }
-}
-
-class _SolveMetrics extends StatelessWidget {
-  const _SolveMetrics({required this.solve, required this.analysis});
-
-  final SolveRecord solve;
-  final SolveAnalysis? analysis;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context).textTheme;
-    final labelStyle = theme.labelSmall?.copyWith(
-      color: CrubikColors.muted,
-      fontSize: 8,
-    );
-    final valueStyle = theme.bodySmall?.copyWith(
-      fontFeatures: const [FontFeature.tabularFigures()],
-      fontWeight: FontWeight.w600,
-    );
-    Widget metric(String value) => Text(
-      value,
-      maxLines: 1,
-      textAlign: TextAlign.end,
-      semanticsLabel: value == '—' ? 'Unavailable' : null,
-      style: valueStyle,
-    );
-    Widget evidence(Widget icon) => Padding(
-      padding: const EdgeInsets.only(left: 10),
-      child: Center(child: icon),
-    );
-    return Table(
-      columnWidths: const {
-        0: FixedColumnWidth(38),
-        1: FixedColumnWidth(48),
-        2: FixedColumnWidth(25),
-      },
-      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-      children: [
-        TableRow(
-          children: [
-            for (final label in ['TURNS', 'TPS'])
-              Text(label, textAlign: TextAlign.end, style: labelStyle),
-            evidence(
-              SolveEvidenceIcon.telemetry(
-                key: Key('single-telemetry-${solve.id}'),
-                eligible: solve.canContributeStepData(analysis),
-              ),
-            ),
-          ],
-        ),
-        const TableRow(children: [SizedBox(height: 3), SizedBox(), SizedBox()]),
-        TableRow(
-          children: [
-            metric(solve.measuredTurnCountFor(analysis)?.toString() ?? '—'),
-            metric(
-              solve.turnsPerSecondFor(analysis)?.toStringAsFixed(1) ?? '—',
-            ),
-            evidence(
-              SolveEvidenceIcon(
-                key: Key('single-timing-${solve.id}'),
-                icon: solve.isAverageEligible
-                    ? Icons.timer_outlined
-                    : Icons.timer_off_outlined,
-                label: solve.isAverageEligible
-                    ? 'Eligible for averages'
-                    : 'Excluded from averages',
-                highlighted: solve.isAverageEligible,
-              ),
-            ),
-          ],
-        ),
-      ],
     );
   }
 }

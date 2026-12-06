@@ -89,14 +89,25 @@ void main() {
 
         Finder inside(Finder parent, String label) =>
             find.descendant(of: parent, matching: find.text(label));
-        double dateX(Finder row, String date) =>
-            tester.getTopLeft(inside(row, date)).dx;
+        double dateX(Finder row, String date, {bool single = false}) => tester
+            .getTopLeft(
+              single
+                  ? find.descendant(
+                      of: row,
+                      matching: find.byWidgetPredicate(
+                        (widget) =>
+                            widget is Text && widget.semanticsLabel == date,
+                      ),
+                    )
+                  : inside(row, date),
+            )
+            .dx;
         final solves = practice.solves;
         final first = find.byKey(Key('solve-row-${solves[0].id}'));
         final second = find.byKey(Key('solve-row-${solves[1].id}'));
         final firstDate = formatSolveDateTime(solves[0].createdAt);
         final secondDate = formatSolveDateTime(solves[1].createdAt);
-        final firstDateX = dateX(first, firstDate);
+        final firstDateX = dateX(first, firstDate, single: true);
         expect(firstDateX - tester.getRect(inside(first, '#1012')).right, 12);
         await tester.scrollUntilVisible(
           second,
@@ -106,7 +117,7 @@ void main() {
             matching: find.byType(Scrollable),
           ),
         );
-        expect(dateX(second, secondDate), firstDateX);
+        expect(dateX(second, secondDate, single: true), firstDateX);
 
         await tester.tap(find.text('AO12').last);
         await tester.pumpAndSettle();
@@ -154,6 +165,117 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  }
+
+  for (final (size, textScale) in [
+    (const Size(320, 568), 1.0),
+    (const Size(390, 844), 1.0),
+    (const Size(1200, 800), 1.0),
+    (const Size(320, 650), 1.5),
+  ]) {
+    testWidgets('Single keeps two aligned lines at $size and ${textScale}x', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final repository = MemorySolveHistoryRepository();
+      final outcomes = [
+        SolveOutcome.unknown,
+        SolveOutcome.completed,
+        SolveOutcome.dnf,
+        SolveOutcome.completed,
+      ];
+      final results = ['Result unavailable', '25.00', 'DNF', '≤ 1:23.45'];
+      for (final (index, outcome) in outcomes.indexed) {
+        await repository.add(
+          SolveRecord(
+            id: 'history-layout-$index',
+            scramble: 'R U',
+            elapsed: const Duration(seconds: 25),
+            elapsedUpperBound: index == 3
+                ? const Duration(seconds: 83, milliseconds: 450)
+                : null,
+            isTimingReliable: index != 3,
+            moveCount: index == 1 ? 60 : 0,
+            inputSource: index == 1
+                ? SolveInputSource.smartCube
+                : SolveInputSource.manual,
+            createdAt: DateTime.utc(2026, 12, 6, 13, 30 - index),
+            outcome: outcome,
+          ),
+        );
+      }
+      final practice = createTestPracticeController(repository: repository)
+        ..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Analyze').last);
+      await tester.pumpAndSettle();
+
+      final scrollable = find.descendant(
+        of: find.byKey(const Key('recent-solves-list')),
+        matching: find.byType(Scrollable),
+      );
+      final geometry = <(double, double, double, double, double, double)>[];
+      for (final (index, result) in results.indexed) {
+        final id = 'history-layout-$index';
+        final row = find.byKey(Key('solve-row-$id'));
+        await tester.scrollUntilVisible(row, 55, scrollable: scrollable);
+        await tester.pumpAndSettle();
+        Finder inside(Finder matching) =>
+            find.descendant(of: row, matching: matching);
+        final bounds = tester.getRect(row);
+        final number = tester.getRect(find.byKey(Key('solve-position-$id')));
+        final telemetry = tester.getCenter(
+          find.byKey(Key('single-telemetry-$id')),
+        );
+        final timer = tester.getCenter(find.byKey(Key('single-timing-$id')));
+        final delete = tester.getCenter(
+          inside(find.byIcon(Icons.delete_outline)),
+        );
+        final resultRect = tester.getRect(inside(find.text(result)));
+        final turnsLabel = tester.getRect(inside(find.text('TURNS')));
+        final tpsLabel = tester.getRect(inside(find.text('TPS')));
+        expect(resultRect.left, closeTo(number.left, 0.1));
+        expect(telemetry.dy, closeTo(turnsLabel.center.dy, 0.1));
+        expect(telemetry.dy, closeTo(tpsLabel.center.dy, 0.1));
+        expect(delete.dy, closeTo(telemetry.dy, 0.1));
+        expect(timer.dx, closeTo(telemetry.dx, 0.1));
+        expect(timer.dy, closeTo(resultRect.center.dy, 0.1));
+        expect(timer.dy, greaterThan(telemetry.dy));
+        if (index == 1) {
+          expect(
+            tester.getRect(inside(find.text('60'))).right,
+            closeTo(turnsLabel.right, 0.1),
+          );
+          expect(
+            tester.getRect(inside(find.text('2.4'))).right,
+            closeTo(tpsLabel.right, 0.1),
+          );
+        }
+        geometry.add((
+          bounds.height,
+          resultRect.left,
+          telemetry.dx,
+          telemetry.dy - bounds.top,
+          timer.dy - bounds.top,
+          delete.dx,
+        ));
+      }
+      expect(geometry, everyElement(geometry.first));
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('clock issue stays visible in Info with a verified result', (
