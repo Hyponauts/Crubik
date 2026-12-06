@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -31,7 +33,55 @@ class PracticePage extends StatefulWidget {
 }
 
 class _PracticePageState extends State<PracticePage> {
+  static const _historySaveBannerDelay = Duration(milliseconds: 500);
+
   int _selectedIndex = 0;
+  Timer? _historySaveDelay;
+  bool _showHistorySaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.practiceController.addListener(_updateHistorySaveBanner);
+    _updateHistorySaveBanner();
+  }
+
+  @override
+  void didUpdateWidget(PracticePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.practiceController == widget.practiceController) return;
+
+    oldWidget.practiceController.removeListener(_updateHistorySaveBanner);
+    _resetHistorySaveBanner();
+    widget.practiceController.addListener(_updateHistorySaveBanner);
+    _updateHistorySaveBanner();
+  }
+
+  void _updateHistorySaveBanner() {
+    final practice = widget.practiceController;
+    if (!practice.hasPendingHistoryWrites ||
+        practice.persistenceError != null) {
+      _resetHistorySaveBanner();
+    } else if (_historySaveDelay == null && !_showHistorySaving) {
+      _historySaveDelay = Timer(_historySaveBannerDelay, () {
+        _historySaveDelay = null;
+        setState(() => _showHistorySaving = true);
+      });
+    }
+  }
+
+  void _resetHistorySaveBanner() {
+    _historySaveDelay?.cancel();
+    _historySaveDelay = null;
+    _showHistorySaving = false;
+  }
+
+  @override
+  void dispose() {
+    widget.practiceController.removeListener(_updateHistorySaveBanner);
+    _resetHistorySaveBanner();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -207,40 +257,71 @@ class _PracticePageState extends State<PracticePage> {
   Widget _withHistoryStatus(Widget content, {bool insetTop = false}) {
     final practice = widget.practiceController;
     final failed = practice.persistenceError != null;
-    return Column(
+    final saving = practice.hasPendingHistoryWrites && _showHistorySaving;
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        if (failed || practice.hasPendingHistoryWrites)
+        content,
+        if (failed || saving)
           SafeArea(
             top: insetTop,
             bottom: false,
-            child: Semantics(
-              liveRegion: true,
-              child: ColoredBox(
-                color: CrubikColors.elevated,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        failed
-                            ? 'History changes not saved. Keep Crubik open and retry.'
-                            : 'Saving history…',
-                      ),
-                    ),
-                    if (failed)
-                      TextButton(
-                        onPressed: practice.flushPersistence,
-                        child: const Text('RETRY'),
-                      )
-                    else
-                      const SizedBox(width: 12, height: 28),
-                  ],
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                child: _HistorySaveNotice(
+                  failed: failed,
+                  onRetry: practice.flushPersistence,
                 ),
               ),
             ),
           ),
-        Expanded(child: content),
       ],
+    );
+  }
+}
+
+class _HistorySaveNotice extends StatelessWidget {
+  const _HistorySaveNotice({required this.failed, required this.onRetry});
+
+  final bool failed;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = failed
+        ? Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'History changes not saved. Keep Crubik open and retry.',
+                ),
+              ),
+              TextButton(onPressed: onRetry, child: const Text('RETRY')),
+            ],
+          )
+        : const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Text('Saving history…'),
+          );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: Semantics(
+        liveRegion: failed,
+        child: IgnorePointer(
+          ignoring: !failed,
+          child: Material(
+            color: CrubikColors.elevated,
+            elevation: 4,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: message,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

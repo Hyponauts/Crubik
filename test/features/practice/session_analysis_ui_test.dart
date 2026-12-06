@@ -21,9 +21,92 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
-  testWidgets('review distinguishes a pending history write and can retry', (
+  Finder liveAnnouncementFor(Finder message) => find.ancestor(
+    of: message,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.liveRegion == true,
+    ),
+  );
+
+  for (final size in [const Size(320, 568), const Size(1200, 800)]) {
+    testWidgets('only a slow history write shows a notice at $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final repository = _GatedAnalysisRepository(
+        MemorySolveHistoryRepository(),
+        '',
+      );
+      final practice = createTestPracticeController(
+        repository: repository,
+        preInspectionDelay: Duration.zero,
+        inspectionDuration: Duration.zero,
+      )..activateDemoInput();
+      final connection = CubeConnectionController(gateway: _SilentGateway());
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final review = find.byKey(const Key('finish-card'));
+      final saving = find.text('Saving history…');
+
+      final fastWrite = repository.writeGate = Completer<void>();
+      practice.startSolve();
+      practice.stopSolve();
+      await tester.pump();
+      final initialReview = tester.getRect(review);
+      expect(practice.hasPendingHistoryWrites, isTrue);
+      expect(saving, findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      fastWrite.complete();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(practice.hasPendingHistoryWrites, isFalse);
+      expect(saving, findsNothing);
+      expect(tester.getRect(review), initialReview);
+
+      practice.continueAfterSolve();
+      await tester.pumpAndSettle();
+      final slowWrite = repository.writeGate = Completer<void>();
+      practice.startSolve();
+      practice.stopSolve();
+      await tester.pump();
+      final slowReview = tester.getRect(review);
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(saving, findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(saving, findsOneWidget);
+      expect(liveAnnouncementFor(saving), findsNothing);
+      expect(practice.hasPendingHistoryWrites, isTrue);
+      expect(tester.getRect(review), slowReview);
+
+      slowWrite.complete();
+      await tester.pumpAndSettle();
+      expect(saving, findsNothing);
+      expect(tester.getRect(review), slowReview);
+      expect(
+        (await repository.load()).map((solve) => solve.id),
+        unorderedEquals(practice.solves.map((solve) => solve.id)),
+      );
+    });
+  }
+
+  testWidgets('a history save failure appears immediately and can be retried', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.reset);
     final repository = _GatedAnalysisRepository(
       MemorySolveHistoryRepository(),
       '',
@@ -43,15 +126,20 @@ void main() {
 
     practice.startSolve();
     practice.stopSolve();
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('finish-card')), findsOneWidget);
-    expect(find.text('Saving history…'), findsOneWidget);
+    await tester.pump();
+    final review = find.byKey(const Key('finish-card'));
+    final initialReview = tester.getRect(review);
+    expect(find.text('Saving history…'), findsNothing);
     expect(await repository.load(), isEmpty);
 
+    final failure = find.textContaining('History changes not saved.');
     repository.failWrite = true;
     repository.writeGate!.complete();
-    await tester.pumpAndSettle();
-    expect(find.textContaining('History changes not saved.'), findsOneWidget);
+    await tester.pump();
+    expect(failure, findsOneWidget);
+    expect(liveAnnouncementFor(failure), findsOneWidget);
+    expect(find.text('Saving history…'), findsNothing);
+    expect(tester.getRect(review), initialReview);
 
     repository.failWrite = false;
     await tester.tap(find.text('RETRY'));
