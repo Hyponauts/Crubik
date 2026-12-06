@@ -797,6 +797,130 @@ void main() {
     });
   }
 
+  group('verified scramble checkpoints', () {
+    CubeState faceletsFor(String notation) =>
+        CubeState.solved()..applyAll(CubeScramble.parse(notation).moves);
+
+    PracticeController start(String scramble, {bool syncSolved = true}) {
+      final controller = PracticeController(
+        nextScramble: () => CubeScramble.parse(scramble),
+      );
+      addTearDown(controller.dispose);
+      controller.activateSmartCubeInput();
+      if (syncSolved) controller.syncCubeState(CubeState.solved());
+      return controller;
+    }
+
+    void turn(PracticeController controller, String notation) {
+      for (final move in CubeScramble.parse(notation).moves) {
+        controller.applyMove(move, fromSmartCube: true);
+      }
+    }
+
+    for (final prefix in ["F U D U' D'", "U D U' D'", "F U U'"]) {
+      test('following $prefix does not cut the prescribed loop', () {
+        final controller = start('$prefix R2');
+        final moves = CubeScramble.parse(prefix).moves;
+        for (final (index, move) in moves.indexed) {
+          controller.applyMove(move, fromSmartCube: true);
+          expect(controller.completedScrambleMoveCount, index + 1);
+          expect(controller.guidanceIsCorrection, isFalse);
+        }
+        expect(controller.scrambleGuidance, CubeScramble.parse('R2').moves);
+        turn(controller, 'R2');
+        expect(controller.phase, PracticePhase.inspectionDelay);
+      });
+    }
+
+    test('a later verified prefix survives a rollback', () {
+      final controller = start('R U D F');
+      turn(controller, "R U D U' D'");
+      expect(controller.cubeState.facelets, faceletsFor('R').facelets);
+      expect(controller.completedScrambleMoveCount, 1);
+
+      turn(controller, 'D U');
+      expect(controller.cubeState.facelets, faceletsFor('R U D').facelets);
+      expect(controller.completedScrambleMoveCount, 3);
+      expect(controller.scrambleRecoveryMoves, isEmpty);
+      expect(controller.scrambleGuidance, CubeScramble.parse('F').moves);
+    });
+
+    for (final initialSnapshot in [false, true]) {
+      test(
+        'can leave and return to the target (snapshot: $initialSnapshot)',
+        () {
+          final controller = start('U R2 F', syncSolved: !initialSnapshot);
+          if (initialSnapshot) {
+            controller.syncCubeState(faceletsFor('U R2 F'));
+          } else {
+            turn(controller, 'U R2 F');
+          }
+          expect(controller.phase, PracticePhase.inspectionDelay);
+
+          turn(controller, 'U');
+          expect(controller.phase, PracticePhase.scrambling);
+          expect(controller.completedScrambleMoveCount, 3);
+          expect(controller.scrambleGuidance, CubeScramble.parse("U'").moves);
+          expect(controller.currentMoves, isEmpty);
+
+          turn(controller, "U'");
+          expect(controller.phase, PracticePhase.inspectionDelay);
+          expect(controller.currentMoves, isEmpty);
+        },
+      );
+    }
+
+    test('can close a detour after reconnecting to its exact position', () {
+      final controller = start('F R2');
+      turn(controller, 'F U');
+      controller.markSmartCubeDisconnected();
+      expect(controller.phase, PracticePhase.awaitingCubeState);
+
+      controller.syncCubeState(faceletsFor('F U'));
+      expect(controller.phase, PracticePhase.scrambling);
+      expect(controller.scrambleRecoveryMoves, CubeScramble.parse("U'").moves);
+      turn(controller, "D U' D'");
+      expect(controller.completedScrambleMoveCount, 1);
+      expect(controller.scrambleRecoveryMoves, isEmpty);
+      expect(controller.scrambleGuidance, CubeScramble.parse('R2').moves);
+    });
+
+    for (final samePosition in [false, true]) {
+      test(
+        'checks the tracked position at reconnect (match: $samePosition)',
+        () {
+          final controller = start('R U F');
+          turn(controller, 'R');
+          controller.markSmartCubeDisconnected();
+          controller.handleSmartCubeEvent(
+            SmartCubeMoveEvent(
+              move: CubeMove.parse('L'),
+              serial: 2,
+              receivedAt: DateTime.utc(2026),
+              hostTimestamp: const Duration(seconds: 1),
+              recovered: true,
+            ),
+          );
+          expect(controller.phase, PracticePhase.awaitingCubeState);
+
+          controller.syncCubeState(faceletsFor(samePosition ? 'R' : 'R L'));
+          if (samePosition) {
+            expect(controller.phase, PracticePhase.scrambling);
+            expect(controller.completedScrambleMoveCount, 1);
+            expect(
+              controller.scrambleGuidance,
+              CubeScramble.parse('U F').moves,
+            );
+          } else {
+            expect(controller.phase, PracticePhase.needsSolvedCube);
+            expect(controller.completedScrambleMoveCount, 0);
+            expect(controller.scrambleGuidance, isEmpty);
+          }
+        },
+      );
+    }
+  });
+
   test('authoritative state changes discard old scramble checkpoints', () {
     final controller = PracticeController(
       nextScramble: () => CubeScramble.parse("R U"),
