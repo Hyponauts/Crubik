@@ -27,21 +27,34 @@ final class SolveAnalyzer {
     required SolveRecording recording,
     DateTime? analyzedAt,
   }) {
-    final gap = recording.events.whereType<RecordedDataGap>().firstOrNull;
-    if (gap != null) {
+    final gaps = recording.events.whereType<RecordedDataGap>();
+    final recordingIssues = gaps.map((gap) => gap.reason).toSet();
+    final gap = gaps
+        .where((gap) => gap.reason.interruptsMoveSequence)
+        .firstOrNull;
+    final isDnf = solve.outcome == SolveOutcome.dnf;
+    final allowPartial = isDnf || gap != null;
+    final gapMessage = gap == null
+        ? null
+        : 'The recording contains a telemetry gap (${gap.reason.serializedValue}${gap.missingMoveCount == null ? '' : ', ${gap.missingMoveCount} missing moves'}).';
+    final prefix = gap == null
+        ? recording
+        : SolveRecording(
+            protocolFamily: recording.protocolFamily,
+            cubeTimestampsAvailable: recording.cubeTimestampsAvailable,
+            orientationAvailable: recording.orientationAvailable,
+            orientationReduction: recording.orientationReduction,
+            events: recording.events
+                .takeWhile((event) => event.sequence < gap.sequence)
+                .toList(),
+          );
+    if (prefix.moves.isEmpty) {
       return _unavailable(
         solve,
         recording,
         analyzedAt,
-        'The recording contains a telemetry gap (${gap.reason.serializedValue}${gap.missingMoveCount == null ? '' : ', ${gap.missingMoveCount} missing moves'}).',
-      );
-    }
-    if (recording.moves.isEmpty) {
-      return _unavailable(
-        solve,
-        recording,
-        analyzedAt,
-        'No recorded moves are available.',
+        gapMessage ?? 'No recorded moves are available.',
+        recordingIssues,
       );
     }
 
@@ -54,18 +67,19 @@ final class SolveAnalyzer {
         recording,
         analyzedAt,
         'The recorded scramble is invalid.',
+        recordingIssues,
       );
     }
 
     final descriptors = solve.method.stages.map(descriptorFor).toList();
     final initialState = state.copy();
     final statesAfterMove = <CubeState>[];
-    for (final move in recording.moves) {
+    for (final move in prefix.moves) {
       state.apply(move.move);
       statesAfterMove.add(state.copy());
     }
-    final regripTimes = recording.orientationAvailable
-        ? _detectRegripTimes(recording)
+    final regripTimes = prefix.orientationAvailable
+        ? _detectRegripTimes(prefix)
         : null;
     final orientations = orientation == null
         ? _supportedOrientations
@@ -77,29 +91,35 @@ final class SolveAnalyzer {
           descriptors.every(
             (descriptor) => descriptor.isAchieved(state, candidateOrientation),
           );
-      if (!reachesEveryStage) continue;
+      if (!allowPartial && !reachesEveryStage) continue;
       final candidate = _buildStages(
-        recording,
+        prefix,
         initialState,
         statesAfterMove,
         descriptors,
         candidateOrientation,
         regripTimes,
+        allowPartial: allowPartial,
+        markInterrupted: isDnf && gap == null,
       );
       if (candidate != null && _isBetterSegmentation(candidate, stages)) {
         stages = candidate;
       }
     }
-    final complete = stages != null;
+    final complete = !allowPartial && stages != null;
     return SolveAnalysis(
       analyzerVersion: currentSolveAnalyzerVersion,
       method: solve.method,
       protocolFamily: recording.protocolFamily.recordingSerializedValue,
       createdAt: (analyzedAt ?? DateTime.now()).toUtc(),
       isComplete: complete,
+      recordingIssues: recordingIssues,
       failureReason: complete
           ? null
-          : 'The recorded moves do not finish the configured method.',
+          : gapMessage ??
+                (isDnf
+                    ? 'This attempt ended as DNF.'
+                    : 'The recorded moves do not finish the configured method.'),
       stages: stages ?? const [],
     );
   }
@@ -110,14 +130,17 @@ final class SolveAnalyzer {
     List<CubeState> statesAfterMove,
     List<StateDescriptor> descriptors,
     SolveOrientation orientation,
-    List<Duration>? regripTimes,
-  ) {
+    List<Duration>? regripTimes, {
+    required bool allowPartial,
+    required bool markInterrupted,
+  }) {
     final boundaries = List<int>.filled(descriptors.length, -1);
     var earliestBoundary = 0;
 
-    for (var index = 0; index < descriptors.length; index++) {
-      final descriptor = descriptors[index];
-      final isFinalStage = index == descriptors.length - 1;
+    var reachedCount = 0;
+    for (; reachedCount < descriptors.length; reachedCount++) {
+      final descriptor = descriptors[reachedCount];
+      final isFinalStage = reachedCount == descriptors.length - 1;
       bool isAchieved(CubeState state) =>
           descriptor.isAchieved(state, orientation) &&
           (!isFinalStage || state.isSolved);
@@ -128,14 +151,15 @@ final class SolveAnalyzer {
           !isAchieved(statesAfterMove[boundary])) {
         boundary++;
       }
-      if (boundary == statesAfterMove.length) return null;
-      boundaries[index] = boundary;
+      if (boundary == statesAfterMove.length) break;
+      boundaries[reachedCount] = boundary;
       earliestBoundary = boundary;
     }
+    if (!allowPartial && reachedCount != descriptors.length) return null;
 
     final stages = <SolveStageAnalysis>[];
     var firstMoveIndex = 0;
-    for (var index = 0; index < descriptors.length; index++) {
+    for (var index = 0; index < reachedCount; index++) {
       final boundary = boundaries[index];
       if (boundary < firstMoveIndex) {
         stages.add(_skippedStage(descriptors[index].kind));
@@ -152,6 +176,24 @@ final class SolveAnalyzer {
       );
       firstMoveIndex = boundary + 1;
     }
+    if (markInterrupted &&
+        reachedCount < descriptors.length &&
+        firstMoveIndex < statesAfterMove.length) {
+      stages.add(
+        SolveStageAnalysis(
+          kind: descriptors[reachedCount].kind,
+          recognitionTime: null,
+          executionTime: null,
+          totalTime: null,
+          moves: CountableSolve.fromMoves(
+            recording.moves.skip(firstMoveIndex).map((event) => event.move),
+          ).moves,
+          regripCount: null,
+          skipped: false,
+          interrupted: true,
+        ),
+      );
+    }
     return stages;
   }
 
@@ -160,6 +202,7 @@ final class SolveAnalyzer {
     SolveRecording recording,
     DateTime? analyzedAt,
     String reason,
+    Set<RecordingGapReason> recordingIssues,
   ) => SolveAnalysis(
     analyzerVersion: currentSolveAnalyzerVersion,
     method: solve.method,
@@ -167,6 +210,7 @@ final class SolveAnalyzer {
     createdAt: (analyzedAt ?? DateTime.now()).toUtc(),
     isComplete: false,
     failureReason: reason,
+    recordingIssues: recordingIssues,
     stages: const [],
   );
 
@@ -236,8 +280,12 @@ final class SolveAnalyzer {
     List<SolveStageAnalysis>? current,
   ) {
     if (current == null) return true;
-    final candidateStages = candidate.where((stage) => !stage.skipped).length;
-    final currentStages = current.where((stage) => !stage.skipped).length;
+    final candidateStages = candidate
+        .where((stage) => !stage.skipped && !stage.interrupted)
+        .length;
+    final currentStages = current
+        .where((stage) => !stage.skipped && !stage.interrupted)
+        .length;
     if (candidateStages != currentStages) {
       return candidateStages > currentStages;
     }

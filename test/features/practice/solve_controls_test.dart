@@ -394,7 +394,16 @@ void main() {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         await tester.pumpWidget(_host(practice));
-        expect(find.text('Timing unavailable'), findsOneWidget);
+        expect(find.text('Result unavailable'), findsOneWidget);
+        await tester.tap(find.text('INFO'));
+        await tester.pumpAndSettle();
+        expect(find.text('ISSUES'), findsOneWidget);
+        expect(
+          find.text(
+            'Start was not observed.\nExact finish time was not observed.',
+          ),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(
@@ -406,7 +415,8 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.text('Timing unavailable'), findsOneWidget);
+        expect(find.text('Result unavailable'), findsOneWidget);
+        expect(find.byTooltip('Excluded from averages'), findsOneWidget);
         await tester.tap(find.byKey(const Key('export-solves-button')));
         await tester.pumpAndSettle();
         expect(

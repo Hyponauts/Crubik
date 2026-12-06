@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/practice/application/solve_history.dart';
 import 'package:crubik/features/practice/domain/practice_session.dart';
+import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
@@ -52,10 +53,12 @@ void main() {
       await history.initialize();
       await history.flush();
       expect(history.persistenceError, isNotNull);
+      expect(history.hasPendingWrites, isTrue);
       repository.failCacheWrite = false;
       history.add(_solve('new', 7));
       await history.flush();
       expect(history.persistenceError, isNull);
+      expect(history.hasPendingWrites, isFalse);
       expect(
         (await repository.load()).map((solve) => solve.id),
         contains('new'),
@@ -63,6 +66,41 @@ void main() {
       expect(repository.cacheWrites, greaterThanOrEqualTo(2));
     },
   );
+
+  test('failed step analysis does not block a later deletion', () async {
+    final repository = _ControlledRepository()..failAnalysis = true;
+    final oldSolve = _solve('old-solve', 1, sessionId: 'old-session');
+    final dnf = _solve('aborted-solve', 2, outcome: SolveOutcome.dnf);
+    await repository.add(oldSolve);
+    final history = SolveHistory(
+      repository: repository,
+      now: () => DateTime.utc(2026),
+    );
+    await history.initialize();
+
+    history.add(
+      dnf,
+      recording: _recording(),
+      analysis: SolveAnalysis(
+        analyzerVersion: currentSolveAnalyzerVersion,
+        method: dnf.method,
+        protocolFamily: 'gan',
+        createdAt: dnf.createdAt,
+        isComplete: false,
+        stages: const [],
+      ),
+    );
+    history.delete(oldSolve.id);
+    expect(history.hasPendingWrites, isTrue);
+    await history.flush();
+
+    expect(history.persistenceError, isNull);
+    expect(history.hasPendingWrites, isFalse);
+    expect(repository.analysisWriteAttempts, 1);
+    expect((await repository.load()).single.id, dnf.id);
+    expect(await repository.loadRecording(dnf.id), isNotNull);
+    expect(await repository.loadAnalysis(dnf.id), isNull);
+  });
 
   test(
     'startup mutations rebuild windows even when anchor IDs are unchanged',
@@ -453,13 +491,19 @@ SolveRecording _recording() => SolveRecording(
   events: const [],
 );
 
-SolveRecord _solve(String id, int second, {String? sessionId}) => SolveRecord(
+SolveRecord _solve(
+  String id,
+  int second, {
+  String? sessionId,
+  SolveOutcome outcome = SolveOutcome.completed,
+}) => SolveRecord(
   id: id,
   scramble: 'R U',
   elapsed: const Duration(seconds: 10),
   moveCount: 2,
   createdAt: DateTime.utc(2026, 1, 1).add(Duration(seconds: second)),
   sessionId: sessionId ?? defaultPracticeSessionId,
+  outcome: outcome,
 );
 
 final class _AverageRepository
@@ -592,11 +636,14 @@ final class _ObservingSink implements StringSink {
       write(objects.join(separator));
 }
 
-final class _ControlledRepository implements SolveHistoryRepository {
+final class _ControlledRepository
+    implements SolveHistoryRepository, SolveAnalysisRepository {
   final _memory = MemorySolveHistoryRepository();
   int deleteCalls = 0;
   int deleteSessionCalls = 0;
   bool failWrites = false;
+  bool failAnalysis = false;
+  int analysisWriteAttempts = 0;
   int _activeWrites = 0;
   int maximumConcurrentWrites = 0;
   final List<String> addedIds = [];
@@ -607,6 +654,17 @@ final class _ControlledRepository implements SolveHistoryRepository {
 
   @override
   Future<List<SolveRecord>> load() => _memory.load();
+
+  @override
+  Future<SolveAnalysis?> loadAnalysis(String solveId) =>
+      _memory.loadAnalysis(solveId);
+
+  @override
+  Future<void> saveAnalysis(String solveId, SolveAnalysis analysis) async {
+    analysisWriteAttempts++;
+    if (failAnalysis) throw StateError('Analysis cache unavailable');
+    await _memory.saveAnalysis(solveId, analysis);
+  }
 
   @override
   Future<SolveRecording?> loadRecording(String solveId) async {

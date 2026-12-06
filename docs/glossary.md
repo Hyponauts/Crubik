@@ -38,14 +38,14 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Countable solve | A move sequence prepared for counting. `CountableSolve` pairs adjacent identical quarter turns (`R R` or `R' R'` → `R2`) without changing raw evidence. Analysis folds within a stage, not across stage boundaries; it does not cancel inverse turns or optimize the algorithm. |
 | AUF | Adjustment of the U face, usually a final alignment turn. Crubik's solved-position checks include alignment; there is no separate AUF statistics row. |
 
-### Methods and stages
+### Methods and steps
 
 | Term | Meaning |
 | --- | --- |
 | Method | A solving approach represented in Crubik by an ordered sequence of milestones. |
 | Preset | A built-in sequence of milestones for a solving method. |
 | Custom | A method configuration where the user selects and reorders supported milestones. The final stage still requires a fully solved cube. |
-| Stage | The part of a solve ending at a configured cube-state milestone. The Steps table shows the recorded intervals for each stage. |
+| Solve step | The part of a solve ending at a configured cube-state milestone. The Steps table shows the recorded intervals for each step. The code calls this a stage. |
 | Milestone | A cube-state condition that marks progress. It identifies an achieved state, not the algorithm the cuber used. |
 | Cross | Four first-layer edges solved and aligned with the side centers. Crubik currently evaluates only the U/D Cross faces: U is white and D is yellow in the model's fixed color scheme, regardless of how the cuber holds the cube. |
 | F2L | First Two Layers: solving the first-layer corners and middle-layer edges, commonly by pairing and inserting them. |
@@ -67,7 +67,7 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | CFOP 4-look LL | A preset with EOLL → OCLL → CPLL → EPLL: four looks for the last layer. |
 | Layer by Layer (LBL) | A family of beginner methods solving layers successively. Crubik's preset is Cross → FL → SL → EOLL → OCLL → CPLL → EPLL; other tutorials may use different last-layer orders. |
 | Case | A recognizable arrangement addressed by an algorithm. Crubik does not currently identify cases. |
-| Skipped stage | A stage whose milestone is already satisfied initially or at the same move as an earlier milestone. This does not prove the cuber intentionally skipped an algorithm. |
+| Skipped step | A step whose milestone is already satisfied initially or at the same move as an earlier milestone. This does not prove the cuber intentionally skipped an algorithm. |
 
 ### Attempts and statistics
 
@@ -80,23 +80,24 @@ These terms describe the puzzle, solving methods, and practice statistics used i
 | Inspection | Time to examine the scrambled cube before the timed solve. It is recorded separately when observed. |
 | Recognition | A telemetry-based estimate of the pause before a stage's first move, not a direct measure of how long the cuber spends thinking. |
 | Execution | The elapsed intervals from a stage's first move through its final move, including any pauses between those moves. |
-| Step time | The duration of one stage: recognition plus execution. |
+| Step time | The duration of one step: recognition plus execution. |
 | Total time | In the Steps table, the cumulative time on the host clock from solve start to the end of that stage. |
 | TPS | Turns per second. Stage TPS uses the full step duration, including recognition; whole-solve TPS uses reliable elapsed solve time. Aggregate TPS is a mean of available individual TPS values, not total turns divided by total duration. |
 | Regrip | A change of hand grip in cubing. Crubik estimates distinct whole-cube orientation-change episodes, not actual hand contacts; a grip change with no sensed rotation cannot be counted. Without usable orientation telemetry this value is unavailable, not zero. |
-| Rolling average | An average over consecutive attempts in one session. A full window is required for a history entry. |
+| Rolling average | An average over consecutive eligible attempts in one session (verified finishing time, DNF, or DNS). A full window is required for a history entry. |
 | Anchor | The newest attempt in a rolling-average window. |
 | Trimming | Dropping the best and worst results by whole-solve result before computing the mean. Individual stage metrics are not trimmed independently. |
-| Ao5 | Average of five consecutive attempts, dropping one result from each end and averaging the remaining three. |
-| Ao12 | Average of twelve consecutive attempts, dropping one result from each end and averaging the remaining ten. |
-| Ao100 | Average of one hundred consecutive attempts, dropping five results from each end and averaging the remaining ninety. |
-| Did Not Finish (DNF) | The result of an unfinished or disqualified attempt. Crubik currently also records a GAN Gen3/Gen4 recovery timeout during an active solve as DNF (see [#66](https://github.com/Hyponauts/Crubik/issues/66)). DNF and DNS rank as worst during trimming. More than one such result makes Ao5 or Ao12 DNF; more than five makes Ao100 DNF. |
+| Ao5 | Average of five consecutive eligible attempts, dropping one result from each end and averaging the remaining three. |
+| Ao12 | Average of twelve consecutive eligible attempts, dropping one result from each end and averaging the remaining ten. |
+| Ao100 | Average of one hundred consecutive eligible attempts, dropping five results from each end and averaging the remaining ninety. |
+| Did Not Finish (DNF) | The result of an unfinished or disqualified attempt. Loss of telemetry does not establish a DNF. DNF and DNS rank as worst during trimming. More than one such result makes Ao5 or Ao12 DNF; more than five makes Ao100 DNF. |
 | Did Not Start (DNS) | A result for an attempt that did not start. It is treated like DNF when computing rolling averages. |
-| Unavailable | Missing or unreliable timing or telemetry, not a zero. A completed attempt with unreliable timing makes any Ao window containing it unavailable, even if it would be trimmed, unless the window already has enough DNF/DNS results to be DNF. |
-| Last | The newest result in the session for the given statistic, even if it is DNF or unavailable. |
+| Unavailable | Missing or unreliable timing or telemetry, not a zero. An unverified solve time does not occupy an Ao slot. A verified time can count even when stage analysis is unavailable. |
+| Time upper bound | A duration that the timed attempt did not exceed, shown with `≤` when supported by evidence. It is not a verified finishing time and does not enter statistics. |
+| Last | The newest eligible result in the session for the given statistic, including a confirmed DNF or DNS. |
 | Best | The fastest valid result in the session for the given statistic. |
 | Ao stage breakdown | An expanded Ao entry uses its time-trimmed members. Stage averages use current, complete analyses from the anchor's method and omit missing values per metric. |
-| Ao100 comparison bars | Use up to 100 of the session's latest attempts, not a window anchored to the viewed solve. Trim 5% from each end, rounded to whole attempts, then filter by method and available analysis. The viewed solve may contribute if it survives trimming and has data for that metric. This comparison is not a saved Ao100 result. |
+| Ao100 comparison bars | Use up to 100 of the session's latest Ao-eligible attempts, not a window anchored to the viewed solve. Trim 5% from each end, rounded to whole attempts, then filter by method and available analysis. The viewed solve may contribute if it survives trimming and has data for that metric. This comparison is not a saved Ao100 result. |
 
 ## Evidence and compatibility
 

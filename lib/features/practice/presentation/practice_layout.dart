@@ -618,6 +618,10 @@ class _CubeConnectionStatus extends StatelessWidget {
         ? 'DEMO'
         : connection.isConnected
         ? 'LINKED'
+        : connection.automaticReconnectPhase != AutomaticReconnectPhase.inactive
+        ? 'RECONNECTING'
+        : practice.isRecoveringCube
+        ? 'LINK LOST'
         : practice.smartCubeWorkflowActive
         ? 'RECONNECT'
         : 'NOT CONNECTED';

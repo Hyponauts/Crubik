@@ -18,6 +18,65 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 void main() {
+  test('retains a time bound separately from the timer reading', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = DriftSolveHistoryRepository(database);
+    const upperBound = Duration(seconds: 12, microseconds: 1);
+    final solve = SolveRecord(
+      id: 'bounded-solve',
+      scramble: 'R U',
+      elapsed: const Duration(seconds: 12),
+      elapsedUpperBound: upperBound,
+      moveCount: 2,
+      createdAt: DateTime.utc(2026),
+      timingIssues: {SolveTimingIssue.finishNotObserved},
+    );
+
+    await repository.add(solve);
+    final restored = (await repository.load()).single;
+
+    expect(restored.elapsedUpperBound, upperBound);
+    expect(restored.elapsed, solve.elapsed);
+    expect(restored.isAverageEligible, isFalse);
+    expect(restored.toJson()['elapsed_ms'], isNull);
+    expect(
+      SolveRecord.fromJson(restored.toJson()).elapsedUpperBound,
+      upperBound,
+    );
+  });
+
+  test('retains multiple timing issues in a solve summary', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repository = DriftSolveHistoryRepository(database);
+    final solve = SolveRecord(
+      id: 'unverified-solve',
+      scramble: 'R U',
+      elapsed: const Duration(seconds: 12),
+      moveCount: 2,
+      createdAt: DateTime.utc(2026),
+      timingIssues: {
+        SolveTimingIssue.startNotObserved,
+        SolveTimingIssue.finishNotObserved,
+        SolveTimingIssue.cubeConnectionLost,
+        SolveTimingIssue.cubeReconnectTimedOut,
+        SolveTimingIssue.cubeStateChangedWhileDisconnected,
+      },
+    );
+
+    await repository.add(solve);
+    final restored = (await repository.load()).single;
+
+    expect(restored.timingIssues, solve.timingIssues);
+    expect(restored.hasVerifiedTime, isFalse);
+    expect(restored.elapsed, solve.elapsed);
+    expect(
+      SolveRecord.fromJson(restored.toJson()).timingIssues,
+      solve.timingIssues,
+    );
+  });
+
   test('precise attempt order and rolling membership survive reload', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -451,7 +510,8 @@ void main() {
         jsonDecode(await history.exportJson()) as Map<String, Object?>;
     final exportedSolve =
         (export['solves']! as List<Object?>).single as Map<String, Object?>;
-    expect(export['version'], 5);
+    expect(export['version'], 6);
+    expect((await repository.load()).single.hasRecording, isTrue);
     expect(exportedSolve['recording'], recording.toJson());
   });
 
@@ -588,6 +648,64 @@ void main() {
     expect(await repository.loadAnalysis(solve.id), isNull);
   });
 
+  test(
+    'history summaries distinguish recordings from usable cached analysis',
+    () async {
+      final database = CrubikDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = DriftSolveHistoryRepository(database);
+      final recording = SolveRecording(
+        protocolFamily: CubeProtocolFamily.gan,
+        cubeTimestampsAvailable: false,
+        orientationAvailable: false,
+        events: const [],
+      );
+      for (final (id, rawEvidence, version, complete) in [
+        ('recording-only', true, null, false),
+        ('legacy-complete', false, 7, true),
+        ('current-partial', true, currentSolveAnalyzerVersion, false),
+        ('future-complete', true, currentSolveAnalyzerVersion + 1, true),
+      ]) {
+        final solve = SolveRecord(
+          id: id,
+          scramble: 'R',
+          elapsed: const Duration(seconds: 2),
+          moveCount: 1,
+          createdAt: DateTime.utc(2026),
+        );
+        await repository.add(solve, recording: rawEvidence ? recording : null);
+        if (version != null) {
+          await repository.saveAnalysis(
+            id,
+            SolveAnalysis(
+              analyzerVersion: version,
+              method: solve.method,
+              protocolFamily: 'gan',
+              createdAt: solve.createdAt,
+              isComplete: complete,
+              stages: const [],
+            ),
+          );
+        }
+      }
+
+      final summaries = await repository.load();
+
+      expect(
+        {
+          for (final solve in summaries)
+            solve.id: (solve.hasRecording, solve.hasUsableStepAnalysis),
+        },
+        {
+          'recording-only': (true, false),
+          'legacy-complete': (false, true),
+          'current-partial': (true, false),
+          'future-complete': (true, false),
+        },
+      );
+    },
+  );
+
   test('persists sessions and selected session in app settings', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -657,7 +775,7 @@ void main() {
     ]);
   });
 
-  for (final version in [1, 2, 3, 4, 5, 6, 7]) {
+  for (final version in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     test('migrates version $version without losing legacy evidence', () async {
       final directory = await Directory.systemTemp.createTemp(
         'crubik-migration-',
@@ -677,11 +795,20 @@ void main() {
       final outcomeColumn = version >= 6
           ? ", outcome TEXT NOT NULL DEFAULT 'completed'"
           : '';
+      final microsecondsColumn = version >= 8
+          ? ', created_at_microseconds INTEGER NOT NULL DEFAULT 0'
+          : '';
+      final issuesColumn = version >= 10
+          ? ', timing_issue_mask INTEGER NOT NULL DEFAULT 0'
+          : '';
+      final upperBoundColumn = version >= 11
+          ? ', elapsed_upper_bound_us INTEGER'
+          : '';
       legacy.execute("""
         CREATE TABLE solve_entries (
           id TEXT NOT NULL PRIMARY KEY, scramble TEXT NOT NULL, elapsed_ms INTEGER NOT NULL,
           move_count INTEGER NOT NULL, created_at INTEGER NOT NULL, input_source TEXT NOT NULL
-          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn
+          $inspectionColumns $timingColumns $sessionColumns $outcomeColumn $microsecondsColumn $issuesColumn $upperBoundColumn
         )
       """);
       legacy.execute(
@@ -709,12 +836,41 @@ void main() {
         ''');
       }
       if (version >= 5) {
+        final completeColumn = version >= 12
+            ? ', is_complete INTEGER NOT NULL DEFAULT 0'
+            : '';
         legacy.execute('''
           CREATE TABLE solve_analyses (
             solve_id TEXT NOT NULL PRIMARY KEY REFERENCES solve_entries(id) ON DELETE CASCADE,
             analyzer_version INTEGER NOT NULL, payload TEXT NOT NULL
+            $completeColumn
           )
         ''');
+        if (version >= 10) {
+          final analysis = SolveAnalysis(
+            analyzerVersion: oldestCompatibleFullAnalysisVersion,
+            method: SolveMethodConfig.preset(SolveMethodPreset.cfop),
+            protocolFamily: 'gan',
+            createdAt: DateTime.utc(2025),
+            isComplete: version == 11,
+            recordingIssues: {
+              if (version == 11) RecordingGapReason.cubeClockDiscontinuity,
+              if (version == 12) RecordingGapReason.connectionDiscontinuity,
+            },
+            stages: const [],
+          );
+          legacy.execute(
+            '''
+            INSERT INTO solve_analyses (solve_id, analyzer_version, payload)
+            VALUES (?, ?, ?)
+          ''',
+            [
+              'legacy-solve',
+              analysis.analyzerVersion,
+              version >= 11 ? jsonEncode(analysis.toJson()) : 'invalid JSON',
+            ],
+          );
+        }
       }
       if (version >= 6) {
         legacy.execute('''
@@ -735,6 +891,11 @@ void main() {
       if (version >= 7) {
         legacy.execute(
           'CREATE INDEX solve_averages_end_solve_id ON solve_averages (end_solve_id)',
+        );
+      }
+      if (version >= 8) {
+        legacy.execute(
+          'UPDATE solve_entries SET created_at_microseconds = created_at * 1000000',
         );
       }
       if (version >= 2) {
@@ -794,9 +955,9 @@ void main() {
       final restored = (await repository.load()).single;
       final recording = await repository.loadRecording(restored.id);
 
-      expect(database.schemaVersion, 8);
+      expect(database.schemaVersion, 13);
       expect(restored.createdAt, DateTime.utc(2025));
-      expect(await repository.loadAverages(), isEmpty);
+      expect(await repository.loadAverages(), hasLength(version >= 9 ? 1 : 0));
       expect(restored.id, 'legacy-solve');
       expect(restored.elapsed, const Duration(seconds: 12));
       expect(
@@ -808,6 +969,11 @@ void main() {
         version >= 2 ? SolveStartTrigger.firstMove : null,
       );
       expect(restored.isTimingReliable, isTrue);
+      expect(restored.isMoveCountReliable, version != 12);
+      expect(restored.measuredTurnCountFor(null), version == 12 ? null : 2);
+      expect(restored.timingIssues, isEmpty);
+      expect(restored.elapsedUpperBound, isNull);
+      expect(restored.canContributeStepData(), version == 11);
       expect(restored.outcome, SolveOutcome.completed);
       expect(restored.sessionId, defaultPracticeSessionId);
       expect(restored.method.preset, SolveMethodPreset.cfop);
@@ -820,6 +986,7 @@ void main() {
         scramble: 'R',
         elapsed: const Duration(seconds: 1),
         moveCount: 1,
+        isMoveCountReliable: false,
         createdAt: DateTime.utc(2026),
         inputSource: SolveInputSource.smartCube,
       );
@@ -836,11 +1003,21 @@ void main() {
             recovered: false,
             cubeTimestamp: const Duration(seconds: 1),
           ),
+          const RecordedDataGap(
+            sequence: 1,
+            hostOffset: Duration(milliseconds: 300),
+            reason: RecordingGapReason.connectionDiscontinuity,
+          ),
         ],
       );
 
       await repository.add(newSolve, recording: newRecording);
       final savedRecording = await repository.loadRecording(newSolve.id);
+      final savedSolve = (await repository.load()).firstWhere(
+        (solve) => solve.id == newSolve.id,
+      );
+      expect(savedSolve.isMoveCountReliable, isFalse);
+      expect(savedSolve.hasVerifiedTime, isTrue);
 
       expect(
         savedRecording?.toJson(includeDerivedTiming: false),

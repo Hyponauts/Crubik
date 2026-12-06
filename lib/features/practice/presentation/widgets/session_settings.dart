@@ -340,10 +340,10 @@ class _CustomStagesEditor extends StatelessWidget {
       children: [
         Row(
           children: [
-            const Expanded(child: _FieldLabel('STAGES')),
+            const Expanded(child: _FieldLabel('STEPS')),
             PopupMenuButton<SolveStageKind>(
               enabled: available.isNotEmpty,
-              tooltip: 'Add stage',
+              tooltip: 'Add step',
               onSelected: (stage) => onChanged([...stages, stage]),
               itemBuilder: (context) => [
                 for (final stage in available)
@@ -351,7 +351,7 @@ class _CustomStagesEditor extends StatelessWidget {
               ],
               child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Text('ADD STAGE'),
+                child: Text('ADD STEP'),
               ),
             ),
           ],
