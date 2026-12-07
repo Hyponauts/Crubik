@@ -845,6 +845,31 @@ void main() {
       expect(controller.scrambleGuidance, CubeScramble.parse('F').moves);
     });
 
+    for (final (prefix, completed) in [("F U U'", 3), ("F2 F'", 2)]) {
+      test(
+        'restores the furthest verified prefix after revisiting $prefix',
+        () {
+          final controller = start('$prefix R2');
+          turn(controller, prefix);
+          final verifiedFacelets = controller.cubeState.facelets;
+          expect(controller.completedScrambleMoveCount, completed);
+
+          turn(controller, "F'");
+          expect(controller.cubeState.isSolved, isTrue);
+          expect(controller.completedScrambleMoveCount, 0);
+
+          turn(controller, 'F');
+          expect(controller.cubeState.facelets, verifiedFacelets);
+          expect(controller.completedScrambleMoveCount, completed);
+          expect(controller.partialScrambleMoveTurnCount, 0);
+          expect(controller.scrambleRecoveryMoves, isEmpty);
+          expect(controller.scrambleGuidance, CubeScramble.parse('R2').moves);
+          turn(controller, 'R2');
+          expect(controller.phase, PracticePhase.inspectionDelay);
+        },
+      );
+    }
+
     for (final initialSnapshot in [false, true]) {
       test(
         'can leave and return to the target (snapshot: $initialSnapshot)',

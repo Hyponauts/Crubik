@@ -71,7 +71,7 @@ final class ScrambleGuidance {
   void trackMove(CubeMove move, String facelets) {
     if (completedMoves < _steps.length) {
       final next = _steps[completedMoves];
-      // The next prescribed position takes precedence over a repeated state.
+      // Confirm the next prescribed position before restoring a repeated state.
       if (facelets == next.facelets) {
         _confirm(facelets, completedMoves + 1);
         return;
@@ -103,12 +103,12 @@ final class ScrambleGuidance {
   }
 
   void _confirm(String facelets, int completedMoves, [CubeMove? partialTurn]) {
-    final checkpoint = _Checkpoint(facelets, completedMoves, partialTurn);
-    final previous = _confirmed[facelets];
-    if (previous == null || checkpoint.position >= previous.position) {
-      _confirmed[facelets] = checkpoint;
-    }
-    _checkpoint = checkpoint;
+    final candidate = _Checkpoint(facelets, completedMoves, partialTurn);
+    final retained = _confirmed[facelets];
+    _checkpoint = retained != null && retained.position > candidate.position
+        ? retained
+        : candidate;
+    _confirmed[facelets] = _checkpoint;
     _detour.clear();
   }
 
