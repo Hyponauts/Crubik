@@ -8,6 +8,7 @@ import '../../cube/domain/smart_cube_device.dart';
 import '../../cube/domain/smart_cube_event.dart';
 import '../domain/countable_solve.dart';
 import '../domain/practice_session.dart';
+import '../domain/scramble_guidance.dart';
 import '../domain/solve_analysis.dart';
 import '../domain/solve_average.dart';
 import '../domain/solve_method.dart';
@@ -169,7 +170,7 @@ final class PracticeController extends ChangeNotifier {
   CubeScramble? _scramble;
   CubeState? _scrambleTarget;
   CubeState _cubeState = CubeState.solved();
-  final List<CubeMove> _preparationMoves = [];
+  ScrambleGuidance? _scramblePreparation;
   final List<CubeMove> _currentMoves = [];
   final SolveRecordingBuilder _recordingBuilder = SolveRecordingBuilder();
   PracticePhase _phase = PracticePhase.manualReady;
@@ -306,78 +307,34 @@ final class PracticeController extends ChangeNotifier {
 
   List<CubeMove> get scrambleGuidance {
     if (_phase != PracticePhase.scrambling) return const [];
-    return List.unmodifiable(_buildScrambleGuidance());
+    final preparation = _scramblePreparation;
+    return preparation == null
+        ? _scramble?.moves ?? const []
+        : List.unmodifiable(preparation.moves);
   }
 
   CubeMove? get nextScrambleMove => scrambleGuidance.firstOrNull;
 
-  int get completedScrambleMoveCount => _scrambleProgress.completedMoves;
+  int get completedScrambleMoveCount {
+    final scramble = _scramble;
+    if (!smartCubeWorkflowActive || scramble == null) return 0;
+    return _phase.isAttemptInProgress
+        ? scramble.moves.length
+        : _scramblePreparation?.completedMoves ?? 0;
+  }
 
-  int get partialScrambleMoveTurnCount => _scrambleProgress.partialTurns;
+  int get partialScrambleMoveTurnCount => _phase == PracticePhase.scrambling
+      ? _scramblePreparation?.partialTurns ?? 0
+      : 0;
 
   List<CubeMove> get scrambleRecoveryMoves {
-    if (_phase != PracticePhase.scrambling || !guidanceIsCorrection) {
-      return const [];
-    }
-    return List.unmodifiable(_buildScrambleRecoveryMoves());
+    if (!guidanceIsCorrection) return const [];
+    return List.unmodifiable(_scramblePreparation!.recoveryMoves);
   }
 
-  ({int completedMoves, int partialTurns, bool isCorrection})
-  get _scrambleProgress {
-    final scramble = _scramble;
-    if (!smartCubeWorkflowActive || scramble == null) {
-      return (completedMoves: 0, partialTurns: 0, isCorrection: false);
-    }
-    if (_phase.isAttemptInProgress) {
-      return (
-        completedMoves: scramble.moves.length,
-        partialTurns: 0,
-        isCorrection: false,
-      );
-    }
-
-    var preparationIndex = 0;
-    var completedMoves = 0;
-    for (final expected in scramble.moves) {
-      if (preparationIndex >= _preparationMoves.length) break;
-      final actual = _preparationMoves[preparationIndex];
-      if (actual == expected) {
-        preparationIndex++;
-        completedMoves++;
-        continue;
-      }
-
-      final isDirectionNeutralDoublePartial =
-          expected.turns == 2 &&
-          actual.face == expected.face &&
-          actual.turns != 2 &&
-          preparationIndex == _preparationMoves.length - 1;
-      if (isDirectionNeutralDoublePartial) {
-        return (
-          completedMoves: completedMoves,
-          partialTurns: 1,
-          isCorrection: false,
-        );
-      }
-
-      return (
-        completedMoves: completedMoves,
-        partialTurns: 0,
-        isCorrection: true,
-      );
-    }
-
-    return (
-      completedMoves: completedMoves,
-      partialTurns: 0,
-      isCorrection: preparationIndex < _preparationMoves.length,
-    );
-  }
-
-  bool get guidanceIsCorrection {
-    if (_phase != PracticePhase.scrambling) return false;
-    return _scrambleProgress.isCorrection;
-  }
+  bool get guidanceIsCorrection =>
+      _phase == PracticePhase.scrambling &&
+      (_scramblePreparation?.isCorrecting ?? false);
 
   bool get primaryActionEnabled {
     if (!hasScramble || _isPreparingScramble || _isResettingCubeState) {
@@ -759,7 +716,7 @@ final class PracticeController extends ChangeNotifier {
     } finally {
       _isResettingCubeState = false;
       if (smartCubeWorkflowActive) {
-        _preparationMoves.clear();
+        _scramblePreparation = null;
         _phase = !_hasAuthoritativeCubeState
             ? PracticePhase.awaitingCubeState
             : _cubeState.isSolved
@@ -828,10 +785,7 @@ final class PracticeController extends ChangeNotifier {
       PracticePhase.solving => _handleSolvingUpdate(update, previousFacelets),
       PracticePhase.awaitingCubeState ||
       PracticePhase.needsSolvedCube ||
-      PracticePhase.scrambling => _handlePreparationUpdate(
-        update,
-        previousFacelets,
-      ),
+      PracticePhase.scrambling => _handlePreparationUpdate(update),
       PracticePhase.manualReady => false,
     };
     if (!completedInternally) notifyListeners();
@@ -843,14 +797,13 @@ final class PracticeController extends ChangeNotifier {
       case SmartCubeStateEvent():
         if (_cubeState.facelets == scrambleTarget.facelets) return false;
         _cancelPreInspectionDelay();
-        _preparationMoves.clear();
+        _scramblePreparation = null;
         _phase = _cubeState.isSolved
             ? PracticePhase.scrambling
             : PracticePhase.needsSolvedCube;
       case SmartCubeMoveEvent(:final move):
         _cancelPreInspectionDelay();
-        _recordPreparationMove(move);
-        if (_cubeState.isSolved) _preparationMoves.clear();
+        _preparation.trackMove(move, _cubeState.facelets);
         _phase = PracticePhase.scrambling;
     }
     return false;
@@ -898,55 +851,38 @@ final class PracticeController extends ChangeNotifier {
     return _completeSmartCubeSolveIfSolved(update);
   }
 
-  bool _handlePreparationUpdate(
-    SmartCubeUpdate update,
-    String previousFacelets,
-  ) {
-    final scrambleTarget = _scrambleTarget!;
+  bool _handlePreparationUpdate(SmartCubeUpdate update) {
+    final facelets = _cubeState.facelets;
+    final targetFacelets = _scrambleTarget!.facelets;
     switch (update) {
       case SmartCubeMoveEvent(:final move):
         if (_phase == PracticePhase.scrambling) {
-          _recordPreparationMove(move);
-          if (_cubeState.facelets == scrambleTarget.facelets) {
+          _preparation.trackMove(move, facelets);
+          if (facelets == targetFacelets) {
+            _preparation.confirmTarget();
             _beginPreInspectionDelay();
             return true;
           }
         } else if (_phase == PracticePhase.needsSolvedCube &&
             _cubeState.isSolved) {
-          _preparationMoves.clear();
+          _scramblePreparation = null;
           _phase = PracticePhase.scrambling;
         }
       case SmartCubeStateEvent():
-        if (_cubeState.facelets == scrambleTarget.facelets) {
+        if (facelets == targetFacelets) {
+          _preparation.confirmTarget();
           _beginPreInspectionDelay();
           return true;
         }
-        switch (_phase) {
-          case PracticePhase.awaitingCubeState:
-            if (_cubeState.isSolved) {
-              _preparationMoves.clear();
-              _phase = PracticePhase.scrambling;
-            } else if (_preparationMoves.isNotEmpty &&
-                _cubeState.facelets == previousFacelets) {
-              _phase = PracticePhase.scrambling;
-            } else {
-              _preparationMoves.clear();
-              _phase = PracticePhase.needsSolvedCube;
-            }
-          case PracticePhase.needsSolvedCube:
-            if (_cubeState.isSolved) {
-              _preparationMoves.clear();
-              _phase = PracticePhase.scrambling;
-            }
-          case PracticePhase.scrambling:
-            if (_cubeState.isSolved) {
-              _preparationMoves.clear();
-            } else if (_cubeState.facelets != previousFacelets) {
-              _preparationMoves.clear();
-              _phase = PracticePhase.needsSolvedCube;
-            }
-          case _:
-            break;
+        // Moves before the reconnect snapshot may update the live view
+        // without updating preparation. Only the tracked path can be resumed.
+        if (facelets == _scramblePreparation?.currentFacelets) {
+          _phase = PracticePhase.scrambling;
+        } else {
+          _scramblePreparation = null;
+          _phase = _cubeState.isSolved
+              ? PracticePhase.scrambling
+              : PracticePhase.needsSolvedCube;
         }
     }
     return false;
@@ -979,13 +915,6 @@ final class PracticeController extends ChangeNotifier {
     final elapsed = receipt - _solveStartedAt!;
     if (elapsed <= Duration.zero || receipt > _monotonicClock.now) return null;
     return elapsed;
-  }
-
-  void _recordPreparationMove(CubeMove move) {
-    final reducedPreparation = _reduceMoves([..._preparationMoves, move]);
-    _preparationMoves
-      ..clear()
-      ..addAll(reducedPreparation);
   }
 
   void toggleTimer() {
@@ -1063,7 +992,7 @@ final class PracticeController extends ChangeNotifier {
     _clearAttemptTiming();
     if (attemptInputMode == PracticeInputMode.smartCube &&
         smartCubeWorkflowActive) {
-      _preparationMoves.clear();
+      _scramblePreparation = null;
       _phase = !_hasAuthoritativeCubeState
           ? PracticePhase.awaitingCubeState
           : _cubeState.isSolved
@@ -1275,7 +1204,7 @@ final class PracticeController extends ChangeNotifier {
     _ticker?.cancel();
     _ticker = null;
     _clock.reset();
-    _preparationMoves.clear();
+    _scramblePreparation = null;
     _currentMoves.clear();
     _clearAttemptTiming();
     _pendingSolveReview = null;
@@ -1286,7 +1215,7 @@ final class PracticeController extends ChangeNotifier {
     _scrambleTarget = null;
     _isPreparingScramble = true;
     _scramblePreparationError = null;
-    _preparationMoves.clear();
+    _scramblePreparation = null;
     _currentMoves.clear();
     _clock.reset();
     _clearAttemptTiming();
@@ -1346,44 +1275,8 @@ final class PracticeController extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
-  List<CubeMove> _buildScrambleGuidance() {
-    final scramble = _scramble;
-    if (scramble == null) return const [];
-    final progress = _scrambleProgress;
-    if (progress.isCorrection) {
-      return [
-        ..._buildScrambleRecoveryMoves(completedMoves: progress.completedMoves),
-        ...scramble.moves.skip(progress.completedMoves),
-      ];
-    }
-    return _reduceMoves([
-      ..._preparationMoves.reversed.map((move) => move.inverse),
-      ...scramble.moves,
-    ]);
-  }
-
-  List<CubeMove> _buildScrambleRecoveryMoves({int? completedMoves}) {
-    final scramble = _scramble;
-    if (scramble == null) return const [];
-    final completed = completedMoves ?? _scrambleProgress.completedMoves;
-    return _reduceMoves([
-      ..._preparationMoves.reversed.map((move) => move.inverse),
-      ...scramble.moves.take(completed),
-    ]);
-  }
-
-  static List<CubeMove> _reduceMoves(Iterable<CubeMove> moves) {
-    final reduced = <CubeMove>[];
-    for (final move in moves) {
-      if (reduced.isEmpty || reduced.last.face != move.face) {
-        reduced.add(move);
-        continue;
-      }
-      final turns = (reduced.removeLast().turns + move.turns) % 4;
-      if (turns != 0) reduced.add(CubeMove(move.face, turns: turns));
-    }
-    return reduced;
-  }
+  ScrambleGuidance get _preparation =>
+      _scramblePreparation ??= ScrambleGuidance(_scramble!);
 
   void _recordSmartCubeUpdate(SmartCubeUpdate update) {
     switch (update) {
