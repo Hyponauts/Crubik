@@ -31,6 +31,7 @@ void main() {
     ('timeout', const Size(390, 844)),
     ('late report before timeout callback', const Size(390, 844)),
     ('stop scan', const Size(1200, 800)),
+    ('use demo', const Size(1200, 800)),
     ('abort', const Size(390, 844)),
     ('manual disconnect', const Size(390, 844)),
     ('switch device', const Size(390, 844)),
@@ -136,6 +137,31 @@ void main() {
       gateway.addDevice(_supportedMoyu32);
       await tester.pumpAndSettle();
       expect(connection.status, CubeConnectionStatus.scanning);
+
+      if (scenario == 'use demo') {
+        await tester.tap(find.byKey(const Key('connect-cube-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('use-demo-cube-dialog')));
+        await tester.pumpAndSettle();
+
+        expect(practice.inputMode, PracticeInputMode.demo);
+        expect(practice.isRecoveringCube, isFalse);
+        expect(connection.status, CubeConnectionStatus.disconnected);
+        final solve = practice.solves.single;
+        expect(solve.outcome, SolveOutcome.unknown);
+        expect(solve.timingIssues, {SolveTimingIssue.cubeConnectionLost});
+        expect(solve.elapsed, elapsedAtLoss);
+        expect(solve.isAverageEligible, isFalse);
+        final recording = await repository.loadRecording(solve.id);
+        expect(
+          recording!.events.whereType<RecordedDataGap>().single.reason,
+          RecordingGapReason.connectionDiscontinuity,
+        );
+        await tester.pump(PracticeController.cubeReconnectWindow);
+        expect(gateway.startScanCount, 1);
+        expect((await repository.load()).single.id, solve.id);
+        return;
+      }
 
       if (scenario == 'timeout') {
         // Let the first scan expire and allow the retry loop to start another.

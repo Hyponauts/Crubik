@@ -39,6 +39,9 @@ final class PracticeInputCoordinator {
   bool _disposed = false;
 
   Future<void> useDemoCube() async {
+    // Stopping a reconnect scan can leave the link already disconnected, so
+    // explicitly save the interrupted attempt before changing input modes.
+    if (_practice.isRecoveringCube) _practice.endCubeRecovery();
     await _connection.stopScan();
     if (_connection.status != CubeConnectionStatus.disconnected ||
         _connection.connectedCube != null) {

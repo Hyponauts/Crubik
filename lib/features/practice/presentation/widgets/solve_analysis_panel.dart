@@ -409,7 +409,12 @@ class _AverageSolves extends StatelessWidget {
       for (final solve in window.solves)
         if (!solve.method.matches(anchorMethod)) solve.id,
     };
-    final timeWidth = MediaQuery.textScalerOf(context).scale(56);
+    final scaler = MediaQuery.textScalerOf(context);
+    final timeWidth = scaler.scale(56);
+    final statusWidth = scaler.scale(52);
+    final methodWidth = differentMethodIds.isEmpty ? 0.0 : 20.0;
+    const gap = SizedBox(width: 6);
+    const arrowSize = 16.0;
     final positionWidth = HistoryPosition.widthFor(
       context,
       sessionSolves.length,
@@ -434,82 +439,133 @@ class _AverageSolves extends StatelessWidget {
         final statusColor = isBest
             ? CrubikColors.primaryAccent
             : CrubikColors.danger;
-        final time = formatSolveResult(solve);
+        final style = Theme.of(context).textTheme.labelSmall;
+        final date = Text(
+          formatSolveDateTime(solve.createdAt, includeYear: false),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+        final statusLabel = status == null
+            ? null
+            : SizedBox(
+                width: statusWidth,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    status,
+                    style: style?.copyWith(
+                      color: statusColor,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              );
+        final leading = [
+          if (methodWidth > 0)
+            SizedBox(
+              width: methodWidth,
+              child: differentMethod
+                  ? Tooltip(
+                      message:
+                          'Different method or step order: ${solve.method.displayName}.',
+                      child: Icon(
+                        Icons.alt_route_rounded,
+                        key: Key('average-different-method-${solve.id}'),
+                        size: 15,
+                        color: CrubikColors.secondaryAccent,
+                      ),
+                    )
+                  : null,
+            ),
+          HistoryPosition(position: position, width: positionWidth),
+        ];
+        final timing = SizedBox(
+          width: timeWidth,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              formatSolveResult(solve),
+              style: const TextStyle(
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        );
+        final telemetry = SolveEvidenceIcon.telemetry(
+          key: Key('average-telemetry-${solve.id}'),
+          eligible: solve.canContributeStepData(analysisForCached(solve.id)),
+        );
+        const arrow = Icon(Icons.arrow_forward, size: arrowSize);
+
         return InkWell(
           key: Key('average-member-${solve.id}'),
           onTap: () => onOpenSolve(solve.id),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
             color: status == null ? null : statusColor.withValues(alpha: 0.12),
-            child: Row(
-              children: [
-                if (differentMethodIds.isNotEmpty)
-                  SizedBox(
-                    width: 20,
-                    child: differentMethod
-                        ? Tooltip(
-                            message:
-                                'Different method or step order: ${solve.method.displayName}.',
-                            child: Icon(
-                              Icons.alt_route_rounded,
-                              key: Key('average-different-method-${solve.id}'),
-                              size: 15,
-                              color: CrubikColors.secondaryAccent,
-                            ),
-                          )
-                        : null,
-                  ),
-                HistoryPosition(position: position, width: positionWidth),
-                HistoryPosition.dateGap,
-                Expanded(
-                  child: Text(
-                    formatSolveDateTime(solve.createdAt, includeYear: false),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                if (status != null) ...[
-                  SizedBox(
-                    width: MediaQuery.textScalerOf(context).scale(52),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        status,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: statusColor,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // Choose the same layout for trimmed and retained rows.
+                final singleLineWidth =
+                    methodWidth +
+                    positionWidth +
+                    HistoryPosition.dateGap.width! +
+                    scaler.scale(80) +
+                    statusWidth +
+                    timeWidth +
+                    3 * gap.width! +
+                    15 +
+                    arrowSize;
+                if (constraints.maxWidth >= singleLineWidth) {
+                  return Row(
+                    children: [
+                      ...leading,
+                      HistoryPosition.dateGap,
+                      Expanded(child: date),
+                      gap,
+                      if (statusLabel != null) ...[statusLabel, gap],
+                      telemetry,
+                      timing,
+                      gap,
+                      arrow,
+                    ],
+                  );
+                }
+
+                return Column(
+                  children: [
+                    Row(
+                      children: [
+                        ...leading,
+                        gap,
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              telemetry,
+                              Flexible(child: timing),
+                              gap,
+                              arrow,
+                            ],
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                SolveEvidenceIcon.telemetry(
-                  key: Key('average-telemetry-${solve.id}'),
-                  eligible: solve.canContributeStepData(
-                    analysisForCached(solve.id),
-                  ),
-                ),
-                SizedBox(
-                  width: timeWidth,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      time,
-                      style: const TextStyle(
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        SizedBox(width: methodWidth),
+                        Expanded(child: date),
+                        if (statusLabel != null) ...[gap, statusLabel],
+                      ],
                     ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                const Icon(Icons.arrow_forward, size: 16),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         );

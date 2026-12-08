@@ -245,11 +245,28 @@ void main() {
           solves[0].createdAt,
           includeYear: false,
         );
-        expect(
-          dateX(member, memberDate) -
-              tester.getRect(inside(member, '#1012')).right,
-          12,
-        );
+        final memberPosition = tester.getRect(inside(member, '#1012'));
+        final memberDateX = dateX(member, memberDate);
+        if (size.width == 320) {
+          expect(
+            tester.getRect(inside(member, memberDate)).top,
+            greaterThan(memberPosition.bottom),
+          );
+          final nextMember = find.byKey(
+            const Key('average-member-average-solve-1011'),
+          );
+          await tester.ensureVisible(nextMember);
+          await tester.pumpAndSettle();
+          expect(
+            dateX(
+              nextMember,
+              formatSolveDateTime(solves[1].createdAt, includeYear: false),
+            ),
+            memberDateX,
+          );
+        } else {
+          expect(memberDateX - memberPosition.right, 12);
+        }
         expect(tester.takeException(), isNull);
       },
     );
@@ -1374,13 +1391,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final size in [const Size(320, 568), const Size(1200, 800)]) {
+  for (final (size, textScale) in [
+    (const Size(320, 568), 1.0),
+    (const Size(320, 650), 1.5),
+    (const Size(1200, 800), 1.0),
+  ]) {
     testWidgets(
-      'Ao members flag method differences independently of trim at $size',
+      'Ao members flag method differences and fit at $size and ${textScale}x',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final anchorMethod = SolveMethodConfig(
           preset: SolveMethodPreset.custom,
           customStages: [SolveStageKind.cross, SolveStageKind.f2lPair1],
@@ -1444,6 +1467,7 @@ void main() {
         final best = find.byKey(const Key('average-member-average-solve-1'));
         await tester.ensureVisible(best);
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
         expect(methodIcon(1), findsOneWidget);
         expect(inside(best, 'BEST OUT'), findsOneWidget);
         expect(
@@ -1461,17 +1485,54 @@ void main() {
           tester.getCenter(telemetryIcon(2)).dx,
         );
         expect(tester.getSize(best).height, tester.getSize(member).height);
-        expect(
-          tester.getCenter(inside(best, 'BEST OUT')).dx,
-          lessThan(tester.getCenter(telemetryIcon(1)).dx),
-        );
+        final bestStatus = tester.getCenter(inside(best, 'BEST OUT'));
+        final bestEvidence = tester.getCenter(telemetryIcon(1));
+        if (size.width == 320) {
+          expect(bestStatus.dy, greaterThan(bestEvidence.dy));
+        } else {
+          expect(bestStatus.dx, lessThan(bestEvidence.dx));
+        }
 
-        final infoTab = inside(detail, 'INFO');
-        await tester.ensureVisible(infoTab);
-        await tester.pumpAndSettle();
-        await tester.tap(infoTab.hitTestable());
-        await tester.pumpAndSettle();
-        expect(inside(detail, '2 SOLVES'), findsNWidgets(2));
+        for (final (index, time) in [(1, '1.00'), (5, '5.00')]) {
+          final trimmed = find.byKey(
+            Key('average-member-average-solve-$index'),
+          );
+          await tester.ensureVisible(trimmed);
+          await tester.pumpAndSettle();
+          final bounds = tester.getRect(trimmed);
+          final arrow = find.descendant(
+            of: trimmed,
+            matching: find.byIcon(Icons.arrow_forward),
+          );
+          final result = inside(trimmed, time);
+          expect(tester.getRect(arrow).right, lessThanOrEqualTo(bounds.right));
+          expect(
+            tester.getRect(result).right,
+            lessThan(tester.getRect(arrow).left),
+          );
+          expect(trimmed.hitTestable(), findsOneWidget);
+        }
+
+        if (textScale > 1) {
+          final worst = find.byKey(const Key('average-member-average-solve-5'));
+          final arrow = find.descendant(
+            of: worst,
+            matching: find.byIcon(Icons.arrow_forward),
+          );
+          await tester.tapAt(tester.getCenter(arrow));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('solve-row-average-solve-5')),
+            findsOneWidget,
+          );
+        } else {
+          final infoTab = inside(detail, 'INFO');
+          await tester.ensureVisible(infoTab);
+          await tester.pumpAndSettle();
+          await tester.tap(infoTab.hitTestable());
+          await tester.pumpAndSettle();
+          expect(inside(detail, '2 SOLVES'), findsNWidgets(2));
+        }
         expect(tester.takeException(), isNull);
       },
     );
