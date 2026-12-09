@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,6 +13,7 @@ import 'widgets/practice_brand.dart';
 import 'widgets/practice_connection.dart';
 import 'widgets/practice_panel.dart';
 import 'widgets/session_settings.dart';
+import 'widgets/solve_controls.dart';
 
 /// Coordinates practice/session navigation, input selection, and page chrome.
 class PracticePage extends StatefulWidget {
@@ -30,7 +33,55 @@ class PracticePage extends StatefulWidget {
 }
 
 class _PracticePageState extends State<PracticePage> {
+  static const _historySaveBannerDelay = Duration(milliseconds: 500);
+
   int _selectedIndex = 0;
+  Timer? _historySaveDelay;
+  bool _showHistorySaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.practiceController.addListener(_updateHistorySaveBanner);
+    _updateHistorySaveBanner();
+  }
+
+  @override
+  void didUpdateWidget(PracticePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.practiceController == widget.practiceController) return;
+
+    oldWidget.practiceController.removeListener(_updateHistorySaveBanner);
+    _resetHistorySaveBanner();
+    widget.practiceController.addListener(_updateHistorySaveBanner);
+    _updateHistorySaveBanner();
+  }
+
+  void _updateHistorySaveBanner() {
+    final practice = widget.practiceController;
+    if (!practice.hasPendingHistoryWrites ||
+        practice.persistenceError != null) {
+      _resetHistorySaveBanner();
+    } else if (_historySaveDelay == null && !_showHistorySaving) {
+      _historySaveDelay = Timer(_historySaveBannerDelay, () {
+        _historySaveDelay = null;
+        setState(() => _showHistorySaving = true);
+      });
+    }
+  }
+
+  void _resetHistorySaveBanner() {
+    _historySaveDelay?.cancel();
+    _historySaveDelay = null;
+    _showHistorySaving = false;
+  }
+
+  @override
+  void dispose() {
+    widget.practiceController.removeListener(_updateHistorySaveBanner);
+    _resetHistorySaveBanner();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -52,8 +103,11 @@ class _PracticePageState extends State<PracticePage> {
             return CallbackShortcuts(
               bindings: timerShortcutEnabled
                   ? {
-                      const SingleActivator(LogicalKeyboardKey.space):
-                          widget.practiceController.toggleTimer,
+                      const SingleActivator(LogicalKeyboardKey.space): () =>
+                          handlePracticeTimerAction(
+                            context,
+                            widget.practiceController,
+                          ),
                     }
                   : const {},
               child: Focus(
@@ -82,7 +136,7 @@ class _PracticePageState extends State<PracticePage> {
                   setState(() => _selectedIndex = index),
             ),
             const VerticalDivider(width: 1),
-            Expanded(child: _desktopContent()),
+            Expanded(child: _withHistoryStatus(_desktopContent())),
           ],
         ),
       ),
@@ -123,7 +177,10 @@ class _PracticePageState extends State<PracticePage> {
                 ),
               ],
             ),
-      body: _mobileContent(focusMode: focusMode),
+      body: _withHistoryStatus(
+        _mobileContent(focusMode: focusMode),
+        insetTop: focusMode,
+      ),
       bottomNavigationBar: focusMode
           ? null
           : BottomNavigationBar(
@@ -192,7 +249,79 @@ class _PracticePageState extends State<PracticePage> {
       onUseDemoCube: widget.inputCoordinator.useDemoCube,
       onExitDemo: widget.inputCoordinator.exitDemo,
       onConnect: widget.inputCoordinator.connect,
+      onStopDiscovery: widget.inputCoordinator.stopDiscovery,
       onResetCubeState: widget.inputCoordinator.resetCubeStateToSolved,
+    );
+  }
+
+  Widget _withHistoryStatus(Widget content, {bool insetTop = false}) {
+    final practice = widget.practiceController;
+    final failed = practice.persistenceError != null;
+    final saving = practice.hasPendingHistoryWrites && _showHistorySaving;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        content,
+        if (failed || saving)
+          SafeArea(
+            top: insetTop,
+            bottom: false,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                child: _HistorySaveNotice(
+                  failed: failed,
+                  onRetry: practice.flushPersistence,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _HistorySaveNotice extends StatelessWidget {
+  const _HistorySaveNotice({required this.failed, required this.onRetry});
+
+  final bool failed;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = failed
+        ? Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'History changes not saved. Keep Crubik open and retry.',
+                ),
+              ),
+              TextButton(onPressed: onRetry, child: const Text('RETRY')),
+            ],
+          )
+        : const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Text('Saving history…'),
+          );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: Semantics(
+        liveRegion: failed,
+        child: IgnorePointer(
+          ignoring: !failed,
+          child: Material(
+            color: CrubikColors.elevated,
+            elevation: 4,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: message,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

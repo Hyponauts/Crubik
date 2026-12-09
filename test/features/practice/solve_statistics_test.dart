@@ -53,6 +53,35 @@ void main() {
     },
   );
 
+  test('a resumed solve keeps its time but not incomplete move metrics', () {
+    final disconnected = SolveRecord(
+      id: 'disconnect',
+      scramble: 'R U',
+      elapsed: const Duration(seconds: 12),
+      moveCount: 6,
+      isMoveCountReliable: false,
+      createdAt: DateTime.utc(2026),
+      inputSource: SolveInputSource.smartCube,
+    );
+    final complete = _solve('complete', seconds: 4, turns: 8);
+    final metrics = SolveStatistics.averageMetrics(
+      includedSolves: [disconnected, complete],
+      sameMethodSolves: [disconnected, complete],
+      analysesById: const {},
+    );
+
+    expect(disconnected.isAverageEligible, isTrue);
+    expect(disconnected.toJson()['elapsed_ms'], 12000);
+    expect(
+      SolveRecord.fromJson(disconnected.toJson()).isMoveCountReliable,
+      isFalse,
+    );
+    expect(disconnected.measuredTurnCountFor(null), isNull);
+    expect(disconnected.turnsPerSecond, isNull);
+    expect(metrics.turns, 8);
+    expect(metrics.turnsPerSecond, 2);
+  });
+
   test('stage means exclude missing durations instead of inventing zero', () {
     final complete = _analysis(
       recognition: const Duration(seconds: 1),

@@ -13,6 +13,7 @@ Future<void> showPracticeConnectionDialog(
   required Future<void> Function() onUseDemoCube,
   required VoidCallback onExitDemo,
   required Future<void> Function(CubeDeviceCandidate) onConnect,
+  required Future<void> Function() onStopDiscovery,
   required Future<void> Function() onResetCubeState,
 }) {
   return showDialog<void>(
@@ -23,6 +24,7 @@ Future<void> showPracticeConnectionDialog(
       onUseDemoCube: onUseDemoCube,
       onExitDemo: onExitDemo,
       onConnect: onConnect,
+      onStopDiscovery: onStopDiscovery,
       onResetCubeState: onResetCubeState,
     ),
   );
@@ -81,6 +83,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
     required this.onUseDemoCube,
     required this.onExitDemo,
     required this.onConnect,
+    required this.onStopDiscovery,
     required this.onResetCubeState,
   });
 
@@ -89,6 +92,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
   final Future<void> Function() onUseDemoCube;
   final VoidCallback onExitDemo;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
+  final Future<void> Function() onStopDiscovery;
   final Future<void> Function() onResetCubeState;
 
   @override
@@ -132,6 +136,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
                         scanning: scanning,
                         onUseDemoCube: onUseDemoCube,
                         onConnect: onConnect,
+                        onStopDiscovery: onStopDiscovery,
                       ),
                     ),
                 ],
@@ -197,12 +202,14 @@ class _DisconnectedCubeContent extends StatelessWidget {
     required this.scanning,
     required this.onUseDemoCube,
     required this.onConnect,
+    required this.onStopDiscovery,
   });
 
   final CubeConnectionController connection;
   final bool scanning;
   final Future<void> Function() onUseDemoCube;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
+  final Future<void> Function() onStopDiscovery;
 
   @override
   Widget build(BuildContext context) {
@@ -212,6 +219,7 @@ class _DisconnectedCubeContent extends StatelessWidget {
         _DiscoveryControls(
           connection: connection,
           scanning: scanning,
+          onStopDiscovery: onStopDiscovery,
           onUseDemoCube: onUseDemoCube,
         ),
         if (scanning) ...[
@@ -247,11 +255,13 @@ class _DiscoveryControls extends StatelessWidget {
   const _DiscoveryControls({
     required this.connection,
     required this.scanning,
+    required this.onStopDiscovery,
     required this.onUseDemoCube,
   });
 
   final CubeConnectionController connection;
   final bool scanning;
+  final Future<void> Function() onStopDiscovery;
   final Future<void> Function() onUseDemoCube;
 
   @override
@@ -260,7 +270,7 @@ class _DiscoveryControls extends StatelessWidget {
       children: [
         Expanded(
           child: FilledButton.icon(
-            onPressed: scanning ? connection.stopScan : connection.startScan,
+            onPressed: scanning ? onStopDiscovery : connection.startScan,
             icon: Icon(scanning ? Icons.stop : Icons.bluetooth_searching),
             label: Text(scanning ? 'Stop scan' : 'Scan nearby'),
           ),

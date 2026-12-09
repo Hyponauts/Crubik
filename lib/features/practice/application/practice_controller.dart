@@ -96,6 +96,7 @@ final class MonotonicSolveClock implements SolveClock {
 final class PracticeController extends ChangeNotifier {
   static const defaultPreInspectionDelay = Duration(seconds: 3);
   static const defaultInspectionDuration = Duration(seconds: 15);
+  static const cubeReconnectWindow = Duration(minutes: 2);
 
   PracticeController({
     required FutureOr<CubeScramble> Function() nextScramble,
@@ -135,6 +136,9 @@ final class PracticeController extends ChangeNotifier {
     _history = SolveHistory(
       repository: repository ?? MemorySolveHistoryRepository(),
       now: _now,
+      onPersistenceChanged: () {
+        if (!_disposed) notifyListeners();
+      },
     );
     _sessionStore = sessionStore ?? MemoryPracticeSessionStore();
     final defaultSession = PracticeSession.defaultSession();
@@ -172,6 +176,8 @@ final class PracticeController extends ChangeNotifier {
   PracticePhase _phase = PracticePhase.manualReady;
   PracticeInputMode _inputMode = PracticeInputMode.unselected;
   Timer? _ticker;
+  Timer? _cubeReconnectTimer;
+  Duration? _cubeLinkLostAt;
   bool _hasAuthoritativeCubeState = false;
   PracticeInputMode? _attemptInputMode;
   Duration? _preInspectionDeadline;
@@ -179,7 +185,9 @@ final class PracticeController extends ChangeNotifier {
   Duration? _inspectionDeadline;
   Duration? _inspectionElapsed;
   Duration? _solveStartedAt;
-  bool _isTimingReliable = true;
+  bool _canBoundFromInspectionDeadline = false;
+  Object? _activeSolveToken;
+  final Set<SolveTimingIssue> _timingIssues = {};
   SolveStartTrigger? _startTrigger;
   CubeMove? _lastAppliedMove;
   int _cubeMoveRevision = 0;
@@ -214,30 +222,29 @@ final class PracticeController extends ChangeNotifier {
     SolveAverageRecord average,
   ) async {
     final window = _history.windowFor(average);
-    if (window == null ||
-        window.record.status != SolveAverageStatus.completed) {
-      return null;
-    }
-    final anchor = _history.records.firstWhere(
-      (solve) => solve.id == average.endSolveId,
-    );
+    if (window == null) return null;
+    final anchorMethod = window.anchor.method;
     final sameMethodSolves = window.includedSolves
-        .where(
-          (solve) =>
-              solve.method.preset == anchor.method.preset &&
-              listEquals(solve.method.stages, anchor.method.stages),
-        )
+        .where((solve) => solve.method.matches(anchorMethod))
         .toList();
     final analyses = await _analysesFor(window.includedSolves);
     final analysesById = {
       for (var index = 0; index < window.includedSolves.length; index++)
         window.includedSolves[index].id: analyses[index],
     };
+    final telemetryContributors = {
+      for (final solve in sameMethodSolves)
+        if (analysesById[solve.id] case final analysis?
+            when solve.canContributeStepData(analysis))
+          solve.id: analysis,
+    };
     return SolveAverageDetails(
+      finishedSolveCount: window.includedSolves.length,
       eligibleSolveCount: sameMethodSolves.length,
+      telemetryContributorIds: telemetryContributors.keys.toSet(),
       stages: SolveStatistics.averageStages(
-        sameMethodSolves.map((solve) => analysesById[solve.id]),
-        order: anchor.method.stages,
+        telemetryContributors.values,
+        order: anchorMethod.stages,
       ),
       metrics: SolveStatistics.averageMetrics(
         includedSolves: window.includedSolves,
@@ -250,6 +257,12 @@ final class PracticeController extends ChangeNotifier {
   List<SolveRecord> get solves => List.unmodifiable(
     _history.records.where((solve) => solve.sessionId == _selectedSessionId),
   );
+  SolveRecord? get lastEligibleSolve => _history.records
+      .where(
+        (solve) =>
+            solve.sessionId == _selectedSessionId && solve.isAverageEligible,
+      )
+      .firstOrNull;
   List<PracticeSession> get sessions => List.unmodifiable(_sessions);
   PracticeSession get selectedSession =>
       _sessions.firstWhere((session) => session.id == _selectedSessionId);
@@ -257,6 +270,8 @@ final class PracticeController extends ChangeNotifier {
   PracticeInputMode get inputMode => _inputMode;
   Duration get elapsed => _clock.elapsed;
   bool get attemptInProgress => _phase.isAttemptInProgress;
+  Object? get activeSolveToken =>
+      _phase == PracticePhase.solving ? _activeSolveToken : null;
   bool get isResettingCubeState => _isResettingCubeState;
   bool get canChangeScramble =>
       hasScramble &&
@@ -265,11 +280,13 @@ final class PracticeController extends ChangeNotifier {
       !attemptInProgress &&
       !_isResettingCubeState;
   bool get smartCubeWorkflowActive => _inputMode == PracticeInputMode.smartCube;
+  bool get isRecoveringCube => _cubeLinkLostAt != null;
   CubeMove? get lastAppliedMove => _lastAppliedMove;
   int get cubeMoveRevision => _cubeMoveRevision;
   SolveRecord? get pendingSolveReview => _pendingSolveReview;
   Listenable get clockTicks => _clockTicks;
   Object? get persistenceError => _history.persistenceError;
+  bool get hasPendingHistoryWrites => _history.hasPendingWrites;
   int get historyRevision => _history.revision;
 
   Duration get preInspectionRemaining {
@@ -336,13 +353,8 @@ final class PracticeController extends ChangeNotifier {
   bool get hasSolves => solves.isNotEmpty;
 
   Duration? get lastTime {
-    final solve = solves.firstOrNull;
-    if (solve == null ||
-        solve.outcome != SolveOutcome.completed ||
-        !solve.isTimingReliable) {
-      return null;
-    }
-    return solve.elapsed;
+    final solve = lastEligibleSolve;
+    return solve != null && solve.hasVerifiedTime ? solve.elapsed : null;
   }
 
   Duration? get bestTime => _bestTime(solves);
@@ -378,6 +390,9 @@ final class PracticeController extends ChangeNotifier {
 
   SolveAnalysis? analysisForCached(String solveId) => _analyses[solveId];
 
+  Future<SolveRecording?> recordingFor(SolveRecord solve) =>
+      _history.loadRecording(solve.id);
+
   Future<SolveAnalysis?> analysisFor(SolveRecord solve) {
     final cached = _analyses[solve.id];
     if (cached != null && !cached.isOutdated) return Future.value(cached);
@@ -399,19 +414,17 @@ final class PracticeController extends ChangeNotifier {
   }) async {
     assert(maximumSolveCount > 0);
     final recentSolves = _history.records
-        .where((solve) => solve.sessionId == sessionId)
+        .where(
+          (solve) => solve.sessionId == sessionId && solve.isAverageEligible,
+        )
         .take(maximumSolveCount)
         .toList();
     final included = maximumSolveCount == SolveAverageKind.ao100.windowSize
         ? SolveAverageWindow.comparisonSolves(recentSolves)
-        : recentSolves;
+        : recentSolves.where((solve) => solve.hasVerifiedTime);
     final comparable = method == null
         ? included
-        : included.where(
-            (solve) =>
-                solve.method.preset == method.preset &&
-                listEquals(solve.method.stages, method.stages),
-          );
+        : included.where((solve) => solve.method.matches(method));
     final analyses = await _analysesFor(comparable.toList());
 
     return Map.unmodifiable({
@@ -609,30 +622,62 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void markSmartCubeDisconnected() {
+  void markSmartCubeDisconnected({bool allowRecovery = true}) {
     if (!smartCubeWorkflowActive) return;
-    if (_phase == PracticePhase.solving) {
-      _recordingBuilder.recordGap(
-        RecordingGapReason.connectionDiscontinuity,
-        _monotonicClock.now,
-      );
-    } else if (_phase == PracticePhase.inspectionDelay ||
-        _phase == PracticePhase.inspection) {
-      _recordingBuilder.queueGap(
-        RecordingGapReason.connectionDiscontinuity,
-        _monotonicClock.now,
-      );
-    }
+    _canBoundFromInspectionDeadline = false;
     _recordingBuilder.clearPose();
     _hasAuthoritativeCubeState = false;
-    if (!attemptInProgress) {
+    if (_phase == PracticePhase.solving) {
+      if (!isRecoveringCube) {
+        final lostAt = _monotonicClock.now;
+        _cubeLinkLostAt = lostAt;
+        _recordingBuilder.recordGap(
+          RecordingGapReason.connectionDiscontinuity,
+          lostAt,
+        );
+      }
+      if (!allowRecovery) {
+        endCubeRecovery();
+        return;
+      }
+      _cubeReconnectTimer ??= Timer(
+        cubeReconnectWindow,
+        () =>
+            _interruptDisconnectedSolve(SolveTimingIssue.cubeReconnectTimedOut),
+      );
+    } else if (attemptInProgress) {
+      abortAttempt();
+      return;
+    } else {
       _phase = PracticePhase.awaitingCubeState;
     }
     notifyListeners();
   }
 
+  /// Stops waiting for the original cube without treating the attempt as DNF.
+  void endCubeRecovery() =>
+      _interruptDisconnectedSolve(SolveTimingIssue.cubeConnectionLost);
+
+  void _interruptDisconnectedSolve(SolveTimingIssue reason) {
+    final lostAt = _cubeLinkLostAt;
+    if (lostAt == null) return;
+    _timingIssues.add(reason);
+    _completeSolve(
+      inputSource: SolveInputSource.smartCube,
+      completedAtHostTimestamp: lostAt,
+      outcome: SolveOutcome.unknown,
+    );
+  }
+
+  void _clearCubeRecovery() {
+    _cubeReconnectTimer?.cancel();
+    _cubeReconnectTimer = null;
+    _cubeLinkLostAt = null;
+  }
+
   void handleSmartCubeEvent(SmartCubeEvent event) {
     if (!smartCubeWorkflowActive) return;
+    if (isRecoveringCube && event is! SmartCubeUpdate) return;
     switch (event) {
       case SmartCubeUpdate():
         _processSmartCubeUpdate(event);
@@ -641,14 +686,15 @@ final class PracticeController extends ChangeNotifier {
       case SmartCubeCapabilitiesEvent(:final capabilities):
         _recordingBuilder.configureSource(capabilities: capabilities);
       case SmartCubeDataGapEvent():
+        _canBoundFromInspectionDeadline = false;
         if (_phase == PracticePhase.solving) {
           _recordingBuilder.recordSmartCubeGap(event);
           if (event.reason == SmartCubeDataGapReason.recoveryTimeout) {
-            _isTimingReliable = false;
+            _timingIssues.add(SolveTimingIssue.recoveryTimedOut);
             _completeSolve(
               inputSource: SolveInputSource.smartCube,
               completedAtHostTimestamp: event.hostTimestamp,
-              outcome: SolveOutcome.dnf,
+              outcome: SolveOutcome.unknown,
             );
           }
         } else if (_phase == PracticePhase.inspectionDelay ||
@@ -698,6 +744,25 @@ final class PracticeController extends ChangeNotifier {
   }
 
   void _processSmartCubeUpdate(SmartCubeUpdate update) {
+    if (_cubeLinkLostAt case final lostAt?) {
+      // A new connection can deliver events before its initial facelets.
+      // Never apply those moves to the pre-disconnect state.
+      if (update is! SmartCubeStateEvent) return;
+      if (_monotonicClock.now >= lostAt + cubeReconnectWindow) {
+        _interruptDisconnectedSolve(SolveTimingIssue.cubeReconnectTimedOut);
+      } else if (!update.state.isSolved &&
+          update.state.facelets != _cubeState.facelets) {
+        _cubeState = update.state.copy();
+        _hasAuthoritativeCubeState = true;
+        _interruptDisconnectedSolve(
+          SolveTimingIssue.cubeStateChangedWhileDisconnected,
+        );
+        return;
+      } else {
+        _clearCubeRecovery();
+      }
+    }
+
     final previousFacelets = _cubeState.facelets;
     switch (update) {
       case SmartCubeMoveEvent(:final move):
@@ -754,7 +819,7 @@ final class PracticeController extends ChangeNotifier {
     }
     if (update
         case SmartCubeStateEvent() || SmartCubeMoveEvent(recovered: true)) {
-      _isTimingReliable = false;
+      _timingIssues.add(SolveTimingIssue.startNotObserved);
     }
     _startSolvingFromInspection(update.hostTimestamp);
     if (update is SmartCubeStateEvent) {
@@ -768,6 +833,9 @@ final class PracticeController extends ChangeNotifier {
   }
 
   bool _handleSolvingUpdate(SmartCubeUpdate update, String previousFacelets) {
+    if (update.hostTimestamp < _solveStartedAt!) {
+      _canBoundFromInspectionDeadline = false;
+    }
     if (update case SmartCubeMoveEvent(:final move)) {
       _currentMoves.add(move);
     }
@@ -824,15 +892,29 @@ final class PracticeController extends ChangeNotifier {
     if (!_cubeState.isSolved) return false;
     if (update
         case SmartCubeStateEvent() || SmartCubeMoveEvent(recovered: true)) {
-      _isTimingReliable = false;
+      _timingIssues.add(SolveTimingIssue.finishNotObserved);
     }
     _completeSolve(
       inputSource: update is SmartCubeMoveEvent
           ? SolveInputSource.smartCube
           : SolveInputSource.smartCubeState,
       completedAtHostTimestamp: update.hostTimestamp,
+      elapsedUpperBound: _trySolveTimeUpperBound(update),
     );
     return true;
+  }
+
+  Duration? _trySolveTimeUpperBound(SmartCubeUpdate finish) {
+    // A first-move receipt is not a lower bound on the physical start. Only
+    // use the deadline when the timer itself started the attempt without any
+    // known discontinuity. The solved state's receipt bounds the finish.
+    if (!_canBoundFromInspectionDeadline || finish is! SmartCubeStateEvent) {
+      return null;
+    }
+    final receipt = finish.hostTimestamp;
+    final elapsed = receipt - _solveStartedAt!;
+    if (elapsed <= Duration.zero || receipt > _monotonicClock.now) return null;
+    return elapsed;
   }
 
   void toggleTimer() {
@@ -880,6 +962,26 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Confirms an abort only for the solve that opened the prompt. Live input
+  /// may have completed that solve or already started another one.
+  void abortSolve(Object token, {required bool saveAsDnf}) {
+    if (_disposed || !identical(activeSolveToken, token)) return;
+    if (!saveAsDnf) {
+      abortAttempt();
+      return;
+    }
+
+    _completeSolve(
+      inputSource: _attemptInputMode == PracticeInputMode.smartCube
+          ? SolveInputSource.smartCube
+          : _currentMoves.isEmpty
+          ? SolveInputSource.manual
+          : SolveInputSource.manualMoves,
+      completedAtHostTimestamp: _monotonicClock.now,
+      outcome: SolveOutcome.dnf,
+    );
+  }
+
   void abortAttempt() {
     if (!attemptInProgress) return;
     final attemptInputMode = _attemptInputMode;
@@ -907,10 +1009,11 @@ final class PracticeController extends ChangeNotifier {
     required SolveInputSource inputSource,
     required Duration completedAtHostTimestamp,
     SolveOutcome outcome = SolveOutcome.completed,
+    Duration? elapsedUpperBound,
   }) {
     if (_phase != PracticePhase.solving) return;
     if (completedAtHostTimestamp < _solveStartedAt!) {
-      _isTimingReliable = false;
+      _timingIssues.add(SolveTimingIssue.finishBeforeStart);
     }
     _clock.stopAt(completedAtHostTimestamp);
     _ticker?.cancel();
@@ -918,22 +1021,29 @@ final class PracticeController extends ChangeNotifier {
 
     final createdAt = _now();
     final session = _attemptSession ?? selectedSession;
+    final recording = _recordingBuilder.finish();
     var solve = SolveRecord(
       id: createdAt.microsecondsSinceEpoch.toString(),
       scramble: _scramble!.toString(),
       elapsed: _clock.elapsed,
+      elapsedUpperBound: elapsedUpperBound,
       moveCount: CountableSolve.fromMoves(_currentMoves).moves.length,
+      isMoveCountReliable:
+          !(recording?.events.whereType<RecordedDataGap>().any(
+                (gap) => gap.reason.interruptsMoveSequence,
+              ) ??
+              false),
       createdAt: createdAt,
       inputSource: inputSource,
       inspectionElapsed: _inspectionElapsed,
       startTrigger: _startTrigger,
-      isTimingReliable: _isTimingReliable,
+      timingIssues: _timingIssues,
+      hasRecording: recording != null,
       outcome: outcome,
       sessionId: session.id,
       sessionName: session.name,
       method: session.method,
     );
-    final recording = _recordingBuilder.finish();
     final analysis = recording == null
         ? null
         : _analyzer.analyze(
@@ -943,7 +1053,9 @@ final class PracticeController extends ChangeNotifier {
           );
     if (analysis != null) {
       _analyses[solve.id] = analysis;
-      if (analysis.isComplete) solve = solve.withMoveCount(analysis.moveCount);
+      if (analysis.isComplete) {
+        solve = solve.copyWith(moveCount: analysis.moveCount);
+      }
     }
     _history.add(solve, recording: recording, analysis: analysis);
     _pendingSolveReview = solve;
@@ -1004,6 +1116,8 @@ final class PracticeController extends ChangeNotifier {
     _clearAttemptTiming();
     _attemptInputMode = _inputMode;
     _attemptSession = selectedSession;
+    _canBoundFromInspectionDeadline =
+        smartCubeWorkflowActive && _hasAuthoritativeCubeState;
     final startedAt = _monotonicClock.now;
     if (preInspectionDelay == Duration.zero) {
       _beginInspection(startedAt: startedAt);
@@ -1026,7 +1140,7 @@ final class PracticeController extends ChangeNotifier {
     _phase = PracticePhase.inspection;
     final now = _monotonicClock.now;
     if (now >= _inspectionDeadline!) {
-      _startSolvingFromInspection(now);
+      _startSolvingFromInspection(now, triggeredByDeadline: true);
       notifyListeners();
       return;
     }
@@ -1034,11 +1148,15 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _startSolvingFromInspection(Duration hostTimestamp) {
+  void _startSolvingFromInspection(
+    Duration hostTimestamp, {
+    bool triggeredByDeadline = false,
+  }) {
     if (_phase != PracticePhase.inspection) return;
     final startedAt = _inspectionStartedAt!;
     final deadline = _inspectionDeadline!;
     final solveStartedAt = hostTimestamp >= deadline ? deadline : hostTimestamp;
+    _canBoundFromInspectionDeadline &= triggeredByDeadline;
     if (hostTimestamp >= deadline) {
       _inspectionElapsed = inspectionDuration;
       _startTrigger = SolveStartTrigger.inspectionTimeout;
@@ -1050,6 +1168,7 @@ final class PracticeController extends ChangeNotifier {
       _startTrigger = SolveStartTrigger.firstMove;
     }
     _solveStartedAt = solveStartedAt;
+    _activeSolveToken = Object();
     _clock.startAt(solveStartedAt);
     _phase = PracticePhase.solving;
     if (_attemptInputMode == PracticeInputMode.smartCube) {
@@ -1072,7 +1191,7 @@ final class PracticeController extends ChangeNotifier {
         final now = _monotonicClock.now;
         final deadline = _inspectionDeadline!;
         if (now >= deadline) {
-          _startSolvingFromInspection(now);
+          _startSolvingFromInspection(now, triggeredByDeadline: true);
           notifyListeners();
           return;
         }
@@ -1172,6 +1291,7 @@ final class PracticeController extends ChangeNotifier {
       CubeState.solved()..applyAll(scramble.moves);
 
   void _clearAttemptTiming() {
+    _clearCubeRecovery();
     _recordingBuilder.discardAttempt();
     _preInspectionDeadline = null;
     _inspectionStartedAt = null;
@@ -1179,7 +1299,9 @@ final class PracticeController extends ChangeNotifier {
     _inspectionElapsed = null;
     _startTrigger = null;
     _solveStartedAt = null;
-    _isTimingReliable = true;
+    _canBoundFromInspectionDeadline = false;
+    _activeSolveToken = null;
+    _timingIssues.clear();
     _attemptInputMode = null;
     _attemptSession = null;
     _restoreSessionSettings();
@@ -1257,18 +1379,14 @@ final class PracticeController extends ChangeNotifier {
     _disposed = true;
     _scrambleRequest++;
     _ticker?.cancel();
+    _clearCubeRecovery();
     _clockTicks.dispose();
     super.dispose();
   }
 }
 
 Duration? _bestTime(List<SolveRecord> solves) {
-  final reliable = solves
-      .where(
-        (solve) =>
-            solve.outcome == SolveOutcome.completed && solve.isTimingReliable,
-      )
-      .toList();
+  final reliable = solves.where((solve) => solve.hasVerifiedTime).toList();
   if (reliable.isEmpty) return null;
   return reliable
       .map((solve) => solve.elapsed)
@@ -1276,12 +1394,7 @@ Duration? _bestTime(List<SolveRecord> solves) {
 }
 
 Duration? _meanTime(List<SolveRecord> solves) {
-  final reliable = solves
-      .where(
-        (solve) =>
-            solve.outcome == SolveOutcome.completed && solve.isTimingReliable,
-      )
-      .toList();
+  final reliable = solves.where((solve) => solve.hasVerifiedTime).toList();
   if (reliable.isEmpty) return null;
   final microseconds = reliable.fold<int>(
     0,

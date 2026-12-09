@@ -59,7 +59,7 @@ Discovery, connection, reconnect, battery, recovery, and failure states remain v
 
 ### Trustworthy records
 
-A completed solve is retained locally before any optional network action. History remains available after restart, and data can be exported in a documented, versioned format. New analysis should preserve the evidence needed to reproduce or reinterpret its conclusions.
+A completed solve is saved locally without depending on any network action. A result can appear immediately, but Crubik must distinguish a pending local save from a saved record and make a save failure visible and actionable. A record remains available after restart once the local save succeeds. Data can be exported in a documented, versioned format. New analysis should preserve the evidence needed to reproduce or reinterpret its conclusions.
 
 ### Accessible interaction
 

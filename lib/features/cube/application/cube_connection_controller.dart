@@ -49,6 +49,7 @@ final class CubeConnectionController extends ChangeNotifier {
       StreamController.broadcast();
   final CubeConnectionDiagnostics _diagnostics = CubeConnectionDiagnostics();
   Future<void> _scanOperationTail = Future.value();
+  Future<void>? _linkCleanup;
   Timer? _scanTimeout;
   SmartCubeSession? _session;
   bool _closed = false;
@@ -63,6 +64,7 @@ final class CubeConnectionController extends ChangeNotifier {
   CubeConnectionStatus _status = CubeConnectionStatus.disconnected;
   String? _connectingDeviceId;
   ConnectedCube? _connectedCube;
+  ConnectedCube? _unexpectedlyDisconnectedCube;
   SmartCubeStateEvent? _latestStateEvent;
   int? _batteryLevel;
   String? _errorMessage;
@@ -70,10 +72,13 @@ final class CubeConnectionController extends ChangeNotifier {
   CubeConnectionStatus get status => _status;
   String? get connectingDeviceId => _connectingDeviceId;
   ConnectedCube? get connectedCube => _connectedCube;
+  ConnectedCube? get unexpectedlyDisconnectedCube =>
+      _unexpectedlyDisconnectedCube;
   SmartCubeStateEvent? get latestStateEvent => _latestStateEvent;
   int? get batteryLevel => _batteryLevel;
   String? get errorMessage => _errorMessage;
   bool get isConnected => _status == CubeConnectionStatus.connected;
+  bool get supportsAutomaticReconnect => !kIsWeb;
   bool get canResetCubeState =>
       isConnected &&
       _connectedCube?.vendor == CubeVendor.gan &&
@@ -102,35 +107,55 @@ final class CubeConnectionController extends ChangeNotifier {
 
   Future<void> reconnectRememberedCube() async {
     final store = rememberedCubeStore;
-    if (store == null ||
-        _closed ||
-        kIsWeb ||
+    if (store == null) return;
+    await _findCubeAutomatically(store.load);
+  }
+
+  /// Searches for the actual lost device, independent of the startup preference.
+  Future<void> reconnectLostCube(
+    ConnectedCube cube, {
+    required bool Function() stillNeeded,
+  }) => _findCubeAutomatically(
+    () async => RememberedCube(deviceId: cube.id, name: cube.name),
+    stillNeeded: stillNeeded,
+  );
+
+  Future<void> _findCubeAutomatically(
+    Future<RememberedCube?> Function() load, {
+    bool Function()? stillNeeded,
+  }) async {
+    if (_closed ||
+        !supportsAutomaticReconnect ||
         (_status != CubeConnectionStatus.disconnected &&
             _status != CubeConnectionStatus.error)) {
       return;
     }
     final scanAttempt = ++_scanAttempt;
+    bool isCurrent() =>
+        _isCurrentScanAttempt(scanAttempt) && (stillNeeded?.call() ?? true);
 
     RememberedCube? rememberedCube;
     try {
-      rememberedCube = await store.load();
+      rememberedCube = await load();
     } catch (_) {
       return;
     }
     if (rememberedCube == null ||
         rememberedCube.deviceId.isEmpty ||
-        !_isCurrentScanAttempt(scanAttempt)) {
+        !isCurrent()) {
       return;
     }
     final deviceId = rememberedCube.deviceId;
 
     try {
+      await _linkCleanup;
+      if (!isCurrent()) return;
       final hasPermissions = await _gateway.hasPermissions();
-      if (!hasPermissions || !_isCurrentScanAttempt(scanAttempt)) {
+      if (!hasPermissions || !isCurrent()) {
         return;
       }
       final bluetoothAvailable = await _gateway.isBluetoothAvailable();
-      if (!bluetoothAvailable || !_isCurrentScanAttempt(scanAttempt)) {
+      if (!bluetoothAvailable || !isCurrent()) {
         return;
       }
       _automaticReconnectDeviceId = deviceId;
@@ -286,6 +311,7 @@ final class CubeConnectionController extends ChangeNotifier {
   }) async {
     final connectionAttempt = ++_connectionAttempt;
     await _stopScan(cancelAutomaticReconnect: !automaticReconnect);
+    await _linkCleanup;
     if (!_isCurrentConnectionAttempt(connectionAttempt)) return;
     _errorMessage = null;
     _diagnostics.begin(platform: _platformName, device: device);
@@ -313,13 +339,16 @@ final class CubeConnectionController extends ChangeNotifier {
       );
       openingSession = session;
       if (!_isCurrentConnectionAttempt(connectionAttempt)) {
-        _clearAutomaticReconnect();
         _diagnostics.add('connection.cancelled', 'request superseded');
         await session.close();
         return;
       }
       _session = session;
-      await _bindSession(session);
+      _bindSession(session, device);
+      if (!_isCurrentConnectionAttempt(connectionAttempt) ||
+          !identical(_session, session)) {
+        return;
+      }
       await session.start();
       if (!_isCurrentConnectionAttempt(connectionAttempt) ||
           !identical(_session, session)) {
@@ -328,10 +357,11 @@ final class CubeConnectionController extends ChangeNotifier {
       _finishConnection(device, session);
       await _saveRememberedCube(device);
     } catch (error) {
-      if (openingSession != null && !identical(_session, openingSession)) {
+      if (!_isCurrentConnectionAttempt(connectionAttempt) ||
+          (openingSession != null && !identical(_session, openingSession))) {
         return;
       }
-      await _failConnection(error);
+      await _failConnection(error, connectionAttempt);
     }
   }
 
@@ -342,8 +372,7 @@ final class CubeConnectionController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _bindSession(SmartCubeSession session) async {
-    await _sessionEventSubscription?.cancel();
+  void _bindSession(SmartCubeSession session, CubeDeviceCandidate device) {
     _sessionEventSubscription = session.events.listen((event) {
       if (_closed || !identical(_session, session)) return;
       if (event case final SmartCubeStateEvent stateEvent) {
@@ -363,22 +392,21 @@ final class CubeConnectionController extends ChangeNotifier {
       }
       _eventController.add(event);
     }, onError: _onProtocolError);
-    await _batterySubscription?.cancel();
     _batterySubscription = session.batteryLevels.listen((batteryLevel) {
       if (_closed || !identical(_session, session)) return;
       _batteryLevel = batteryLevel;
       notifyListeners();
     }, onError: _onProtocolError);
-    await _connectionSubscription?.cancel();
     _connectionSubscription = session.connectionStates.listen((connected) {
       if (!connected && identical(_session, session)) {
-        unawaited(_handleLinkLoss(session));
+        unawaited(_handleLinkLoss(session, device));
       }
     });
   }
 
   void _finishConnection(CubeDeviceCandidate device, SmartCubeSession session) {
     _connectedCube = ConnectedCube.bluetooth(device, session.capabilities);
+    _unexpectedlyDisconnectedCube = null;
     _connectingDeviceId = null;
     _status = CubeConnectionStatus.connected;
     _clearAutomaticReconnect();
@@ -400,9 +428,10 @@ final class CubeConnectionController extends ChangeNotifier {
     }
   }
 
-  Future<void> _failConnection(Object error) async {
+  Future<void> _failConnection(Object error, int connectionAttempt) async {
     _diagnostics.add('connection.failed', _diagnosticError(error));
     await _releaseActiveSession();
+    if (!_isCurrentConnectionAttempt(connectionAttempt)) return;
     _clearConnectionSnapshot();
     _status = CubeConnectionStatus.error;
     _clearAutomaticReconnect();
@@ -414,6 +443,7 @@ final class CubeConnectionController extends ChangeNotifier {
     _scanAttempt++;
     _connectionAttempt++;
     _clearAutomaticReconnect();
+    _unexpectedlyDisconnectedCube = null;
     _clearConnectionSnapshot(clearError: true);
     _status = CubeConnectionStatus.disconnected;
     notifyListeners();
@@ -451,20 +481,25 @@ final class CubeConnectionController extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleLinkLoss(SmartCubeSession session) async {
+  Future<void> _handleLinkLoss(
+    SmartCubeSession session,
+    CubeDeviceCandidate device,
+  ) async {
     if (!identical(_session, session)) return;
-    _session = null;
+    _unexpectedlyDisconnectedCube =
+        _connectedCube ?? ConnectedCube.bluetooth(device, session.capabilities);
     _clearConnectionSnapshot();
     _status = CubeConnectionStatus.disconnected;
     _clearAutomaticReconnect();
-    await _connectionSubscription?.cancel();
-    _connectionSubscription = null;
-    await _sessionEventSubscription?.cancel();
-    _sessionEventSubscription = null;
-    await _batterySubscription?.cancel();
-    _batterySubscription = null;
-    await session.close();
+    final cleanup = _releaseActiveSession().catchError((Object error) {
+      if (!_closed) {
+        _diagnostics.add('connection.cleanup-failed', _diagnosticError(error));
+      }
+    });
+    _linkCleanup = cleanup;
     if (!_closed) notifyListeners();
+    await cleanup;
+    if (identical(_linkCleanup, cleanup)) _linkCleanup = null;
   }
 
   void _clearConnectionSnapshot({bool clearError = false}) {
@@ -477,13 +512,16 @@ final class CubeConnectionController extends ChangeNotifier {
 
   Future<void> _releaseActiveSession() async {
     final session = _session;
+    final connectionSubscription = _connectionSubscription;
+    final eventSubscription = _sessionEventSubscription;
+    final batterySubscription = _batterySubscription;
     _session = null;
-    await _connectionSubscription?.cancel();
     _connectionSubscription = null;
-    await _sessionEventSubscription?.cancel();
     _sessionEventSubscription = null;
-    await _batterySubscription?.cancel();
     _batterySubscription = null;
+    await connectionSubscription?.cancel();
+    await eventSubscription?.cancel();
+    await batterySubscription?.cancel();
     await session?.close();
   }
 
@@ -584,6 +622,7 @@ final class CubeConnectionController extends ChangeNotifier {
     await _scanSubscription.cancel();
     await _stopPlatformScan();
     await _releaseActiveSession();
+    await _linkCleanup;
     await _gateway.close();
     await _eventController.close();
   }

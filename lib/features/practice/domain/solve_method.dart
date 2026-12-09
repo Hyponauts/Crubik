@@ -102,6 +102,18 @@ final class SolveMethodConfig {
 
   String get displayName => preset.label;
 
+  /// Two methods are comparable only when their preset and step order match.
+  bool matches(SolveMethodConfig other) {
+    if (preset != other.preset) return false;
+    final steps = stages;
+    final otherSteps = other.stages;
+    if (steps.length != otherSteps.length) return false;
+    for (var index = 0; index < steps.length; index++) {
+      if (steps[index] != otherSteps[index]) return false;
+    }
+    return true;
+  }
+
   Map<String, Object?> toJson() => {
     'preset': preset.serializedValue,
     'stages': stages.map((stage) => stage.serializedValue).toList(),

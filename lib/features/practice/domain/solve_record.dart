@@ -22,7 +22,41 @@ enum SolveStartTrigger {
   }
 }
 
-enum SolveOutcome { completed, dnf, dns }
+enum SolveOutcome {
+  completed,
+  dnf,
+  dns,
+  unknown;
+
+  bool get isFailure => this == dnf || this == dns;
+
+  static SolveOutcome fromSerializedValue(String? value) => value == null
+      ? completed
+      : values.firstWhere(
+          (outcome) => outcome.name == value,
+          orElse: () => unknown,
+        );
+}
+
+enum SolveTimingIssue {
+  startNotObserved('start_not_observed', 1),
+  finishNotObserved('finish_not_observed', 2),
+  recoveryTimedOut('recovery_timed_out', 4),
+  finishBeforeStart('finish_before_start', 8),
+  cubeConnectionLost('cube_connection_lost', 16),
+  cubeReconnectTimedOut('cube_reconnect_timed_out', 32),
+  cubeStateChangedWhileDisconnected(
+    'cube_state_changed_while_disconnected',
+    64,
+  );
+
+  const SolveTimingIssue(this.code, this.storageBit);
+
+  final String code;
+
+  /// Stable flag in the solve summary, independent of enum ordering.
+  final int storageBit;
+}
 
 /// The normalized source that completed a solve.
 ///
@@ -72,26 +106,44 @@ final class SolveRecord {
     required this.id,
     required this.scramble,
     required this.elapsed,
+    Duration? elapsedUpperBound,
     required this.moveCount,
+    this.isMoveCountReliable = true,
     required this.createdAt,
     this.inputSource = SolveInputSource.manual,
     this.inspectionElapsed,
     this.startTrigger,
-    this.isTimingReliable = true,
+    bool isTimingReliable = true,
+    Set<SolveTimingIssue> timingIssues = const {},
+    this.hasRecording = false,
+    this.hasUsableStepAnalysis = false,
     this.outcome = SolveOutcome.completed,
     this.sessionId = defaultPracticeSessionId,
     this.sessionName = 'SpeedSolving',
     SolveMethodConfig? method,
-  }) : method = method ?? SolveMethodConfig.preset(SolveMethodPreset.cfop);
+  }) : elapsedUpperBound =
+           outcome == SolveOutcome.completed &&
+               (!isTimingReliable || timingIssues.isNotEmpty) &&
+               elapsedUpperBound != null &&
+               elapsedUpperBound > Duration.zero
+           ? elapsedUpperBound
+           : null,
+       isTimingReliable = isTimingReliable && timingIssues.isEmpty,
+       timingIssues = Set.unmodifiable(timingIssues),
+       method = method ?? SolveMethodConfig.preset(SolveMethodPreset.cfop);
 
   final String id;
   final String scramble;
 
-  /// The host timer reading; meaningful only when [isTimingReliable] is true.
+  /// The observed elapsed time, which may end at an abort or interruption.
   final Duration elapsed;
+
+  /// Conservative upper bound, never used as a measured result.
+  final Duration? elapsedUpperBound;
 
   /// Face-turn count for new solves; older saved summaries retain their count.
   final int moveCount;
+  final bool isMoveCountReliable;
   final DateTime createdAt;
   final SolveInputSource inputSource;
   final Duration? inspectionElapsed;
@@ -102,18 +154,41 @@ final class SolveRecord {
 
   /// False when recovery or a state report leaves a solve boundary unobserved.
   final bool isTimingReliable;
+  final Set<SolveTimingIssue> timingIssues;
+  final bool hasRecording;
+  final bool hasUsableStepAnalysis;
   final SolveOutcome outcome;
 
-  SolveRecord withMoveCount(int count) => SolveRecord(
+  bool get hasVerifiedTime =>
+      outcome == SolveOutcome.completed && isTimingReliable;
+
+  /// A confirmed failure occupies a window slot regardless of timing evidence.
+  bool get isAverageEligible => hasVerifiedTime || outcome.isFailure;
+
+  /// Eligibility before the method filter and time trim of any particular window.
+  bool canContributeStepData([SolveAnalysis? analysis]) =>
+      hasVerifiedTime &&
+      (analysis?.supportsStepAverages ?? hasUsableStepAnalysis);
+
+  SolveRecord copyWith({
+    int? moveCount,
+    bool? hasRecording,
+    bool? hasUsableStepAnalysis,
+  }) => SolveRecord(
     id: id,
     scramble: scramble,
     elapsed: elapsed,
-    moveCount: count,
+    elapsedUpperBound: elapsedUpperBound,
+    moveCount: moveCount ?? this.moveCount,
+    isMoveCountReliable: isMoveCountReliable,
     createdAt: createdAt,
     inputSource: inputSource,
     inspectionElapsed: inspectionElapsed,
     startTrigger: startTrigger,
     isTimingReliable: isTimingReliable,
+    timingIssues: timingIssues,
+    hasRecording: hasRecording ?? this.hasRecording,
+    hasUsableStepAnalysis: hasUsableStepAnalysis ?? this.hasUsableStepAnalysis,
     outcome: outcome,
     sessionId: sessionId,
     sessionName: sessionName,
@@ -127,30 +202,39 @@ final class SolveRecord {
       : moveCount;
 
   int? measuredTurnCountFor(SolveAnalysis? analysis) =>
-      hasMoveMetrics ? turnCountFor(analysis) : null;
+      hasMoveMetrics &&
+          !(analysis?.recordingIssues.any(
+                (issue) => issue.interruptsMoveSequence,
+              ) ??
+              false)
+      ? turnCountFor(analysis)
+      : null;
 
-  double? turnsPerSecondFor(SolveAnalysis? analysis) =>
-      !hasMoveMetrics ||
-          outcome != SolveOutcome.completed ||
-          !isTimingReliable ||
-          elapsed.inMilliseconds == 0
-      ? null
-      : turnCountFor(analysis) / (elapsed.inMilliseconds / 1000);
+  double? turnsPerSecondFor(SolveAnalysis? analysis) {
+    if (!hasVerifiedTime || elapsed.inMilliseconds == 0) return null;
+    final turns = measuredTurnCountFor(analysis);
+    return turns == null ? null : turns / (elapsed.inMilliseconds / 1000);
+  }
 
   double? get turnsPerSecond => turnsPerSecondFor(null);
 
   bool get hasMoveMetrics =>
-      moveCount > 0 || inputSource != SolveInputSource.manual;
+      isMoveCountReliable &&
+      (moveCount > 0 || inputSource != SolveInputSource.manual);
 
   Map<String, Object?> toJson() => {
     'id': id,
     'scramble': scramble,
-    'elapsed_ms': outcome == SolveOutcome.completed && isTimingReliable
-        ? elapsed.inMilliseconds
-        : null,
+    'elapsed_ms': hasVerifiedTime ? elapsed.inMilliseconds : null,
+    'recorded_elapsed_ms': elapsed.inMilliseconds,
+    if (elapsedUpperBound case final bound?)
+      'elapsed_upper_bound_us': bound.inMicroseconds,
     'timing_reliable': isTimingReliable,
+    if (timingIssues.isNotEmpty)
+      'timing_issues': [for (final issue in timingIssues) issue.code],
     'outcome': outcome.name,
     'move_count': moveCount,
+    if (!isMoveCountReliable) 'move_count_reliable': false,
     'created_at': createdAt.toIso8601String(),
     'input_source': inputSource.serializedValue,
     'inspection_elapsed_ms': inspectionElapsed?.inMilliseconds,
@@ -163,14 +247,27 @@ final class SolveRecord {
   factory SolveRecord.fromJson(Map<String, Object?> json) => SolveRecord(
     id: json['id']! as String,
     scramble: json['scramble']! as String,
-    elapsed: Duration(milliseconds: (json['elapsed_ms'] as int?) ?? 0),
+    elapsed: Duration(
+      milliseconds:
+          (json['recorded_elapsed_ms'] as int?) ??
+          (json['elapsed_ms'] as int?) ??
+          0,
+    ),
+    elapsedUpperBound: switch (json['elapsed_upper_bound_us']) {
+      final int microseconds => Duration(microseconds: microseconds),
+      _ => null,
+    },
     isTimingReliable:
         (json['timing_reliable'] as bool?) ?? json['elapsed_ms'] != null,
-    outcome: SolveOutcome.values.firstWhere(
-      (value) => value.name == json['outcome'],
-      orElse: () => SolveOutcome.completed,
-    ),
+    timingIssues: {
+      if (json['timing_issues'] case final List<Object?> codes)
+        for (final issue in SolveTimingIssue.values)
+          if (codes.contains(issue.code)) issue,
+    },
+    outcome: SolveOutcome.fromSerializedValue(json['outcome'] as String?),
+    hasRecording: json['recording'] is Map,
     moveCount: json['move_count']! as int,
+    isMoveCountReliable: json['move_count_reliable'] != false,
     createdAt: DateTime.parse(json['created_at']! as String),
     inputSource: SolveInputSource.fromSerializedValue(
       (json['input_source'] as String?) ??
@@ -315,7 +412,13 @@ final class MemorySolveHistoryRepository
   }
 
   @override
-  Future<List<SolveRecord>> load() async => List.unmodifiable(_solves);
+  Future<List<SolveRecord>> load() async => List.unmodifiable([
+    for (final solve in _solves)
+      solve.copyWith(
+        hasUsableStepAnalysis:
+            _analysesBySolveId[solve.id]?.supportsStepAverages ?? false,
+      ),
+  ]);
 
   @override
   Future<SolveRecording?> loadRecording(String solveId) async =>
@@ -328,7 +431,7 @@ final class MemorySolveHistoryRepository
   @override
   Future<void> add(SolveRecord solve, {SolveRecording? recording}) async {
     _solves.removeWhere((stored) => stored.id == solve.id);
-    _solves.add(solve);
+    _solves.add(solve.copyWith(hasRecording: recording != null));
     if (recording == null) {
       _recordingsBySolveId.remove(solve.id);
     } else {

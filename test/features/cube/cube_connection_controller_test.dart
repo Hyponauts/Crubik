@@ -400,6 +400,61 @@ void main() {
     controller.dispose();
   });
 
+  for (final stillNeeded in [true, false]) {
+    test(
+      'lost cube scan waits for cleanup (still needed: $stillNeeded)',
+      () async {
+        final closeGate = Completer<void>();
+        final gateway = _FakeCubeConnectionGateway(sessionCloseGate: closeGate);
+        final controller = CubeConnectionController(gateway: gateway);
+        addTearDown(() async {
+          if (!closeGate.isCompleted) closeGate.complete();
+          await controller.close();
+          controller.dispose();
+        });
+        const device = CubeDeviceCandidate(
+          id: 'lost-gan',
+          name: 'GAN12ui',
+          vendor: CubeVendor.gan,
+          protocolFamily: CubeProtocolFamily.gan,
+          supportStatus: CubeSupportStatus.supported,
+          adapterId: 'gan-family',
+        );
+        await controller.connect(device);
+
+        gateway.sessionFor(device.id).setConnected(false);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(controller.status, CubeConnectionStatus.disconnected);
+        expect(controller.connectedCube, isNull);
+        final lostCube = controller.unexpectedlyDisconnectedCube;
+        expect(lostCube?.id, device.id);
+
+        var attemptIsActive = true;
+        final reconnect = controller.reconnectLostCube(
+          lostCube!,
+          stillNeeded: () => attemptIsActive,
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(gateway.scanStartCount, 0);
+
+        attemptIsActive = stillNeeded;
+        closeGate.complete();
+        await reconnect;
+
+        expect(gateway.scanStartCount, stillNeeded ? 1 : 0);
+        expect(
+          controller.automaticReconnectPhase,
+          stillNeeded
+              ? AutomaticReconnectPhase.searching
+              : AutomaticReconnectPhase.inactive,
+        );
+        await controller.disconnect();
+        expect(controller.unexpectedlyDisconnectedCube, isNull);
+      },
+    );
+  }
+
   test(
     'updates connected capabilities from normalized hardware evidence',
     () async {
@@ -853,6 +908,7 @@ final class _FakeCubeConnectionGateway implements CubeConnectionGateway {
     this.permissionsGranted = true,
     this.grantPermissionOnRequest = true,
     this.sessionStartGate,
+    this.sessionCloseGate,
     this.scanStartGate,
     this.scanStopGate,
     this.scanStartError,
@@ -864,6 +920,7 @@ final class _FakeCubeConnectionGateway implements CubeConnectionGateway {
   bool permissionsGranted;
   final bool grantPermissionOnRequest;
   final Completer<void>? sessionStartGate;
+  final Completer<void>? sessionCloseGate;
   final Completer<void>? scanStartGate;
   final Completer<void>? scanStopGate;
   Object? scanStartError;
@@ -895,7 +952,10 @@ final class _FakeCubeConnectionGateway implements CubeConnectionGateway {
     onDiagnostic?.call('adapter.selected', device.adapterId);
     return _sessions.putIfAbsent(
       device.id,
-      () => _FakeSmartCubeSession(startGate: sessionStartGate),
+      () => _FakeSmartCubeSession(
+        startGate: sessionStartGate,
+        closeGate: sessionCloseGate,
+      ),
     );
   }
 
@@ -940,9 +1000,10 @@ final class _FakeCubeConnectionGateway implements CubeConnectionGateway {
 
 final class _FakeSmartCubeSession
     implements SmartCubeSession, ResettableSmartCubeSession {
-  _FakeSmartCubeSession({this.startGate});
+  _FakeSmartCubeSession({this.startGate, this.closeGate});
 
   final Completer<void>? startGate;
+  final Completer<void>? closeGate;
   final _eventController = StreamController<SmartCubeEvent>.broadcast();
   final _batteryController = StreamController<int>.broadcast();
   final _connectionController = StreamController<bool>.broadcast();
@@ -1003,6 +1064,7 @@ final class _FakeSmartCubeSession
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    await closeGate?.future;
     await _eventController.close();
     await _batteryController.close();
     await _connectionController.close();

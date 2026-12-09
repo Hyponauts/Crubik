@@ -7,6 +7,7 @@ import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/practice_session.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
+import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
@@ -16,6 +17,77 @@ import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
 void main() {
+  test(
+    'explicit abort saves an eligible DNF and the partial recording',
+    () async {
+      var now = DateTime.utc(2026, 12, 3);
+      final clock = PracticeTestClock(wallTime: () => now);
+      final repository = MemorySolveHistoryRepository();
+      for (var index = 1; index <= 5; index++) {
+        await repository.add(
+          SolveRecord(
+            id: 'old-$index',
+            scramble: 'R',
+            elapsed: Duration(seconds: 10 + index),
+            moveCount: 0,
+            createdAt: now.subtract(Duration(minutes: 6 - index)),
+            outcome: index == 5 ? SolveOutcome.unknown : SolveOutcome.completed,
+            isTimingReliable: index < 5,
+          ),
+        );
+      }
+      final practice = createTestPracticeController(
+        repository: repository,
+        now: () => now,
+        clock: MonotonicSolveClock(clock),
+        monotonicClock: clock,
+        preInspectionDelay: Duration.zero,
+      );
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      expect(practice.averagesFor(SolveAverageKind.ao5), isEmpty);
+      expect(practice.lastTime, const Duration(seconds: 14));
+      _prepareConnectedCube(practice, now);
+      final scramble = practice.scramble.toString();
+      now = now.add(const Duration(seconds: 1));
+      practice.applyMove(
+        CubeMove.parse('R'),
+        fromSmartCube: true,
+        recovered: true,
+        hostTimestamp: clock.now,
+      );
+      final token = practice.activeSolveToken!;
+      now = now.add(const Duration(seconds: 4));
+
+      practice.abortSolve(token, saveAsDnf: true);
+      practice.abortSolve(token, saveAsDnf: true);
+      await practice.flushPersistence();
+
+      final dnf = practice.solves.first;
+      expect(practice.solves, hasLength(6));
+      expect(dnf.outcome, SolveOutcome.dnf);
+      expect(dnf.isTimingReliable, isFalse);
+      expect(dnf.elapsed, const Duration(seconds: 4));
+      expect(dnf.scramble, scramble);
+      expect(dnf.inputSource, SolveInputSource.smartCube);
+      expect(
+        (await repository.loadRecording(dnf.id))!.moves.single.move.notation,
+        'R',
+      );
+      final average = practice.averagesFor(SolveAverageKind.ao5).single;
+      expect(average.endSolveId, dnf.id);
+      expect(
+        practice.windowForAverage(average)!.excludedWorst.single.id,
+        dnf.id,
+      );
+      final exported = jsonDecode(await practice.exportJson()) as Map;
+      final exportedDnf = (exported['solves'] as List).first as Map;
+      expect(exportedDnf['outcome'], 'dnf');
+      expect(exportedDnf['elapsed_ms'], isNull);
+      expect(exportedDnf['recorded_elapsed_ms'], 4000);
+    },
+  );
+
   test(
     'reset rejects an active attempt and blocks starts while pending',
     () async {
@@ -87,16 +159,18 @@ void main() {
     }
   });
 
-  test('stage timing averages trim the newest 100 session analyses', () async {
+  test('stage timing averages respect the comparison window', () async {
     final repository = MemorySolveHistoryRepository();
     final createdAt = DateTime.utc(2026);
-    for (var index = 0; index <= 100; index++) {
+    for (var index = 0; index <= 101; index++) {
       final solve = SolveRecord(
         id: 'solve-$index',
         scramble: 'R U',
         elapsed: const Duration(seconds: 10),
         moveCount: 2,
         createdAt: createdAt.add(Duration(minutes: index)),
+        outcome: index == 100 ? SolveOutcome.dnf : SolveOutcome.completed,
+        isTimingReliable: index < 100,
       );
       await repository.add(solve);
       await repository.saveAnalysis(
@@ -136,6 +210,18 @@ void main() {
       const Duration(milliseconds: 51, microseconds: 500),
     );
     expect(cross.executionTime, const Duration(milliseconds: 103));
+
+    final recent = await controller.stageTimingAverages(
+      sessionId: defaultPracticeSessionId,
+      maximumSolveCount: 3,
+    );
+
+    final recentCross = recent[SolveStageKind.cross]!;
+    expect(recentCross.sampleCount, 2);
+    expect(
+      recentCross.recognitionTime,
+      const Duration(milliseconds: 99, microseconds: 500),
+    );
   });
 
   test('can be disposed while solve history is still loading', () async {
@@ -500,7 +586,7 @@ void main() {
   });
 
   test(
-    'exports version 5 solve history while retaining manual metadata',
+    'exports version 6 solve history while retaining manual metadata',
     () async {
       final exportedAt = DateTime.utc(2026, 1, 1, 12);
       final clock = PracticeTestClock(wallTime: () => exportedAt);
@@ -523,7 +609,7 @@ void main() {
       final solve = solves.single! as Map<String, Object?>;
 
       expect(payload['format'], 'crubik-solve-history');
-      expect(payload['version'], 5);
+      expect(payload['version'], 6);
       expect(solve['elapsed_ms'], 12345);
       expect(solve['move_count'], 1);
       expect(solve['input_source'], 'manual');
@@ -1192,12 +1278,12 @@ void main() {
   });
 
   test(
-    'only unresolved telemetry recovery times out an active solve as DNF',
-    () {
+    'a recovery timeout saves an interrupted attempt without inventing a DNF',
+    () async {
       final now = DateTime.utc(2026);
       final clock = PracticeTestClock(wallTime: () => now);
       final controller = createTestPracticeController(
-        clock: clock,
+        clock: MonotonicSolveClock(clock),
         now: () => now,
         preInspectionDelay: Duration.zero,
         scrambleGenerator: TestScrambleGenerator(random: Random(7)),
@@ -1228,8 +1314,21 @@ void main() {
           hostTimestamp: const Duration(minutes: 2, seconds: 1),
         ),
       );
-      expect(controller.solves.single.outcome, SolveOutcome.dnf);
-      expect(controller.pendingSolveReview?.outcome, SolveOutcome.dnf);
+      final solve = controller.solves.single;
+      expect(solve.outcome, SolveOutcome.unknown);
+      expect(solve.isTimingReliable, isFalse);
+      expect(solve.timingIssues, {SolveTimingIssue.recoveryTimedOut});
+      expect(solve.elapsedUpperBound, isNull);
+      expect(solve.isAverageEligible, isFalse);
+      expect(solve.hasRecording, isTrue);
+      expect(controller.pendingSolveReview?.outcome, SolveOutcome.unknown);
+      final export = jsonDecode(await controller.exportJson()) as Map;
+      final recorded = (export['solves'] as List).single as Map;
+      expect(recorded['elapsed_ms'], isNull);
+      expect(recorded['recorded_elapsed_ms'], 120000);
+      expect(recorded['outcome'], 'unknown');
+      expect(recorded['timing_issues'], ['recovery_timed_out']);
+      expect(recorded['recording'], isNotNull);
     },
   );
 
@@ -1265,8 +1364,56 @@ void main() {
       controller.solves.single.startTrigger,
       SolveStartTrigger.inspectionTimeout,
     );
+    expect(controller.solves.single.elapsedUpperBound, isNull);
     controller.dispose();
   });
+
+  for (final hasGap in [false, true]) {
+    testWidgets(
+      'bounds state-confirmed finish from timer deadline, gap=$hasGap',
+      (tester) async {
+        var now = DateTime.utc(2026);
+        final clock = PracticeTestClock(wallTime: () => now);
+        final controller = createTestPracticeController(
+          clock: MonotonicSolveClock(clock),
+          monotonicClock: clock,
+          now: () => now,
+          preInspectionDelay: Duration.zero,
+        );
+        addTearDown(controller.dispose);
+        _prepareConnectedCube(controller, now);
+        now = now.add(PracticeController.defaultInspectionDuration);
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(controller.phase, PracticePhase.solving);
+
+        const untilReport = Duration(seconds: 8, microseconds: 1);
+        now = now.add(untilReport);
+        if (hasGap) {
+          controller.handleSmartCubeEvent(
+            SmartCubeDataGapEvent(
+              reason: SmartCubeDataGapReason.missedMoves,
+              receivedAt: now,
+              hostTimestamp: clock.now,
+            ),
+          );
+        }
+        controller.syncCubeState(CubeState.solved(), hostTimestamp: clock.now);
+
+        final solve = controller.solves.single;
+        expect(solve.outcome, SolveOutcome.completed);
+        expect(solve.elapsedUpperBound, hasGap ? null : untilReport);
+        expect(solve.isAverageEligible, isFalse);
+        expect(solve.turnsPerSecond, isNull);
+        expect(controller.lastTime, isNull);
+        expect(controller.bestTime, isNull);
+        expect(solve.toJson()['elapsed_ms'], isNull);
+        expect(
+          solve.toJson()['elapsed_upper_bound_us'],
+          hasGap ? null : untilReport.inMicroseconds,
+        );
+      },
+    );
+  }
 
   test('inspection timeout automatically enters solving', () async {
     final clock = PracticeTestClock();
@@ -1394,6 +1541,11 @@ void main() {
     controller.markSmartCubeDisconnected();
     expect(controller.inputMode, PracticeInputMode.smartCube);
     expect(controller.phase, PracticePhase.solving);
+    final faceletsBeforeReconnect = controller.cubeState.facelets;
+    final moveCountBeforeReconnect = controller.currentMoves.length;
+    controller.applyMove(CubeMove.parse('U'), fromSmartCube: true);
+    expect(controller.cubeState.facelets, faceletsBeforeReconnect);
+    expect(controller.currentMoves, hasLength(moveCountBeforeReconnect));
     controller.activateSmartCubeInput();
     controller.syncCubeState(
       CubeState.solved(),
@@ -1408,6 +1560,41 @@ void main() {
     expect(controller.pendingSolveReview, same(controller.solves.single));
     controller.dispose();
   });
+
+  test(
+    'a solved report at the reconnect deadline cannot finish the attempt',
+    () {
+      var now = DateTime.utc(2026);
+      final clock = PracticeTestClock(wallTime: () => now);
+      final controller = createTestPracticeController(
+        clock: MonotonicSolveClock(clock),
+        now: () => now,
+        preInspectionDelay: Duration.zero,
+        monotonicClock: clock,
+      );
+      addTearDown(controller.dispose);
+      _prepareConnectedCube(controller, now);
+      controller.applyMove(
+        CubeMove.parse('R'),
+        fromSmartCube: true,
+        hostTimestamp: clock.now,
+      );
+      now = now.add(const Duration(seconds: 8));
+      controller.markSmartCubeDisconnected();
+
+      now = now.add(PracticeController.cubeReconnectWindow);
+      controller.activateSmartCubeInput();
+      controller.syncCubeState(CubeState.solved());
+
+      final solve = controller.solves.single;
+      expect(solve.outcome, SolveOutcome.unknown);
+      expect(solve.timingIssues, {SolveTimingIssue.cubeReconnectTimedOut});
+      expect(solve.elapsed, const Duration(seconds: 8));
+      expect(solve.isAverageEligible, isFalse);
+      expect(controller.isRecoveringCube, isFalse);
+      expect(controller.cubeState.isSolved, isTrue);
+    },
+  );
 
   test('exposes async scramble preparation without a fallback', () async {
     final next = Completer<CubeScramble>();
