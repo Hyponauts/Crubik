@@ -151,6 +151,59 @@ void main() {
     practice.abortAttempt();
   });
 
+  for (final size in [const Size(320, 568), const Size(1200, 800)]) {
+    testWidgets('marks the actual completed scramble token at $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final practice = PracticeController(
+        nextScramble: () => CubeScramble.parse('U D2 F'),
+      )..activateSmartCubeInput();
+      addTearDown(practice.dispose);
+      practice.syncCubeState(CubeState.solved());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CrubikTheme.dark,
+          home: Scaffold(
+            body: AnimatedBuilder(
+              animation: practice,
+              builder: (context, _) =>
+                  PracticeScramblePanel(practice: practice),
+            ),
+          ),
+        ),
+      );
+
+      practice.applyMove(CubeMove.parse("D'"), fromSmartCube: true);
+      await tester.pump();
+      final next = find.byKey(const Key('next-scramble-move'));
+      Finder nextText(String value) =>
+          find.descendant(of: next, matching: find.text(value));
+      expect(nextText('D2'), findsOneWidget);
+      expect(
+        find.text('0 of 3 turns · current step 1 of 2 turns'),
+        findsOneWidget,
+      );
+
+      practice.applyMove(CubeMove.parse("D'"), fromSmartCube: true);
+      await tester.pump();
+      expect(nextText('U'), findsOneWidget);
+      final completedToken = find.descendant(
+        of: find.byKey(const Key('scramble-step-1')),
+        matching: find.text('D2'),
+      );
+      expect(
+        tester.widget<Text>(completedToken).style?.decoration,
+        TextDecoration.lineThrough,
+      );
+      expect(find.text('1 of 3 turns'), findsOneWidget);
+      expect(find.byKey(const Key('scramble-recovery-step-0')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('renders compact smart-cube scramble progress in isolation', (
     tester,
   ) async {

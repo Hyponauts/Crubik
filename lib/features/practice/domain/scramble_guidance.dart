@@ -6,85 +6,131 @@ final class ScrambleGuidance {
   ScrambleGuidance(this._scramble) {
     final state = CubeState.solved();
     _confirm(state.facelets, 0);
-    for (final move in _scramble.moves) {
-      final clockwise = CubeMove(move.face);
-      final counterclockwise = clockwise.inverse;
-      final clockwisePartial = move.turns == 2
-          ? (state.copy()..apply(clockwise)).facelets
-          : null;
-      final counterclockwisePartial = move.turns == 2
-          ? (state.copy()..apply(counterclockwise)).facelets
-          : null;
-      state.apply(move);
-      _steps.add((
-        facelets: state.facelets,
-        clockwisePartial: clockwisePartial,
-        counterclockwisePartial: counterclockwisePartial,
-      ));
+    for (var start = 0; start < _scramble.moves.length;) {
+      final first = _scramble.moves[start];
+      final next = _scramble.moves.elementAtOrNull(start + 1);
+      final opposite =
+          next != null && first.face != next.face && first.axis == next.axis;
+      final moves = [first, if (opposite) next];
+      _groups.add(_MoveGroup(start, moves, state));
+      state.applyAll(moves);
+      start += moves.length;
     }
+    _targetFacelets = state.facelets;
   }
 
   final CubeScramble _scramble;
-  final _steps =
-      <
-        ({
-          String facelets,
-          String? clockwisePartial,
-          String? counterclockwisePartial,
-        })
-      >[];
+  final _groups = <_MoveGroup>[];
   final _confirmed = <String, _Checkpoint>{};
   final _detour = <({CubeMove move, String facelets})>[];
   late _Checkpoint _checkpoint;
+  late final String _targetFacelets;
 
-  int get completedMoves => _checkpoint.completedMoves;
+  _MoveGroup? get _group => _groups.elementAtOrNull(_checkpoint.groupIndex);
   bool get isCorrecting => _detour.isNotEmpty;
-  int get partialTurns =>
-      !isCorrecting && _checkpoint.partialTurn != null ? 1 : 0;
   String get currentFacelets =>
       _detour.lastOrNull?.facelets ?? _checkpoint.facelets;
 
-  List<CubeMove> get recoveryMoves => _reduce([
-    for (final step in _detour.reversed) step.move.inverse,
-    // The correction and visible scramble suffix use whole scramble tokens.
-    if (_checkpoint.partialTurn case final turn? when isCorrecting)
-      turn.inverse,
-  ]);
+  int get completedMoves {
+    final group = _group;
+    if (group == null) return _scramble.moves.length;
+    return group.start + group.completedIn(_checkpoint.amounts);
+  }
 
-  List<CubeMove> get moves => [
-    if (isCorrecting) ...recoveryMoves,
-    if (!isCorrecting && _checkpoint.partialTurn != null) ...[
-      _checkpoint.partialTurn!,
-      ..._scramble.moves.skip(completedMoves + 1),
-    ] else
-      ..._scramble.moves.skip(completedMoves),
-  ];
+  bool isMoveCompleted(int index) {
+    final group = _group;
+    if (group == null || index < group.start) return true;
+    final slot = index - group.start;
+    return slot < group.moves.length &&
+        _checkpoint.amounts[slot] == group.moves[slot].turns;
+  }
+
+  /// Visible progress inside an unfinished half-turn, in either direction.
+  int partialTurnsAt(int index) {
+    final group = _group;
+    if (isCorrecting || group == null) return 0;
+    final slot = index - group.start;
+    return slot >= 0 && slot < group.moves.length && _isPartial(group, slot)
+        ? 1
+        : 0;
+  }
+
+  int? get nextMoveIndex {
+    final group = _group;
+    if (isCorrecting || group == null) return null;
+    // Prefer finishing a half-turn already in progress before starting another.
+    for (final slot in group.slots) {
+      if (_isPartial(group, slot)) return group.start + slot;
+    }
+    return group.start +
+        group.slots.firstWhere((slot) => !isMoveCompleted(group.start + slot));
+  }
+
+  List<CubeMove> get recoveryMoves {
+    final group = _group;
+    return _reduce([
+      for (final step in _detour.reversed) step.move.inverse,
+      // The visible suffix during a correction retains whole scramble tokens.
+      if (isCorrecting && group != null)
+        for (final slot in group.slots)
+          if (_isPartial(group, slot))
+            CubeMove(
+              group.moves[slot].face,
+              turns: _checkpoint.amounts[slot],
+            ).inverse,
+    ]);
+  }
+
+  List<CubeMove> get moves {
+    final group = _group;
+    if (group == null) return recoveryMoves;
+    final next = nextMoveIndex;
+    return [
+      if (isCorrecting) ...recoveryMoves,
+      if (next != null) _remainingMove(group, next - group.start),
+      for (final slot in group.slots)
+        if (group.start + slot != next && !isMoveCompleted(group.start + slot))
+          _remainingMove(group, slot),
+      ..._scramble.moves.skip(group.start + group.moves.length),
+    ];
+  }
+
+  bool _isPartial(_MoveGroup group, int slot) {
+    final amount = _checkpoint.amounts[slot];
+    return amount != 0 && amount != group.moves[slot].turns;
+  }
+
+  CubeMove _remainingMove(_MoveGroup group, int slot) {
+    final move = group.moves[slot];
+    return !isCorrecting && _isPartial(group, slot)
+        ? CubeMove(move.face, turns: _checkpoint.amounts[slot])
+        : move;
+  }
 
   /// Seeds a finished preparation from exact live facelets without claiming
   /// that individual scramble turns were observed.
-  void confirmTarget() {
-    if (_steps.lastOrNull case final target?) {
-      _confirm(target.facelets, _steps.length);
-    }
-  }
+  void confirmTarget() => _confirm(_targetFacelets, _groups.length);
 
   void trackMove(CubeMove move, String facelets) {
-    if (completedMoves < _steps.length) {
-      final next = _steps[completedMoves];
-      // Confirm the next prescribed position before restoring a repeated state.
-      if (facelets == next.facelets) {
-        _confirm(facelets, completedMoves + 1);
-        return;
-      }
+    final group = _group;
+    if (group != null) {
+      for (final slot in group.slots) {
+        if (isMoveCompleted(group.start + slot)) continue;
+        for (final amount in _MoveGroup.amountsToConfirm(group.moves[slot])) {
+          if (amount == _checkpoint.amounts[slot]) continue;
+          final first = slot == 0 ? amount : _checkpoint.amounts[0];
+          final second = slot == 1 ? amount : _checkpoint.amounts[1];
+          if (group.facelets[(first, second)] != facelets) continue;
 
-      final face = _scramble.moves[completedMoves].face;
-      if (facelets == next.clockwisePartial) {
-        _confirm(facelets, completedMoves, CubeMove(face));
-        return;
-      }
-      if (facelets == next.counterclockwisePartial) {
-        _confirm(facelets, completedMoves, CubeMove(face, turns: 3));
-        return;
+          // Confirm only one move (or partial half-turn) in the active group.
+          // A later group is never inferred from an unverified position.
+          if (group.isComplete(first, second)) {
+            _confirm(facelets, _checkpoint.groupIndex + 1);
+          } else {
+            _confirm(facelets, _checkpoint.groupIndex, [first, second]);
+          }
+          return;
+        }
       }
     }
 
@@ -102,14 +148,27 @@ final class ScrambleGuidance {
     }
   }
 
-  void _confirm(String facelets, int completedMoves, [CubeMove? partialTurn]) {
-    final candidate = _Checkpoint(facelets, completedMoves, partialTurn);
+  void _confirm(
+    String facelets,
+    int groupIndex, [
+    List<int> amounts = const [0, 0],
+  ]) {
+    final candidate = _Checkpoint(facelets, groupIndex, amounts);
     final retained = _confirmed[facelets];
-    _checkpoint = retained != null && retained.position > candidate.position
+    _checkpoint = retained != null && _position(retained) > _position(candidate)
         ? retained
         : candidate;
     _confirmed[facelets] = _checkpoint;
     _detour.clear();
+  }
+
+  int _position(_Checkpoint checkpoint) {
+    final group = _groups.elementAtOrNull(checkpoint.groupIndex);
+    if (group == null) return _scramble.moves.length * 3;
+    final completed = group.completedIn(checkpoint.amounts);
+    final started = checkpoint.amounts.where((amount) => amount != 0).length;
+    // A full move outranks either or both partial half-turns in one group.
+    return (group.start + completed) * 3 + started - completed;
   }
 
   static List<CubeMove> _reduce(Iterable<CubeMove> moves) {
@@ -126,12 +185,42 @@ final class ScrambleGuidance {
   }
 }
 
+final class _MoveGroup {
+  _MoveGroup(this.start, this.moves, CubeState base) {
+    for (final first in [0, ...amountsToConfirm(moves.first)]) {
+      for (final second in [
+        0,
+        if (moves.length == 2) ...amountsToConfirm(moves.last),
+      ]) {
+        final state = base.copy();
+        if (first != 0) state.apply(CubeMove(moves.first.face, turns: first));
+        if (second != 0) state.apply(CubeMove(moves.last.face, turns: second));
+        facelets[(first, second)] = state.facelets;
+      }
+    }
+  }
+
+  final int start;
+  final List<CubeMove> moves;
+  final facelets = <(int, int), String>{};
+
+  Iterable<int> get slots => Iterable<int>.generate(moves.length);
+
+  int completedIn(List<int> amounts) =>
+      slots.where((slot) => amounts[slot] == moves[slot].turns).length;
+
+  bool isComplete(int first, int second) =>
+      first == moves.first.turns &&
+      (moves.length == 1 || second == moves.last.turns);
+
+  static List<int> amountsToConfirm(CubeMove move) =>
+      move.turns == 2 ? const [2, 1, 3] : [move.turns];
+}
+
 final class _Checkpoint {
-  const _Checkpoint(this.facelets, this.completedMoves, this.partialTurn);
+  const _Checkpoint(this.facelets, this.groupIndex, this.amounts);
 
   final String facelets;
-  final int completedMoves;
-  final CubeMove? partialTurn;
-
-  int get position => 2 * completedMoves + (partialTurn == null ? 0 : 1);
+  final int groupIndex;
+  final List<int> amounts;
 }

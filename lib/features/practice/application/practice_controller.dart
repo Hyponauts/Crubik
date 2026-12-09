@@ -323,9 +323,26 @@ final class PracticeController extends ChangeNotifier {
         : _scramblePreparation?.completedMoves ?? 0;
   }
 
-  int get partialScrambleMoveTurnCount => _phase == PracticePhase.scrambling
-      ? _scramblePreparation?.partialTurns ?? 0
+  bool isScrambleMoveCompleted(int index) =>
+      smartCubeWorkflowActive &&
+      (_phase.isAttemptInProgress ||
+          (_scramblePreparation?.isMoveCompleted(index) ?? false));
+
+  int partialScrambleTurnsAt(int index) => _phase == PracticePhase.scrambling
+      ? _scramblePreparation?.partialTurnsAt(index) ?? 0
       : 0;
+
+  int? get nextScrambleMoveIndex {
+    if (_phase != PracticePhase.scrambling || !hasScramble) return null;
+    final preparation = _scramblePreparation;
+    if (preparation != null) return preparation.nextMoveIndex;
+    return _scramble!.moves.isEmpty ? null : 0;
+  }
+
+  int get partialScrambleMoveTurnCount => switch (nextScrambleMoveIndex) {
+    final index? => partialScrambleTurnsAt(index),
+    null => 0,
+  };
 
   List<CubeMove> get scrambleRecoveryMoves {
     if (!guidanceIsCorrection) return const [];
