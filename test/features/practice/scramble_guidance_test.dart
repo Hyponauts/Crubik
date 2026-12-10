@@ -43,6 +43,30 @@ void main() {
     expect(tracker.guidance.nextMoveIndex, 2);
   });
 
+  test('recovery handles two partial half-turns in opposite directions', () {
+    final scramble = CubeScramble.parse('U2 D2 R');
+    final tracker = _Tracker(scramble);
+    tracker.turn("U D' F");
+
+    expect(tracker.guidance.isCorrecting, isTrue);
+    expect(tracker.guidance.nextMoveIndex, isNull);
+    expect(tracker.guidance.recoveryMoves, CubeScramble.parse("F' U' D").moves);
+    expect(
+      (tracker.live.copy()..applyAll(tracker.guidance.moves)).facelets,
+      (CubeState.solved()..applyAll(scramble.moves)).facelets,
+    );
+
+    tracker.turn("F'");
+    expect(tracker.guidance.isCorrecting, isFalse);
+    expect(tracker.guidance.partialTurnsAt(0), 1);
+    expect(tracker.guidance.partialTurnsAt(1), 1);
+    expect(tracker.guidance.moves, CubeScramble.parse("U D' R").moves);
+
+    tracker.turn("D' U R");
+    expect(tracker.guidance.completedMoves, scramble.moves.length);
+    expect(tracker.guidance.moves, isEmpty);
+  });
+
   test('does not credit a later group, the wrong direction, or duplicates', () {
     final tracker = _Tracker(CubeScramble.parse("L' R F U"));
 
