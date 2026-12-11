@@ -9,9 +9,9 @@ final class ScrambleGuidance {
     for (var start = 0; start < _scramble.moves.length;) {
       final first = _scramble.moves[start];
       final next = _scramble.moves.elementAtOrNull(start + 1);
-      final opposite =
+      final isOppositePair =
           next != null && first.face != next.face && first.axis == next.axis;
-      final moves = [first, if (opposite) next];
+      final moves = [first, if (isOppositePair) next];
       _groups.add(_MoveGroup(start, moves, state));
       state.applyAll(moves);
       start += moves.length;
@@ -116,13 +116,13 @@ final class ScrambleGuidance {
     if (group != null) {
       for (final slot in group.slots) {
         if (isMoveCompleted(group.start + slot)) continue;
-        for (final amount in _MoveGroup.amountsToConfirm(group.moves[slot])) {
+        for (final amount in _MoveGroup.possibleAmounts(group.moves[slot])) {
           if (amount == _checkpoint.amounts[slot]) continue;
           final first = slot == 0 ? amount : _checkpoint.amounts[0];
           final second = slot == 1 ? amount : _checkpoint.amounts[1];
           if (group.facelets[(first, second)] != facelets) continue;
 
-          // Confirm only one move (or partial half-turn) in the active group.
+          // A partial half-turn can return to zero without undoing its partner.
           // A later group is never inferred from an unverified position.
           if (group.isComplete(first, second)) {
             _confirm(facelets, _checkpoint.groupIndex + 1);
@@ -187,11 +187,11 @@ final class ScrambleGuidance {
 
 final class _MoveGroup {
   _MoveGroup(this.start, this.moves, CubeState base) {
-    for (final first in [0, ...amountsToConfirm(moves.first)]) {
-      for (final second in [
-        0,
-        if (moves.length == 2) ...amountsToConfirm(moves.last),
-      ]) {
+    final secondAmounts = moves.length == 2
+        ? possibleAmounts(moves.last)
+        : const [0];
+    for (final first in possibleAmounts(moves.first)) {
+      for (final second in secondAmounts) {
         final state = base.copy();
         if (first != 0) state.apply(CubeMove(moves.first.face, turns: first));
         if (second != 0) state.apply(CubeMove(moves.last.face, turns: second));
@@ -213,8 +213,8 @@ final class _MoveGroup {
       first == moves.first.turns &&
       (moves.length == 1 || second == moves.last.turns);
 
-  static List<int> amountsToConfirm(CubeMove move) =>
-      move.turns == 2 ? const [2, 1, 3] : [move.turns];
+  static List<int> possibleAmounts(CubeMove move) =>
+      move.turns == 2 ? const [0, 2, 1, 3] : [0, move.turns];
 }
 
 final class _Checkpoint {

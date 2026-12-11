@@ -43,6 +43,28 @@ void main() {
     expect(tracker.guidance.nextMoveIndex, 2);
   });
 
+  for (final (scramble, turns, completed, pending, remaining) in [
+    ('U2 D2 R', "U D2 U'", 1, 0, 'U2 R'),
+    ('U D2 F', "D' U D", 0, 1, 'D2 F'),
+  ]) {
+    test('undoes a partial half-turn in $scramble with $turns', () {
+      final tracker = _Tracker(CubeScramble.parse(scramble));
+
+      tracker.turn(turns);
+
+      expect(tracker.guidance.isCorrecting, isFalse);
+      expect(tracker.guidance.recoveryMoves, isEmpty);
+      expect(tracker.guidance.completedMoves, 1);
+      expect(tracker.guidance.isMoveCompleted(completed), isTrue);
+      expect(tracker.guidance.partialTurnsAt(pending), 0);
+      expect(tracker.guidance.nextMoveIndex, pending);
+      expect(tracker.guidance.moves, CubeScramble.parse(remaining).moves);
+
+      tracker.turn(remaining);
+      expect(tracker.guidance.moves, isEmpty);
+    });
+  }
+
   test('recovery handles two partial half-turns in opposite directions', () {
     final scramble = CubeScramble.parse('U2 D2 R');
     final tracker = _Tracker(scramble);

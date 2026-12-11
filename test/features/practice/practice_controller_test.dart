@@ -1013,6 +1013,22 @@ void main() {
       expect(controller.currentMoves, isEmpty);
     });
 
+    test('a move from the next group still needs correction', () {
+      final controller = start('U D2 F');
+
+      turn(controller, 'D2 F');
+
+      expect(controller.phase, PracticePhase.scrambling);
+      expect(controller.completedScrambleMoveCount, 1);
+      expect(controller.isScrambleMoveCompleted(1), isTrue);
+      expect(controller.isScrambleMoveCompleted(2), isFalse);
+      expect(controller.scrambleRecoveryMoves, CubeScramble.parse("F'").moves);
+      expect(controller.currentMoves, isEmpty);
+
+      turn(controller, "F' U F");
+      expect(controller.phase, PracticePhase.inspectionDelay);
+    });
+
     for (final samePosition in [false, true]) {
       test(
         'checks the tracked position at reconnect (match: $samePosition)',

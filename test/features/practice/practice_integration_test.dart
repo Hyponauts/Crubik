@@ -1511,10 +1511,7 @@ void main() {
     expect(find.textContaining('current step 1 of 2 turns'), findsOneWidget);
     expect(
       find.bySemanticsLabel(
-        RegExp(
-          '${RegExp.escape(first.notation)}, partially completed, '
-          '1 of 2 turns',
-        ),
+        '${first.notation}, next move, partially completed, 1 of 2 turns',
       ),
       findsOneWidget,
     );

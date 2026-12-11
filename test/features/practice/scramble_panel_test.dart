@@ -204,6 +204,49 @@ void main() {
     });
   }
 
+  testWidgets('distinguishes the next move when both half-turns are partial', (
+    tester,
+  ) async {
+    final practice = PracticeController(
+      nextScramble: () => CubeScramble.parse('U2 D2 R'),
+    )..activateSmartCubeInput();
+    addTearDown(practice.dispose);
+    practice.syncCubeState(CubeState.solved());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CrubikTheme.dark,
+        home: Scaffold(
+          body: AnimatedBuilder(
+            animation: practice,
+            builder: (context, _) => PracticeScramblePanel(practice: practice),
+          ),
+        ),
+      ),
+    );
+
+    practice.applyMove(CubeMove.parse('U'), fromSmartCube: true);
+    practice.applyMove(CubeMove.parse("D'"), fromSmartCube: true);
+    await tester.pump();
+
+    BoxDecoration decorationOf(String key) =>
+        tester.widget<Container>(find.byKey(Key(key))).decoration!
+            as BoxDecoration;
+    final next = decorationOf('next-scramble-move');
+    final other = decorationOf('scramble-step-1');
+    expect(next.gradient, isNotNull);
+    expect(other.gradient, next.gradient);
+    expect((next.border! as Border).top.color, isNot(Colors.transparent));
+    expect((other.border! as Border).top.color, Colors.transparent);
+    expect(
+      find.bySemanticsLabel('U2, next move, partially completed, 1 of 2 turns'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('D2, partially completed, 1 of 2 turns'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('renders compact smart-cube scramble progress in isolation', (
     tester,
   ) async {

@@ -410,6 +410,8 @@ class _ScrambleMoveToken extends StatelessWidget {
         ? CrubikColors.secondaryAccent
         : CrubikColors.text;
     return Semantics(
+      container: true,
+      excludeSemantics: true,
       label:
           '${move.notation}, '
           '${recovery
@@ -419,7 +421,8 @@ class _ScrambleMoveToken extends StatelessWidget {
               : completed
               ? 'completed'
               : partiallyCompleted
-              ? 'partially completed, $partialTurns of ${move.turns} turns'
+              ? '${next ? 'next move, ' : ''}'
+                    'partially completed, $partialTurns of ${move.turns} turns'
               : next
               ? 'next move'
               : 'not completed'}',
@@ -468,8 +471,6 @@ class _ScrambleMoveToken extends StatelessWidget {
               width: 1.5,
               color: recovery
                   ? CrubikColors.warning.withValues(alpha: next ? 0.95 : 0.55)
-                  : partiallyCompleted
-                  ? CrubikColors.primaryAccent.withValues(alpha: 0.8)
                   : next
                   ? CrubikColors.secondaryAccent.withValues(alpha: 0.7)
                   : Colors.transparent,
