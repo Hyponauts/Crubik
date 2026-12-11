@@ -322,8 +322,12 @@ class _ScrambleProgressText extends StatelessWidget {
     final recoveryMoves = practice.scrambleRecoveryMoves;
     final correction =
         practice.guidanceIsCorrection && recoveryMoves.isNotEmpty;
-    final showNext = practice.phase == PracticePhase.scrambling && !correction;
     final moves = scramble.moves;
+    final nextIndex = practice.nextScrambleMoveIndex;
+    final firstPending = Iterable<int>.generate(moves.length).firstWhere(
+      (index) => !practice.isScrambleMoveCompleted(index),
+      orElse: () => moves.length,
+    );
     final recoveryNotation = recoveryMoves
         .map((move) => move.notation)
         .join(' ');
@@ -344,36 +348,29 @@ class _ScrambleProgressText extends StatelessWidget {
         spacing: density.layoutSize(dense: 2, compact: 3, full: 5),
         runSpacing: density.layoutSize(dense: 2, compact: 3, full: 5),
         children: [
-          for (var index = 0; index < completed; index++)
-            _ScrambleMoveToken(
-              move: moves[index],
-              index: index,
-              completed: true,
-              next: false,
-              partialTurns: 0,
-              recovery: false,
-              density: density,
-            ),
-          for (var index = 0; index < recoveryMoves.length; index++)
-            _ScrambleMoveToken(
-              move: recoveryMoves[index],
-              index: index,
-              completed: false,
-              next: index == 0,
-              partialTurns: 0,
-              recovery: true,
-              density: density,
-            ),
-          for (var index = completed; index < moves.length; index++)
-            _ScrambleMoveToken(
-              move: moves[index],
-              index: index,
-              completed: false,
-              next: showNext && index == completed,
-              partialTurns: index == completed ? partialTurns : 0,
-              recovery: false,
-              density: density,
-            ),
+          for (var index = 0; index <= moves.length; index++) ...[
+            if (index == firstPending)
+              for (final (step, move) in recoveryMoves.indexed)
+                _ScrambleMoveToken(
+                  move: move,
+                  index: step,
+                  completed: false,
+                  next: step == 0,
+                  partialTurns: 0,
+                  recovery: true,
+                  density: density,
+                ),
+            if (index < moves.length)
+              _ScrambleMoveToken(
+                move: moves[index],
+                index: index,
+                completed: practice.isScrambleMoveCompleted(index),
+                next: index == nextIndex,
+                partialTurns: practice.partialScrambleTurnsAt(index),
+                recovery: false,
+                density: density,
+              ),
+          ],
         ],
       ),
     );
@@ -413,6 +410,8 @@ class _ScrambleMoveToken extends StatelessWidget {
         ? CrubikColors.secondaryAccent
         : CrubikColors.text;
     return Semantics(
+      container: true,
+      excludeSemantics: true,
       label:
           '${move.notation}, '
           '${recovery
@@ -422,7 +421,8 @@ class _ScrambleMoveToken extends StatelessWidget {
               : completed
               ? 'completed'
               : partiallyCompleted
-              ? 'partially completed, $partialTurns of ${move.turns} turns'
+              ? '${next ? 'next move, ' : ''}'
+                    'partially completed, $partialTurns of ${move.turns} turns'
               : next
               ? 'next move'
               : 'not completed'}',
@@ -471,8 +471,6 @@ class _ScrambleMoveToken extends StatelessWidget {
               width: 1.5,
               color: recovery
                   ? CrubikColors.warning.withValues(alpha: next ? 0.95 : 0.55)
-                  : partiallyCompleted
-                  ? CrubikColors.primaryAccent.withValues(alpha: 0.8)
                   : next
                   ? CrubikColors.secondaryAccent.withValues(alpha: 0.7)
                   : Colors.transparent,
@@ -524,7 +522,7 @@ class _ScrambleGuidance extends StatelessWidget {
       PracticePhase.scrambling when partialTurns > 0 =>
         '${practice.completedScrambleMoveCount} of '
             '${practice.scramble.moves.length} turns · current step '
-            '$partialTurns of ${practice.scramble.moves[practice.completedScrambleMoveCount].turns} turns',
+            '$partialTurns of 2 turns',
       PracticePhase.scrambling =>
         '${practice.completedScrambleMoveCount} of '
             '${practice.scramble.moves.length} turns',
