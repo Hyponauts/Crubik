@@ -20,7 +20,7 @@
 <text x="630" y="308" class="b">Name the series; inherit the dashboard range</text>
 <text x="630" y="334" class="b">or specify a range for this card.</text>
 <path d="M64 355H1136" class="rule"/>
-<text x="66" y="388" class="example">EXAMPLE   Solve time · Entire solve · Full · Last 100 attempts</text>
+<text x="66" y="388" class="example">EXAMPLE   Solve time · Entire solve · Full · Dashboard range (Last 12 months)</text>
 <path d="M600 411v27" class="arrow"/>
 <rect x="40" y="448" width="1120" height="307" rx="14" class="frame"/>
 <text x="64" y="490" class="num">02</text>
