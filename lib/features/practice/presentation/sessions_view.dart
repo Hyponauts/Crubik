@@ -587,25 +587,32 @@ class _EmptySolves extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 26),
-      decoration: BoxDecoration(
-        color: CrubikColors.elevated,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          const Icon(Icons.timer_outlined, size: 28),
-          const SizedBox(height: 8),
-          Text(
-            'Your first solve starts here',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: CrubikColors.text,
-              fontWeight: FontWeight.w600,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) => Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: CrubikColors.elevated,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            vertical: constraints.maxHeight < 105 ? 8 : 26,
           ),
-        ],
+          child: Column(
+            children: [
+              const Icon(Icons.timer_outlined, size: 28),
+              const SizedBox(height: 8),
+              Text(
+                'Your first solve starts here',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: CrubikColors.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
