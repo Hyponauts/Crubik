@@ -18,6 +18,7 @@ Future<void> showPracticeConnectionDialog(
 }) {
   return showDialog<void>(
     context: context,
+    useRootNavigator: false,
     builder: (context) => _PracticeConnectionDialog(
       practice: practice,
       connection: connection,
@@ -358,6 +359,7 @@ class _ConnectedCubeCardState extends State<_ConnectedCubeCard> {
   Future<void> _resetState() async {
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: false,
       builder: (context) => AlertDialog(
         title: const Text('Reset cube state?'),
         content: const Text(
