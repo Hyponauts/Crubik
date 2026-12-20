@@ -1,148 +1,162 @@
 # Charts and Custom Dashboards
 
-**Status:** Proposed feature design, not shipped behavior. **Related:** [Advanced Statistics and Fluid Charts (#8)](https://github.com/Hyponauts/Crubik/issues/8). This proposal covers single-session dashboards and Explore, not the entire issue.
+This document describes the addition of charts to Analyze. Charts let the solver track changes in solve times, identify which parts of a solve need work, and understand their practice patterns. History, by contrast, allows detailed analysis of an individual solve or an Ao5, Ao12 or Ao100 result.
 
-## 1. Problem and requirements
+This feature covers one session at a time. Session comparison, heatmaps, chart export and Ao50 from [issue #8](https://github.com/Hyponauts/Crubik/issues/8) are out of scope here.
 
-History answers “what happened in this attempt or average?” Charts should answer “am I getting faster, where is my time going, and how consistently am I practicing?” A solver should be able to answer those questions without learning a chart editor. A solver investigating a narrower question, such as “is my F2L recognition improving on sub-40 solves with no skips?”, should not need a new app feature.
+## Analyze structure
 
-- Provide a useful starting dashboard. Every starter card, including its interactive controls, must also be buildable from a blank Explore card.
-- Keep range, measurement and averaging independent: viewing a year does not imply averaging by day; choosing Ao5 does not mean “the last five days.”
-- Every mark must explain what it measures, how many observations contributed and which records they came from. A missing measurement, a confirmed zero and a DNF are different.
-- Work offline with existing session history. Editing a dashboard must never edit solves, official rolling averages or another user's data. Follow the [product principles](crubik-product-vision.md) and existing [History evidence rules](practice-sessions-solve-breakdowns-and-rolling-average-history.md).
+Analyze has two independent top-level sections: **Charts** and **History**. History contains Single, Ao5, Ao12 and Ao100 for detailed analysis of solves and their averages. Charts contains a dashboard with charts that help the solver understand how their performance has changed over time.
 
-## 2. User flows and interface
+At the top of the dashboard, the solver can select a date range or a range by number of attempts. This is the **Dashboard period**. It defaults to **Last 12 months**, ending today in the local time zone or starting at the first saved attempt if the session is less than a year old. A chart can inherit the dashboard period or override it with its own range. The override is displayed on the chart. The period determines which part of history is visible, independently of aggregation.
 
-**Analyze → Charts** opens the dashboard. **Analyze → History → Single / Ao5 / Ao12 / Ao100** keeps the existing lists and solve details. History tabs do not filter Charts. Above the cards there is one shared range picker (initially **Last 12 months**) and no summary banner. If the session has less than a year of history, the range starts at its first saved attempt. A card with its own range shows that range next to its title.
+### Default dashboard
 
-### The starting dashboard, as five Explore recipes
+The six charts appear in the following order. The first three work without step telemetry; the last three require the recorded data needed for their metrics.
 
-| Card and question | Data and aggregation | Presentation and quick controls |
+| Chart | What it shows | Controls on the chart |
 | --- | --- | --- |
-| **Solve Time** — am I getting faster? | Time · Entire solve · Full; one point per attempt or ending window. | Lines by solve number. Compare Single, Ao5, Ao12 and Ao100; initially muted Single and prominent Ao5. Mark session personal bests (PBs) on Single. |
-| **TPS** — am I turning faster? | TPS · Entire solve · Full; one point per attempt or ending window. | Same four comparable sources; initially Ao5. Before five eligible attempts, show progress and an explicit **Show Single** action rather than relabeling Single as Ao5. |
-| **Recognition & Execution** — which part of the solve is changing? | Two series: Time · Entire solve · Recognition and Execution. Sum each component across steps **within one solve**; for Ao, average those two totals over the same retained solves. | One stacked column per solve or window. Recognition below execution. One source switch changes both series together; Single initially. |
-| **Step Time** — where do I spend my time? | Time · Steps of current method · Entire range. Single initially. Use one common sample for all slices; use the last ending window if an Ao source is selected. | Pie by step, with a data list. Switch all slices between Full (initial), Recognition and Execution. CFOP shows four F2L pairs in completion order, not four fixed cube slots. |
-| **Practice Volume** — how often am I practicing? | Attempt count · Single · Week · Attempts per calendar day. Own range: **Last 12 calendar weeks**, including this week. | Columns, one per week. Tooltip: saved attempts, calendar days in denominator, active training days and whether the period is partial. |
+| **1. Solve Time** | Lines showing individual solve times and rolling averages. | Toggle Single, Ao5, Ao12 and Ao100 independently. Switch between solve number and daily values. |
+| **2. Adaptive Solve Time Buckets** | Distribution of individual solve times: the number of solves in each time interval. The intervals adapt to the solver's results. | Time interval boundaries are determined automatically by default. In Explore, the solver can choose a fixed interval duration, e.g. 0.5, 1 or 2 seconds. |
+| **3. Practice Volume** | One column per week: the average number of saved attempts per calendar day, including days without practice. | Use the dashboard period or configure a separate period in Explore. |
+| **4. TPS** | Lines showing the number of face turns per second, for individual solves and rolling averages. | Toggle Single, Ao5, Ao12 and Ao100 independently. Switch between solve number and daily values. |
+| **5. Step Time** | Stacked columns showing average time per step of the current method. Daily or weekly grouping is selected automatically based on practice frequency. Each color represents a step; the four F2L pairs are combined into one F2L segment. | Full / Recognition / Execution. Change grouping (Auto / Day / Week / Month) in Explore. |
+| **6. Recognition & Execution** | Stacked columns showing average total recognition and execution time per solve, with recognition below execution. Daily or weekly grouping is selected automatically based on practice frequency. Unlike Step Time, the parts describe the whole solve. | No separate controls. Change grouping or source in Explore. |
 
-Tap a point or slice for value, units, range and sample size. **Open in History** opens the exact Single or official Ao entry; a day, distribution bin or filtered window opens its contributor list with links to Single. For periods or bins of official windows, list windows first, then their members. Returning restores the card, range, active controls and scroll position.
+TPS needs a verified time and reliable turn count. Step Time and Recognition & Execution need usable step analysis. Solves without the required evidence are not treated as zeros. If a session has no suitable telemetry, the first three charts still work; the affected telemetry charts have no data.
 
-On a phone, cards use one column. Under the last card, **Edit layout** changes order/width and **Explore** starts a new card. A wide dashboard may use two columns or full-width cards. Each card menu offers Edit, Duplicate and Remove. Provide Move up/down as alternatives to dragging. Removing a card never deletes observations.
+Tap a point or bar to see its value, units and contributing count. An individual solve or official Ao result opens its entry in History. For an aggregated value, show the list of results contributing to it; for example, tap a daily mean of solve times to see the solves included in that mean. Returning to Charts preserves the current view.
 
-**Whose dashboard changes?** Sessions inherit the user dashboard until the user chooses **Customize for this session**. This creates an independent copy. The editor always says **Editing user dashboard** or **Only this session**. **Use user dashboard** removes only the override; later changes to the user dashboard reach inheriting sessions, not independent copies. Allow adding a starter card again without resetting unrelated cards.
+**Explore** and **Edit layout** sit below the charts. On a phone the charts stack in one column. Edit layout changes their order; each chart can also be edited or removed. Sessions share the same charts and layout but display their own data. **Customize for this session** makes a separate copy of the dashboard settings, not the solves. **Use shared dashboard** discards that override. Every default chart must be reproducible in Explore.
 
-### Explore on a phone
+## Explore: customize charts
 
-Open Explore to see a live preview and four expandable sections in order: **Data → Filters → Aggregation → Presentation**. A new card starts with Time · Entire solve · Full, no conditions, Single by attempt, Line. Each closed section summarizes its selections. The preview uses the same controls and calculations as the saved card. **Add to dashboard** saves a new card; editing an existing card offers **Save changes** or **Save as new**. Cancel discards the draft, not the original.
+Explore allows the solver to edit an existing chart or create a new chart and add it to the dashboard. The editor has four sections: Data, Filters, Aggregation and Presentation. The preview uses the same calculation as the saved chart.
 
-### Explore field map
+A chart can contain one or more data series. A **series** is a set of values drawn together, for example the line showing Single solve times. Selecting several sources for the same metric creates several series. For Solve Time, select Time and the four sources Single, Ao5, Ao12 and Ao100; the chart gets four lines. Multiple series can also compare different metrics with compatible units, such as Cross time and PLL time.
 
-![Explore field map: choose what to measure, filter source attempts, aggregate the remaining observations, then choose a chart and its controls. The example builds a one-second solve-time histogram for sub-40 attempts with no skipped steps.](diagrams/explore-field-map.svg)
+For example, to answer **“Is my F2L recognition improving on solves under 40 seconds without skips?”**, choose **Single → Time → All F2L pairs → Recognition**, add **Solve time < 40 s** and **Steps skipped = 0**, then select **Week → Mean → Line**. To compare with the unfiltered trend, duplicate the series and remove its two conditions. Both lines still mean seconds of F2L recognition per solve.
 
-The field reference below is the text equivalent of the map and defines which combinations are valid. Invalid combinations are explained in the editor; do not silently substitute another metric, step or averaging method.
+### Field map
 
-#### Data — what is measured?
+#### 1. Data
 
-| Field | Choices and dependencies |
+| Field | Choices |
 | --- | --- |
-| Series | Add, name, duplicate or remove a series. Each series has one metric and one segment unless the presentation explicitly breaks a metric down by step. All series use the active session. |
-| Card range | Use dashboard range; Last 12 months; All time; Last N attempts; Since date; Inclusive date range; Last N calendar days, training days or calendar weeks. N is a positive integer. Last N attempts counts saved attempts before series filters; a training day has at least one saved attempt. |
-| Metric | Time (s), TPS (turns/s), Turns, Regrips, Steps skipped, Attempt count. Steps skipped counts confirmed skips in a complete breakdown. Attempt count counts saved records, not only successful finishes. |
-| Solve segment | Entire solve, Inspection, a step, a method-defined group (e.g. All F2L pairs), or Steps of current method for a breakdown. For CFOP: Cross, F2L pairs 1–4, OLL, PLL. Resolve Custom steps by identity and order, not display name. |
-| Component | Time: Full, Recognition, Execution. Inspection: Time · Full only. Turns and Regrips: Full only where recorded. TPS: Full, or Execution when turns and positive execution duration are known; never Recognition TPS. Steps skipped and Attempt count are whole-attempt counts with no component picker. |
+| Period | Dashboard period (default), all time, last N attempts, last N calendar days/weeks/months, since a date or a date range. Shared by the chart. |
+| Source | Single, Ao5, Ao12, Ao100. Select one or more sources from History. Attempt count uses Single. |
+| Metric | Time, TPS, Turns, Regrips, Steps skipped, Attempt count. |
+| Segment | Entire solve, Inspection, a specific step, a group of steps such as all F2L pairs, or a breakdown into the current session method's steps. Attempt count and skipped-step count are solve-level metrics. |
+| Component | Full, Recognition, Execution. For Time where a breakdown exists; Inspection is time only. TPS uses full time as in History. Counts do not have a component. |
+| Series | One series per selected source by default. Optionally add or duplicate series with different metrics, segments, components or filters. |
 
-#### Filters — which attempts qualify?
+#### 2. Filters
 
-**Add condition → Field → Operator → Value → Apply.** Add as many conditions as needed, including repeated fields; edit, disable or remove any row. A “No skipped steps” shortcut creates the visible, editable condition **Steps skipped = 0**. Canceling a rule does not apply it.
-
-| Field | Choices and dependencies |
+| Field | Choices |
 | --- | --- |
-| Applies to / Match | Whole chart or This series. Each group uses All (AND) or Any (OR). The two groups are combined with AND. An empty or entirely disabled group passes every attempt, including in Any mode. No nested groups in v1. |
-| Numeric field | Solve time, Inspection time, TPS, Turns, Regrips, Steps skipped, or a supported metric/component for a selected step or group. The filter field is independent of the plotted field. |
-| Numeric operator / value | =, ≠, <, ≤, >, ≥, Between (both bounds inclusive). Enter a number in the displayed unit, integer for counts; Between requires two ordered values. |
-| Category | Method, Cube, Input or Result. Is, Is not or Is one of; choose recorded values, e.g. Completed or DNF. “Completed” alone does not establish trusted time. |
-| Evidence or missing field | Verified time, Usable telemetry, or Selected step skipped: Is true / Is false. Nullable fields also support Is missing / Is available. These operators take no value. Unknown fails ordinary comparisons, even ≠ or Is false. |
+| Applies to | Whole chart or this series. The series can narrow the chart's selection. |
+| Match | All (AND) or Any (OR). An empty group accepts every result. |
+| Target | Result (default), or All window members for an Ao source. The latter tests every attempt in the original Ao window, including trimmed attempts. On Single, both targets refer to the same attempt. |
+| Field | A metric, the skip status of a specific step or the recorded outcome. Independent of the plotted metric. The recorded method is also available as a filter for whole-solve metrics. |
+| Operator | For numbers: comparisons and inclusive ranges; for categories: equality or selection. For nullable fields: Is missing / Is available. |
+| Value | Number in the metric's units, category or Boolean, depending on the field. Missing-value tests need no value. |
 
-Rules select **input attempts**, never finished chart points. There is no separate “Result condition.” To compare trends with and without skips, duplicate the series and enable **Steps skipped = 0** on just one copy. To include solves that skipped other steps but performed PLL, use **Selected step skipped: PLL → Is false** instead.
+Add, edit or remove any number of rules. Missing values do not pass numeric comparisons. **Solve time < 40 s** checks the full solve time or official Ao time, depending on the source. To test the solves inside an Ao, select All window members. With Single, **Steps skipped = 0** excludes both known skips and attempts for which the skip count is unknown. To require an Ao with no skipped steps in any member, apply that rule to All window members. To exclude only PLL skips, test that step's skip status.
 
-#### Aggregation — what does one mark represent?
+#### 3. Aggregation
 
-| Field | Choices and dependencies |
+| Field | Choices |
 | --- | --- |
-| Source | Single, Ao5, Ao12, Ao100. An official Ao uses History membership. An enabled attempt condition produces a **Filtered Ao**; see the window rules below. Attempt count uses Single. |
-| Group by | Attempt, Day, Week, Month, Entire range or Value bins. An attempt point may be placed by solve number or timestamp; neither changes the measurement. |
-| Statistic | Attempt: observed value. Calendar/entire range: Mean of numeric Singles, Sum for additive values only, or Last ending window for Ao. Attempt count: Count or Attempts per calendar day over a calendar range. Value bins: Frequency. No sum of TPS or mean of overlapping Ao windows. |
-| Bin width | Value bins only. A positive width in the chosen metric's units: defaults 1 s for Time and 0.25 turns/s for TPS. A Single count metric requires an integer width ≥ 1; an Ao mean of counts may be fractional. Attempt count measures volume, not a histogram of identical ones. |
+| Group by | Attempt, Auto (Day/Week), Day, Week, Month, Entire period, Value buckets. |
+| Statistic | Per attempt: observed value. Calendar/entire period: mean or additive sum of Singles, or last ending Ao. Attempt count: count or attempts per calendar day. Value buckets: count of observations. |
+| Bucket width | For Value buckets only: Auto or a fixed positive width in the metric's units. Automatic width follows the algorithm below; fixed widths remain the same when filters change. |
 
-#### Presentation — how is it displayed?
+#### 4. Presentation
 
-| Field | Choices and dependencies |
+| Field | Choices |
 | --- | --- |
-| Chart type | Line, Columns or Grouped columns for comparable series; Stacked columns for additive parts measured on a common sample; Pie for non-overlapping parts of one whole; Histogram for Value bins. Selecting Histogram sets Value bins and exposes the same bin-width field, not a second one. |
-| Axis / breakdown | Solve number, timestamp, calendar period, value interval, or method steps as appropriate. All simultaneous numeric series share compatible units and a common x-axis. A pie cannot contain both All F2L pairs and their individual pairs. |
-| Show bins as | Count or Percent of plotted values. Series in a comparison share bin edges but have their own denominators. Label observations as **solves** for Single and **windows** for Ao. |
-| Labels and annotations | Card/series names; units follow the metric. Optional session PBs and DNF markers for solve time. A PB is a strictly better verified Single than all earlier eligible times in the session, not just the fastest visible point. An annotation never changes membership. |
-| Quick controls on the card | Optional; configured below. Without controls the card displays its fixed query. |
+| Chart type | Line, columns, stacked columns, pie or histogram. A pie represents one breakdown over the period; a histogram requires Value buckets. |
+| Axis | Solve number, calendar period or value ranges, depending on grouping. Simultaneously visible series share compatible axes and units. |
+| Quick controls | Optional Compare series or Switch one setting. Configure the affected series, available choices and starting selection. |
 
-### How to add quick controls to a custom card
+### Quick controls
 
-In **Presentation → Quick controls on the card → Add control**, choose:
+**Presentation → Quick controls** exposes choices on the saved chart.
 
-1. **Change:** Source, Metric, Solve segment, Component, Group by, Bin width or Series visibility.
-2. **Applies to:** one series, selected series or the whole card. Bin width and Group by are card-wide.
-3. **Mode:** **Compare** permits independently visible options on compatible axes; **Switch** selects exactly one option and updates the units, labels and contributor links together. Fixed fields need no control.
-4. **Options, label and default selection:** name the control and choose which options appear and which start selected. A saved Compare must start with at least one selection. Interacting with the preview does **not** overwrite the configured defaults.
+- **Compare series.** For Solve Time, select the four sources Single, Ao5, Ao12 and Ao100 in Data. Expose the resulting four series' visibility as a control and choose which lines start visible. Each toggle affects only its own line.
+- **Switch one setting.** For Step Time, expose **Component** with Full, Recognition and Execution. One choice applies to every part of every column. Its grouping is configured in Explore, not as a quick control on the default chart. The same kind of control can change the scope of two custom F2L lines from the whole group to a particular pair while leaving their filters intact.
 
-For **Solve Time**, add one Time series, then **Change: Source → Applies to: Time → Compare → Single, Ao5, Ao12, Ao100 → Defaults: Single + Ao5**. Tapping Ao12 adds a third line; turning Single off leaves both Ao lines. This requires neither four hand-built cards nor four copies of the series. For **Step Time**, use **Component → Whole card → Switch → Full / Recognition / Execution → Default: Full**; all slices and the denominator change together.
+A control can expose source, metric, segment, component or grouping when appropriate for the chart. A switch that changes units changes the whole view and its axis label. Validate the offered choices in Explore. Trying a control in the preview does not rewrite the saved starting choice.
 
-Use the control as the legend when it already identifies the series. On narrow screens use **Series: 2 of 4** (checkbox list) or **Component: Full** (single-choice list) instead of clipping labels. Temporarily hiding all lines shows **Select a series** and leaves the control available. In v1, allow one Compare dimension per series and reject two controls writing the same field on overlapping targets. A Switch between seconds and TPS is valid only if the resulting visible chart has compatible units. If an option has no data, keep the selection and explain why. Runtime choices survive a trip to History, not a session switch or restart; change defaults through Edit.
+## How to read the numbers
 
-## 3. Architecture and data model
+### Time, windows and dates
 
-Build on the [existing architecture](architecture.md), not a parallel statistics store. History owns solve summaries, versioned step analyses and official average anchors. Charts reads them. The query evaluator decides membership, availability, units and group values; rendering consumes its results. Explore validation and the evaluator share one catalogue of valid metric/segment/component combinations.
+**Single** uses one attempt. A numeric solve time requires a verified result; a verified time can be used without step telemetry. **Ao5, Ao12 and Ao100** use [the same windows and trim rules as History](practice-sessions-solve-breakdowns-and-rolling-average-history.md#rolling-averages-and-comparison-bars). For a non-time metric such as TPS, take the mean of the available measurements from the retained solves. Do not rank and trim a second time by TPS. Whole-solve TPS uses turns divided by verified solve duration; for an F2L group, divide the group's turns by its full time *within each solve* before averaging across solves.
 
-| Proposed model | Stored or derived? | Contents |
+Filters select **existing results** from the chosen History source before calendar grouping or building a distribution. For Ao, a filter can test the result itself or the original window members. It never removes a member from a window or creates a new window. For example, five solves of 25, 30, 35, 45 and 50 seconds give an official Ao5 of 36.67 s:
+
+- **Result → Solve time < 40 s:** this Ao5 is shown because 36.67 < 40.
+- **All window members → Solve time ≤ 40 s:** this Ao5 is excluded because it contains 45 s and 50 s solves, even though the 50 s solve was trimmed. Every member must have verified time within the limit; DNFs do not pass a numeric comparison.
+
+The display range selects which results appear, not who may be in a window. For example, the first Ao5 in January may include December solves. On a day, week or month axis, a Single mean uses the measured solves in the period; an Ao series shows the last window ending in that period that passes the explicit filters. Do not average overlapping windows or implicitly replace a DNF window with an earlier success. A DNF has no numeric solve time. It does not go in the zero bucket or on the zero line. Official Ao still handles confirmed DNFs as it does today.
+
+### Breakdowns, missing telemetry and skips
+
+For charts that depend on step analysis, use the current session method. Only comparable solves, whose saved method and step order match it, contribute step data. Changing the session method changes the available steps, without reinterpreting old solves. Whole-solve time and TPS remain available across methods. For an Ao step view, use the window's original retained members and the compatibility rules of History; if its anchor method does not match the current method, no comparable breakdown is available.
+
+A **known skip has zero contribution to time spent**; missing data does not. If three solves contain a 4 s PLL, a confirmed PLL skip and no PLL data, the chart gives 2 s across two measured solves. Filtering out PLL skips gives 4 s across one. History's step average omits skips because it reports the time for a step that was performed. Neither view changes the saved breakdown. If regrip or TPS evidence is missing, omit that observation rather than substituting zero.
+
+For every stacked column, use one sample measured for all displayed parts and calculate the mean of each part over that sample. Step Time uses the steps of the chosen method. For CFOP, combine the four F2L pair times for the selected component within each solve before averaging across solves. Individual pair charts remain available in Explore, and the History breakdown remains unchanged. Recognition & Execution sums each component across steps within a solve, then averages those two totals across solves. The average height of either stack describes measured step time, not necessarily the verified timer result. If not enough data exists for the stack, leave a gap. The same common-sample rule applies to pie charts created in Explore; a zero total means there is no pie to draw.
+
+### Practice Volume
+
+Count saved attempts, including DNF, unless the chart filters them out. Divide by the calendar days in the visible part of each week, not the number of days the solver practiced. For a full week, 42 attempts on three training days is 6 attempts per day; the chart also shows the weekly count in its details. For the current week, count through today. A partial boundary week uses only days inside the selected range. For an attempt-count range, use the dates spanned by the selection and indicate when the first day is partial. Do not show earlier days with no recorded session history as known inactivity.
+
+### Automatic calendar grouping
+
+Step Time and Recognition & Execution start with Single and use arithmetic means of individual solves. Their default grouping is **Auto**. For a densely practiced period, daily means show short-term changes. For an irregular practice schedule, weekly means provide a less fragmented view.
+
+Proposed rule for Auto, using the visible period and attempts eligible for the chart before the component is switched:
+
+- For a period spanning at most seven calendar days, group by day.
+- Otherwise, group by day if at least half the calendar days have contributing solves and the median number of contributors per active day is at least three. In all other cases, group by calendar week (Monday to Sunday).
+- Use the actual contributing solves in each period, including for a partial first or last week. A day or week without contributors is a gap, not a zero.
+
+Show the chosen granularity, e.g. **Auto (Week)**. For both charts, the grouping setting (Auto / Day / Week / Month) is changed only in Explore. Automatic grouping does not change the dashboard period.
+
+### Adaptive Solve Time Buckets
+
+The goal is to distinguish meaningful changes at the solver's usual speed without spending most of the chart on rare outliers. Use narrow buckets for the central distribution, wider buckets towards both tails and a single bucket for each extreme tail.
+
+Proposed algorithm for automatic buckets. Both fine and coarse widths are selected from the same list of durations, in seconds: **0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120**.
+
+1. Take the numeric solve times in the chart's selected period, after its filters. Use verified times only; DNF and unavailable results are not numeric observations. If there are no values, show an empty state.
+2. Find the median M and the 5th and 95th percentiles (P5, P95). Use nearest-rank percentiles: sort the values, and take the value at position ceil(p × N), with p expressed as a fraction and positions starting at one. Use the usual median (mean of the middle two for even N). With fewer than 20 values, 5% is less than one observation. If M > 0, limit the central-range bounds to [M/2, 2M] before the next steps so one extreme value cannot set the resolution. All observations still enter buckets, including those outside these bounds.
+3. Choose the largest listed fine width w that does not exceed M/30, or 0.1 s if none qualifies. For a median of 5 s this gives 0.1 s; for 30 s it gives 1 s. Choose the smallest listed coarse width W that is at least 10w, or 120 s if none qualifies.
+4. Round the lower bound down and the upper bound up to multiples of W, creating a central range [L, U). If L = U, increase U by W. If the central range would contain more than 40 fine buckets, advance w to the next listed width, choose W again and repeat. If even 120 s is too narrow, use 40 consecutive 120 s buckets with L = max(0, (floor(M / 120) − 20) × 120) and U = L + 4800 s. All remaining values go into the tails.
+5. On each side of the central range, create up to two adjacent buckets of width W, with one final bucket containing all remaining values beyond them. Discard negative time ranges and empty buckets at the outer edges; retain empty buckets between occupied ones.
+
+| Example central range | Fine buckets | Slower tail buckets |
 | --- | --- | --- |
-| Dashboard definition | Persist, versioned | User default or override keyed by stable session ID; ordered cards, layout, shared range. An inherited dashboard has no separate session copy. |
-| Card definition | Persist within dashboard | Stable card/series IDs, optional range override, metric/segment/component, typed common and per-series rules, source/group/statistic/width, presentation, control bindings, options and defaults. Store step identifiers, not translated labels. |
-| Chart result | Derived, disposable | Exact values or missing reasons, units, anchor or interval, sample counts, contributor lookup and display labels. No new solve, recording or Ao rows. Resolve large contributor lists on demand from the same query revision. |
-| View state | Transient | Draft, live control selections, scroll, selected mark and return destination. Never persist these as measured results. |
+| P5 = 20 s, P95 = 40 s, median = 30 s | 20–21, 21–22, …, 39–40 (1 s) | 40–50, 50–60, ≥60 s |
+| P5 = 3 s, P95 = 7 s, median = 5 s | 3.0–3.1, 3.1–3.2, …, 6.9–7.0 (0.1 s) | 7–8, 8–9, ≥9 s |
 
-Read summary projections in batches. Request compatible analysis only for queries that need it; do not replay every compressed recording when opening Charts. Cache by session, query, method, data/analysis revision and calendar context. Invalidate after a solve addition/deletion, analysis replacement, relevant method change, local zone change or date rollover for relative ranges. On a session/range change discard late results of the previous query. Compute exact values before reducing the number of marks drawn; preserve endpoints, gaps, PBs and extremes. Tooltips and drill-down use original values. No chart payload, device identity or solve history belongs in production logs.
+The slower buckets in the first example appear only if there are observations extending into the tail. If slower results become common, P95 increases and the central region expands. The same rules also group unusually fast results on the lower side. These are counts per bucket, not probability density: draw equal-width categorical columns and label their actual intervals.
 
-## 4. Calculation rules and worked examples
+Each numeric observation belongs to exactly one bucket. Finite intervals include the lower bound and exclude the upper bound; exactly 24.00 belongs to the interval starting at 24. Compare measured values before rounding their display labels. Recompute Auto boundaries when the chosen observations change. With a fixed width, anchor the intervals at zero so boundaries stay consistent across filters. A histogram of Ao windows counts each numeric window once, rather than counting its member solves. If comparing multiple series, use common bucket boundaries derived from their combined observations. For other non-negative numeric metrics, the same algorithm can use the listed widths in the metric's units, omitting fractional widths for integer-valued counters.
 
-**Order of operations:** establish session and visible range → apply attempt rules to candidate history → select Singles or form eligible windows → retain observations whose anchor is in range → group → render. The first visible Ao may need members **before** the selected range. A date picker is not an implicit participant filter. Use History's deterministic ordering for tied timestamps. A Single point keeps its original solve number, not its rank after filtering.
+## Implementation boundary and checks
 
-**Official and filtered windows.** For official Ao, reuse History's eligibility, time precision, tie breaking and trimming. Verified completed attempts and confirmed DNF/DNS enter the window; untrusted completions and unknown results do not. Trim one best and one worst in Ao5/Ao12, five of each in Ao100; too many DNF/DNS yield a DNF time, not zero. Without five eligible attempts there is no Ao5. With an enabled participant rule, build the window from consecutive qualifying eligible attempts and label it **Filtered Ao5/12/100**, even if members happen to match History. Never persist it as official. Example: 25, 30, 35, 45, 50 s gives official Ao5 **36.67 s**. With **Solve time < 40 s**, only three attempts qualify; there is no Filtered Ao5 yet. This does not answer “which official Ao5 results were below 40 s?”
+We plan to use the Flutter charting library [fl_chart](https://pub.dev/packages/fl_chart) to render the new charts.
 
-**Metric eligibility.** Trim by whole-solve result once, never separately by TPS or step time. A trusted timer without telemetry contributes solve time. Whole-solve TPS needs turns and positive trusted full duration; mean TPS is the arithmetic mean of individual rates. For a step group, first divide the sum of its turns by the sum of its durations *inside each solve*. A regrip count needs orientation evidence. Missing is not zero. Keep the retained sample and the number actually measured visible. A DNF window may still have usable telemetry from retained completed members. A partial Single breakdown is useful in History but not a complete comparative breakdown.
+Use the existing session history, summaries and step analyses. Save chart definitions and their default selections, not copies of solve data or chart results. History remains authoritative for official Ao windows. Explore's preview and the dashboard evaluate the same definition; a chart renderer should not decide filters or window membership. Whole-solve summaries should not require replaying recordings simply to open the dashboard.
 
-**Method and skips.** Step details of an Ao require compatible complete analyses matching the anchor's method (preset and ordered steps), even when the anchor was trimmed. The Step Time card additionally requires the current session method: if the latest window in range is incompatible, explain why; do not silently substitute an older window. Changing a session method never reinterprets old recordings. A confirmed skip contributes **0 s** to a Charts duration question; an unobserved step has no numeric observation. For PLL values 4 s, skip, unknown, the mean is **2 s (2 of 3)**; filtering out skipped PLL gives **4 s (1 of 3)**. This differs deliberately from History's mean time *when the step was performed*. Membership and trim are the same; the metric answers a different question. Zero-duration TPS is undefined. For Steps skipped values 0, 2, unknown, weekly Mean is **1** (two measured solves) and Sum is **2**.
+Before calling the design implemented, verify that:
 
-**Compositions.** Recognition & Execution needs both complete totals for each contributor; a tooltip such as “8.4 s recognition + 16.2 s execution; 7 contributing solves” describes the stack, not the official Ao time. For the pie, use one sample measured for every selected step. Slice share = sum of that step's seconds / sum of all steps' seconds for the selected component. Label seconds as the mean per contributing solve. A zero denominator has no pie. Full solve time is the trusted timer duration excluding inspection; do not manufacture recognition/execution by subtracting one clock from another.
-
-**The default year range.** End on today's local date. Start on the later of the date 12 calendar months earlier and the date of the first surviving saved attempt in the session, before any series filters. When the month lacks the matching day, use its last day (e.g. February 29 becomes February 28 in a non-leap year). An empty session has no observations. This changes neither any card's own range nor the eligibility rules of a rolling window.
-
-**Calendar and gaps.** Use the current local time zone for display; date ranges include both boundary dates. Weeks start Monday. Group by local dates, not elapsed blocks of 24 hours. A daily Single mean uses numeric results for that date. A daily Ao uses the **last window ending that day**, including a DNF, never the last successful window. For time series, show a gap for missing/DNF time, not a line through it. Optional DNF markers sit off the numeric scale. If there are 32 eligible attempts for Ao100, show **32 of 100 eligible attempts**. Lack of telemetry alone does not hide Solve Time.
-
-**Practice volume.** Count each saved attempt once (including DNF and unavailable results); exclude deleted/unsaved attempts. Divide by calendar days within the displayed part of each week, including inactive days; do not divide by training days. Thus 42 attempts on three training days in a full week = **6 per day**, not 14. For the current week, count through today, never future days. Session settings have no creation timestamp: in v1 use the local date of the earliest surviving saved attempt as the start of known coverage, before applying result filters. Show earlier weeks as **No history**; clip the first week's denominator to covered dates and label it partial. A later completed week with no entries is zero *recorded attempts*. An empty session has no rate. Changing a result filter changes the numerator and label, not the calendar denominator. For this statistic require a contiguous calendar range; offer to replace a last-N-attempt or training-day range explicitly.
-
-**Histograms.** For width w, anchor bins at zero and use [k·w, (k+1)·w). Compare in measurement units **before display rounding**. With width 1 s, 22.99, 23.00, 23.99, 24.00, 24.80 and 25.00 give counts **1, 2, 2, 1** in bins beginning at 22, 23, 24 and 25. DNF and unknown time contribute to none; show how many were excluded. Keep empty internal bins visible. A source Ao contributes one numerical observation **per window**, not one per member. Percent divides by that series' numeric observations after filtering. If the requested width creates too many bins, suggest a wider bin or narrower range; never silently change boundaries.
-
-## 5. Validation and delivery
-
-These are acceptance criteria for implementation, not claims that Charts or its tests exist today.
-
-| Check | Evidence required |
-| --- | --- |
-| Starter parity | Build all five cards from a blank Explore draft. Compare saved definitions, defaults, values and contributor IDs against the templates after reopening. |
-| Novel questions | Build weekly mean F2L recognition with and without skips; a shared segment switch changes both series without losing their filters. Build a TPS histogram for skip-free solves and drill from one bin to precisely its members. |
-| Calculation regression | Use the numeric fixtures above plus equal-time trims, excess DNF, untrusted timing, sparse regrips, mixed Custom step orders, a trimmed anchor, and a range starting mid-window. Official time points and IDs must match History. |
-| Calendar and samples | Check the default range for sessions shorter and longer than a year, an empty session, a leap-day cutoff and a filter that excludes the first attempt. Also check a DST boundary, empty day, partial week, known zero vs no coverage, last-of-day DNF, stacked components with different missing members, and a zero-denominator pie. |
-| Interaction and accessibility | At 320 logical pixels with 150% text and on wide desktop: every option is reachable without horizontal clipping; selection is not color-only. Test keyboard, screen reader, reduced motion, return from History, empty session, no telemetry and all lines hidden. Provide a textual data view. |
-| Persistence and performance | Round-trip typed rules/defaults and overrides, test cancel/reset/session deletion, stale-result cancellation and analysis refresh. Benchmark cold and warm dashboards on 1k and 10k attempts with and without telemetry; record latency, memory and recordings read. Opening summary-only charts must read no raw recordings. |
-
-**Review decisions.** Keep one attempt-filter layer; do not add an ambiguous post-Ao filter. Keep missing evidence distinct from a measured skip. Expose one Compare dimension per series before introducing combinations the user cannot inspect. For a usability check, ask solvers to identify a trend, their largest time component and practice frequency using only the starter dashboard; target at least eight of ten completing those tasks without Explore. Use the result to revise defaults rather than expanding the editor by default.
-
-**Delivery boundary.** First validate the query model against the five recipes and independent fixtures; then ship Charts/History navigation and starter cards; then expose Explore and dashboard persistence using that same model. Ao50, cross-session comparison, heatmaps and exportable chart snapshots remain follow-ups to #8. This design PR changes no app UI, database schema, dependencies or supported devices.
+- All six default charts can be rebuilt in Explore, including their quick controls, and yield the same values and contributors after saving.
+- The F2L comparison example works. Verify both kinds of Ao filter, including trimmed members, and that neither changes the original window or value. Cover an Ao crossing a range boundary, a measured skip versus missing telemetry, and summing the four F2L pairs within each solve before calculating the mean.
+- Adaptive buckets handle fast and slow solves, sparse or equal values, extreme outliers, changing ranges and exact boundaries. Every numeric observation belongs to exactly one bucket, and both widths come from the defined list.
+- Auto grouping chooses days for dense practice and weeks for sparse practice; an explicit choice remains fixed.
+- The shared dashboard applies to a new session unless it has an override. Short and long histories, a method change and a partial week are readable without inventing results.
+- The dashboard and editor work on a compact phone and in a desktop browser. Opening a contributor in History and returning does not discard the current chart view.
