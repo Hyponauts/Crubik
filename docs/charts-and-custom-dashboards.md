@@ -129,11 +129,11 @@ Show the chosen granularity, e.g. **Auto (Week)**. For both charts, the grouping
 
 The goal is to distinguish meaningful changes at the solver's usual speed without spending most of the chart on rare outliers. Use narrow buckets for the central distribution, wider buckets towards both tails and a single bucket for each extreme tail.
 
-Proposed algorithm for automatic buckets. Both fine and coarse widths are selected from the same list of durations, in seconds: **0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120**.
+Proposed algorithm for automatic buckets. Both fine and coarse widths are selected from the same list of durations, in seconds: **0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120**. For integer-valued counters, remove fractional widths from this list before applying any of the following steps.
 
 1. Take the numeric solve times in the chart's selected period, after its filters. Use verified times only; DNF and unavailable results are not numeric observations. If there are no values, show an empty state.
 2. Find the median M and the 5th and 95th percentiles (P5, P95). Use nearest-rank percentiles: sort the values, and take the value at position ceil(p × N), with p expressed as a fraction and positions starting at one. Use the usual median (mean of the middle two for even N). With fewer than 20 values, 5% is less than one observation. If M > 0, limit the central-range bounds to [M/2, 2M] before the next steps so one extreme value cannot set the resolution. All observations still enter buckets, including those outside these bounds.
-3. Choose the largest listed fine width w that does not exceed M/30, or 0.1 s if none qualifies. For a median of 5 s this gives 0.1 s; for 30 s it gives 1 s. Choose the smallest listed coarse width W that is at least 10w, or 120 s if none qualifies.
+3. Choose the largest eligible fine width w that does not exceed M/30, or the smallest eligible width if none qualifies (0.1 s for time, 1 for integer counters). For a median of 5 s this gives 0.1 s; for 30 s it gives 1 s. Choose the smallest eligible coarse width W that is at least 10w, or the largest eligible width if none qualifies.
 4. Round the lower bound down and the upper bound up to multiples of W, creating a central range [L, U). If L = U, increase U by W. If the central range would contain more than 40 fine buckets, advance w to the next listed width, choose W again and repeat. If even 120 s is too narrow, use 40 consecutive 120 s buckets with L = max(0, (floor(M / 120) − 20) × 120) and U = L + 4800 s. All remaining values go into the tails.
 5. On each side of the central range, create up to two adjacent buckets of width W, with one final bucket containing all remaining values beyond them. Discard negative time ranges and empty buckets at the outer edges; retain empty buckets between occupied ones.
 
@@ -156,7 +156,7 @@ Before calling the design implemented, verify that:
 
 - All six default charts can be rebuilt in Explore, including their quick controls, and yield the same values and contributors after saving.
 - The F2L comparison example works. Verify both kinds of Ao filter, including trimmed members, and that neither changes the original window or value. Cover an Ao crossing a range boundary, a measured skip versus missing telemetry, and summing the four F2L pairs within each solve before calculating the mean.
-- Adaptive buckets handle fast and slow solves, sparse or equal values, extreme outliers, changing ranges and exact boundaries. Every numeric observation belongs to exactly one bucket, and both widths come from the defined list.
+- Adaptive buckets handle fast and slow solves, sparse or equal values (including an all-zero skipped-step count), extreme outliers, changing ranges and exact boundaries. Every numeric observation belongs to exactly one bucket, and both widths come from the eligible list.
 - Auto grouping chooses days for dense practice and weeks for sparse practice; an explicit choice remains fixed.
 - The shared dashboard applies to a new session unless it has an override. Short and long histories, a method change and a partial week are readable without inventing results.
 - The dashboard and editor work on a compact phone and in a desktop browser. Opening a contributor in History and returning does not discard the current chart view.
