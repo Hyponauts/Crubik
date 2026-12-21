@@ -52,7 +52,7 @@ class _CrubikPreviewState extends State<CrubikPreview> {
   void initState() {
     super.initState();
     final isFinish = widget.scenario == PreviewScenario.finish;
-    _clock = PreviewClock(live: !isFinish);
+    _clock = PreviewClock(live: false);
     _gateway = PreviewCubeGateway(_clock);
     _connection = CubeConnectionController(gateway: _gateway);
     final scrambles = isFinish
@@ -105,6 +105,7 @@ class _CrubikPreviewState extends State<CrubikPreview> {
         await _input.connect(PreviewCubeGateway.candidate);
         if (mounted) await _prepareSmartCube(_gateway.session!);
     }
+    if (mounted) _clock.resume();
   }
 
   Future<void> _prepareSmartCube(PreviewCubeSession cube) async {
@@ -121,6 +122,8 @@ class _CrubikPreviewState extends State<CrubikPreview> {
           cube.turn(CubeMove.parse('F'));
         }
       case PreviewScenario.finish:
+      case PreviewScenario.inspection:
+      case PreviewScenario.solving:
         for (final move in scramble.moves) {
           cube.turn(move);
         }
@@ -128,21 +131,18 @@ class _CrubikPreviewState extends State<CrubikPreview> {
         // the clock; it starts the real inspection phase.
         await Future<void>.delayed(Duration.zero);
         if (!mounted) return;
-        _clock.advance(const Duration(milliseconds: 4630));
-        replayPreviewFinish(_clock, cube);
+        if (widget.scenario == PreviewScenario.finish) {
+          _clock.advance(const Duration(milliseconds: 4630));
+          replayPreviewFinish(_clock, cube);
+        } else {
+          _clock.advance(const Duration(seconds: 4));
+          if (widget.scenario == PreviewScenario.inspection) return;
+          for (final move in scramble.inverse.moves.take(4)) {
+            _clock.advance(const Duration(milliseconds: 1350));
+            cube.turn(move);
+          }
+        }
         await Future<void>.delayed(Duration.zero);
-        if (mounted) _clock.resume();
-      case PreviewScenario.inspection:
-      case PreviewScenario.solving:
-        for (final move in scramble.moves) {
-          cube.turn(move);
-        }
-        _clock.advance(const Duration(seconds: 4));
-        if (widget.scenario == PreviewScenario.inspection) return;
-        for (final move in scramble.inverse.moves.take(4)) {
-          _clock.advance(const Duration(milliseconds: 1350));
-          cube.turn(move);
-        }
       default:
         break;
     }

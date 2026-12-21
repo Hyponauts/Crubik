@@ -39,11 +39,21 @@ void main() {
             expect(practice.phase, PracticePhase.needsSolvedCube);
           case PreviewScenario.inspection:
             expect(practice.phase, PracticePhase.inspection);
+            expect(
+              practice.inspectionRemaining,
+              lessThanOrEqualTo(const Duration(seconds: 11)),
+            );
           case PreviewScenario.solving:
             expect(practice.phase, PracticePhase.solving);
+            practice.abortSolve(practice.activeSolveToken!, saveAsDnf: true);
+            expect(
+              practice.pendingSolveReview!.inspectionElapsed,
+              const Duration(milliseconds: 5350),
+            );
           case PreviewScenario.finish:
             final solve = practice.pendingSolveReview!;
             final analysis = practice.analysisForCached(solve.id)!;
+            expect(solve.inspectionElapsed, const Duration(milliseconds: 4630));
             expect(solve.hasVerifiedTime, isTrue);
             expect(solve.moveCount, 66);
             expect(solve.turnsPerSecond, inInclusiveRange(2, 4));
