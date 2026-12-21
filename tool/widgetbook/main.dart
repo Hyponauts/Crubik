@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:widgetbook/widgetbook.dart';
 
 import 'preview.dart';
+import 'charts/charts_preview.dart';
 
 void main() => runApp(const CrubikWidgetbook());
 
@@ -12,7 +13,7 @@ class CrubikWidgetbook extends StatelessWidget {
   Widget build(BuildContext context) {
     return Widgetbook.material(
       themeMode: ThemeMode.dark,
-      initialRoute: '/?path=practice/input-selection',
+      initialRoute: '/?path=charts-design/dashboard',
       addons: [
         ViewportAddon(crubikViewports),
         TextScaleAddon(min: 1, max: 2, divisions: 4),
@@ -39,6 +40,18 @@ class CrubikWidgetbook extends StatelessWidget {
           ],
         ),
         WidgetbookComponent(
+          name: 'Charts design',
+          useCases: [
+            _chartsStory('Dashboard', ChartsStory.dashboard),
+            _chartsStory('Explore – solve time', ChartsStory.explore),
+            _chartsStory('Explore – filtered F2L', ChartsStory.filtered),
+            _chartsStory('Explore – adaptive buckets', ChartsStory.buckets),
+            _chartsStory('History', ChartsStory.history),
+            _chartsStory('No telemetry', ChartsStory.noTelemetry),
+            _chartsStory('Empty session', ChartsStory.empty),
+          ],
+        ),
+        WidgetbookComponent(
           name: 'Dialogs',
           useCases: [
             _story('Smart cube discovery', PreviewScenario.discovery),
@@ -56,6 +69,16 @@ WidgetbookUseCase _story(String name, PreviewScenario scenario) =>
       name: name,
       builder: (_) =>
           CrubikPreview(key: ValueKey(scenario), scenario: scenario),
+    );
+
+WidgetbookUseCase _chartsStory(String name, ChartsStory story) =>
+    WidgetbookUseCase(
+      name: name,
+      builder: (_) => CrubikPreview(
+        key: ValueKey(story),
+        scenario: PreviewScenario.history,
+        chartsStory: story,
+      ),
     );
 
 const crubikViewports = [

@@ -20,10 +20,16 @@ import 'widgets/solve_analysis_panel.dart';
 import 'widgets/solve_evidence_icon.dart';
 
 class SessionsView extends StatefulWidget {
-  const SessionsView({required this.practice, this.mobile = false, super.key});
+  const SessionsView({
+    required this.practice,
+    this.mobile = false,
+    this.showHeader = true,
+    super.key,
+  });
 
   final PracticeController practice;
   final bool mobile;
+  final bool showHeader;
 
   @override
   State<SessionsView> createState() => _SessionsViewState();
@@ -113,7 +119,9 @@ class _SessionsViewState extends State<SessionsView>
     }
     return SafeArea(
       child: Padding(
-        padding: widget.mobile
+        padding: !widget.showHeader
+            ? EdgeInsets.zero
+            : widget.mobile
             ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
             : const EdgeInsets.fromLTRB(20, 24, 20, 24),
         child: Center(
@@ -121,14 +129,16 @@ class _SessionsViewState extends State<SessionsView>
             constraints: const BoxConstraints(maxWidth: 960),
             child: Column(
               children: [
-                _AnalyzeHeader(
-                  practice: practice,
-                  showSessionControl: !widget.mobile,
-                  exportLabel: widget.mobile
-                      ? 'EXPORT SESSION'
-                      : 'COPY SESSION JSON',
-                ),
-                SizedBox(height: widget.mobile ? 10 : 16),
+                if (widget.showHeader)
+                  AnalyzeHeader(
+                    practice: practice,
+                    showSessionControl: !widget.mobile,
+                    exportLabel: widget.mobile
+                        ? 'EXPORT SESSION'
+                        : 'COPY SESSION JSON',
+                  ),
+                if (widget.showHeader)
+                  SizedBox(height: widget.mobile ? 10 : 16),
                 TabBar(
                   key: const Key('analyze-history-tabs'),
                   controller: _historyTabs,
@@ -304,11 +314,12 @@ class _RecentAverages extends StatelessWidget {
   }
 }
 
-class _AnalyzeHeader extends StatelessWidget {
-  const _AnalyzeHeader({
+class AnalyzeHeader extends StatelessWidget {
+  const AnalyzeHeader({
     required this.practice,
     required this.exportLabel,
     required this.showSessionControl,
+    super.key,
   });
 
   final PracticeController practice;

@@ -24,6 +24,7 @@ class PracticePage extends StatefulWidget {
     required this.inputCoordinator,
     required this.connectionController,
     this.initialDestination = PracticeDestination.practice,
+    this.analyzeBuilder,
     super.key,
   });
 
@@ -31,6 +32,7 @@ class PracticePage extends StatefulWidget {
   final PracticeInputCoordinator inputCoordinator;
   final CubeConnectionController connectionController;
   final PracticeDestination initialDestination;
+  final Widget Function(bool mobile)? analyzeBuilder;
 
   @override
   State<PracticePage> createState() => _PracticePageState();
@@ -208,7 +210,8 @@ class _PracticePageState extends State<PracticePage> {
 
   Widget _desktopContent() {
     if (_selectedIndex != 0) {
-      return SessionsView(practice: widget.practiceController);
+      return widget.analyzeBuilder?.call(false) ??
+          SessionsView(practice: widget.practiceController);
     }
     if (widget.practiceController.inputMode == PracticeInputMode.unselected) {
       return _InputModeChooser(
@@ -228,7 +231,8 @@ class _PracticePageState extends State<PracticePage> {
 
   Widget _mobileContent({required bool focusMode}) {
     if (_selectedIndex != 0) {
-      return SessionsView(practice: widget.practiceController, mobile: true);
+      return widget.analyzeBuilder?.call(true) ??
+          SessionsView(practice: widget.practiceController, mobile: true);
     }
     if (widget.practiceController.inputMode == PracticeInputMode.unselected) {
       return _InputModeChooser(

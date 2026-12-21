@@ -12,6 +12,7 @@ import 'package:crubik/features/practice/presentation/widgets/session_settings.d
 import 'package:flutter/material.dart';
 
 import 'preview_data.dart';
+import 'charts/charts_preview.dart';
 
 enum PreviewScenario {
   input,
@@ -30,9 +31,10 @@ enum PreviewScenario {
 }
 
 class CrubikPreview extends StatefulWidget {
-  const CrubikPreview({required this.scenario, super.key});
+  const CrubikPreview({required this.scenario, this.chartsStory, super.key});
 
   final PreviewScenario scenario;
+  final ChartsStory? chartsStory;
 
   @override
   State<CrubikPreview> createState() => _CrubikPreviewState();
@@ -78,12 +80,25 @@ class _CrubikPreviewState extends State<CrubikPreview> {
   }
 
   Future<void> _prepareScenario() async {
-    if (widget.scenario != PreviewScenario.emptyHistory) {
-      await seedPreviewHistory(_repository);
+    if (widget.scenario != PreviewScenario.emptyHistory &&
+        widget.chartsStory != ChartsStory.empty) {
+      await seedPreviewHistory(
+        _repository,
+        charts: widget.chartsStory != null,
+        noTelemetry: widget.chartsStory == ChartsStory.noTelemetry,
+      );
     }
     if (!mounted) return;
     await _practice.initialize();
     if (!mounted) return;
+    if (widget.chartsStory != null) {
+      await Future.wait(
+        _practice.solves
+            .where((solve) => solve.hasUsableStepAnalysis)
+            .map(_practice.analysisFor),
+      );
+      if (!mounted) return;
+    }
 
     switch (widget.scenario) {
       case PreviewScenario.input:
@@ -206,6 +221,13 @@ class _CrubikPreviewState extends State<CrubikPreview> {
           practiceController: _practice,
           inputCoordinator: _input,
           connectionController: _connection,
+          analyzeBuilder: widget.chartsStory == null
+              ? null
+              : (mobile) => ChartsPreview(
+                  practice: _practice,
+                  mobile: mobile,
+                  story: widget.chartsStory!,
+                ),
           initialDestination: switch (widget.scenario) {
             PreviewScenario.history ||
             PreviewScenario.emptyHistory => PracticeDestination.analyze,

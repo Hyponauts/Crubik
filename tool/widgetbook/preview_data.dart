@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:crubik/core/time/monotonic_clock.dart';
 import 'package:crubik/features/cube/application/cube_connection_gateway.dart';
@@ -55,20 +56,41 @@ void replayPreviewFinish(PreviewClock clock, PreviewCubeSession cube) {
   }
 }
 
-Future<void> seedPreviewHistory(MemorySolveHistoryRepository repository) async {
-  for (var index = 1; index <= 110; index++) {
+Future<void> seedPreviewHistory(
+  MemorySolveHistoryRepository repository, {
+  bool charts = false,
+  bool noTelemetry = false,
+}) async {
+  final count = charts ? 240 : 110;
+  for (var index = 1; index <= count; index++) {
     final method = SolveMethodConfig.preset(
       index % 8 == 0 ? SolveMethodPreset.fourLookCfop : SolveMethodPreset.cfop,
     );
     final stages = <SolveStageAnalysis>[];
     var total = Duration.zero;
     for (final (position, kind) in method.stages.indexed) {
-      final recognition = position == 0
+      final skipped =
+          charts && position == method.stages.length - 1 && index % 17 == 0;
+      final scale = charts
+          ? 1.20 + (count - index) / count * .48 + math.sin(index * 2.37) * .19
+          : 1.0;
+      final recognition = skipped || position == 0
           ? Duration.zero
-          : Duration(milliseconds: 300 + (index + 3 * position) % 9 * 155);
-      final execution = Duration(
-        milliseconds: 2100 + (index + position) % 6 * 390,
-      );
+          : Duration(
+              milliseconds: ((300 + (index + 3 * position) % 9 * 155) * scale)
+                  .round(),
+            );
+      final execution = skipped
+          ? Duration.zero
+          : Duration(
+              milliseconds:
+                  ((2100 + (index + position) % 6 * 390) * scale).round() +
+                  (charts &&
+                          position == method.stages.length - 1 &&
+                          index % 67 == 0
+                      ? 26000
+                      : 0),
+            );
       final moves = previewScrambles[index % 2].moves;
       total += recognition + execution;
       stages.add(
@@ -77,29 +99,45 @@ Future<void> seedPreviewHistory(MemorySolveHistoryRepository repository) async {
           recognitionTime: recognition,
           executionTime: execution,
           totalTime: total,
-          moves: moves.skip(position).take(7 + (index + position) % 7).toList(),
-          regripCount: index % 10 == 0 ? null : (index + position) % 3,
-          skipped: false,
+          moves: skipped
+              ? []
+              : moves.skip(position).take(7 + (index + position) % 7).toList(),
+          regripCount: skipped
+              ? 0
+              : index % 10 == 0
+              ? null
+              : (index + position) % 3,
+          skipped: skipped,
         ),
       );
     }
-    final hasAnalysis = index % 9 != 0 && index < 109;
+    final unavailable = charts ? index % 53 == 0 : index == 109;
+    final dnf = charts ? index % 47 == 0 : index == 110;
+    final hasAnalysis = !noTelemetry && index % 9 != 0 && !unavailable && !dnf;
     final solve = SolveRecord(
       id: 'preview-$index',
       scramble: previewScrambles[index % 2].toString(),
       elapsed: total,
       moveCount: stages.fold(0, (sum, step) => sum + step.moves.length),
-      createdAt: DateTime.utc(2026, 12, 4, 18, index * 3),
+      isMoveCountReliable: !noTelemetry,
+      createdAt: charts
+          ? DateTime(2026, 9, 5, 17).add(
+              Duration(
+                days: index ~/ 5 * 2 + index ~/ 24,
+                minutes: (index % 5) * 7,
+              ),
+            )
+          : DateTime.utc(2026, 12, 4, 18, index * 3),
       inputSource: SolveInputSource.smartCube,
       inspectionElapsed: const Duration(seconds: 8),
       startTrigger: SolveStartTrigger.firstMove,
       method: method,
-      outcome: switch (index) {
-        109 => SolveOutcome.unknown,
-        110 => SolveOutcome.dnf,
-        _ => SolveOutcome.completed,
-      },
-      timingIssues: {if (index == 109) SolveTimingIssue.cubeConnectionLost},
+      outcome: unavailable
+          ? SolveOutcome.unknown
+          : dnf
+          ? SolveOutcome.dnf
+          : SolveOutcome.completed,
+      timingIssues: {if (unavailable) SolveTimingIssue.cubeConnectionLost},
     );
     await repository.add(solve);
     if (!hasAnalysis) continue;

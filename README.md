@@ -120,6 +120,8 @@ Choose a scenario on the left, then open **Addons → Viewport** on the right to
 - **Analyze:** expand a Single, Ao5, Ao12 or Ao100 row to open its detail tabs. Scroll past the sample DNF and unavailable attempts for a verified Single with a full breakdown. The Ao tabs include the member list and navigation back to Single.
 - **Dialogs:** discover or inspect the simulated cube, or open session settings. Create temporary sessions, try Custom step ordering, and test reset or deletion confirmations without affecting app data.
 
+- **Charts design (prototype branch):** inspect the six-chart dashboard, Explore for solve time, a filtered F2L comparison, and adaptive buckets, as well as History, no-telemetry and empty-session states. Change series, filters, aggregation, presentation and quick controls; add, edit, remove or reorder charts. The fixture contains 240 synthetic attempts across several months and uses the existing history and rolling-average logic. The chart editor and profiles are in-memory design prototypes, not production persistence or the final chart engine. The overview screens use the actual application theme and navigation.
+
 For a static build, run the commands below and open [localhost:8080](http://127.0.0.1:8080/) in a browser. Serve it over HTTP rather than opening `index.html` directly. This build is separate from the production web bundle.
 
 ```sh
