@@ -42,11 +42,52 @@ class _ChartEditorState extends State<ChartEditor> {
       ? '2'
       : '1';
   var _previewExpanded = true;
+  String? _adjustment;
 
   PreviewSeries get _series => _draft.series[_seriesIndex];
+  List<PreviewSeries> get _measurementSeries => _draft.series
+      .where((item) => item.measurement == _series.measurement)
+      .toList();
+  List<int> get _measurementIndexes {
+    final seen = <int>{};
+    return [
+      for (final (index, series) in _draft.series.indexed)
+        if (seen.add(series.measurement)) index,
+    ];
+  }
+
+  void _editMeasurement(void Function(PreviewSeries) edit) {
+    final items = _measurementSeries;
+    for (final item in items) {
+      edit(item);
+    }
+    if (_series.metric == ChartMetric.attempts) {
+      final keep = _series;
+      _draft.series.removeWhere(
+        (item) =>
+            item.measurement == keep.measurement && !identical(item, keep),
+      );
+      _seriesIndex = _draft.series.indexOf(keep);
+      _filterScope = -1;
+    }
+  }
 
   void _change(VoidCallback mutation) => setState(() {
     mutation();
+    _adjustment = null;
+    if (!_draft.availableKinds.contains(_draft.kind)) {
+      _draft.kind = _draft.grouping == ChartGrouping.buckets
+          ? ChartKind.histogram
+          : ChartKind.columns;
+      _adjustment =
+          'Changed to ${_draft.kind.label.toLowerCase()}: this selection cannot be stacked.';
+    }
+    if (!_statistics.contains(_draft.statistic)) {
+      _draft.statistic = _statistics.first;
+    }
+    final choices = _draft.quickValues(widget.data.segments);
+    _draft.quickOptions?.retainAll(choices);
+    if (_draft.quickOptions?.isEmpty == true) _draft.quickOptions = null;
     _preview = _draft.copy();
   });
 
@@ -82,6 +123,14 @@ class _ChartEditorState extends State<ChartEditor> {
         ],
       ),
       const SizedBox(height: 8),
+      if (_adjustment != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(
+            _adjustment!,
+            style: const TextStyle(color: CrubikColors.muted, fontSize: 12),
+          ),
+        ),
       Expanded(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -166,12 +215,12 @@ class _ChartEditorState extends State<ChartEditor> {
         ),
       ),
       const SizedBox(height: 8),
-      if (!_draft.compatibleUnits)
-        const Padding(
+      if (_draft.compatibilityIssue != null)
+        Padding(
           padding: EdgeInsets.only(bottom: 6),
           child: Text(
-            'Choose series with compatible units before saving.',
-            style: TextStyle(color: CrubikColors.warning, fontSize: 12),
+            _draft.compatibilityIssue!,
+            style: const TextStyle(color: CrubikColors.warning, fontSize: 12),
           ),
         ),
       Row(
@@ -186,7 +235,9 @@ class _ChartEditorState extends State<ChartEditor> {
           Expanded(
             flex: 2,
             child: FilledButton(
-              onPressed: _draft.title.trim().isEmpty || !_draft.compatibleUnits
+              onPressed:
+                  _draft.title.trim().isEmpty ||
+                      _draft.compatibilityIssue != null
                   ? null
                   : () => widget.onSave(_draft.copy()),
               child: Text(
@@ -274,146 +325,168 @@ class _ChartEditorState extends State<ChartEditor> {
     ),
   );
 
-  Widget _data() => _section('1', 'Data', 'Choose what you want to measure.', [
-    OutlinedButton.icon(
-      onPressed: () async {
-        final selected = await pickPreviewRange(
-          context,
-          _draft.range,
-          allowDashboard: true,
-          first: widget.data.firstDate,
-          last: widget.data.lastDate,
-        );
-        if (mounted && selected != null) _change(() => _draft.range = selected);
-      },
-      icon: const Icon(Icons.date_range_outlined, size: 18),
-      label: Text(_draft.range.label),
-    ),
-    const PracticeSectionLabel('SERIES'),
-    Wrap(
-      spacing: 5,
-      runSpacing: 4,
-      children: [
-        for (final (index, series) in _draft.series.indexed)
-          ChoiceChip(
-            label: Text('${index + 1} · ${series.source.label}'),
-            selected: _seriesIndex == index,
-            onSelected: (_) => setState(() => _seriesIndex = index),
-            visualDensity: VisualDensity.compact,
-          ),
-        ActionChip(
-          avatar: const Icon(Icons.add, size: 16),
-          label: const Text('Add series'),
-          onPressed: () => _change(() {
-            _draft.series.add(_series.copy());
-            _seriesIndex = _draft.series.length - 1;
-          }),
-        ),
-      ],
-    ),
-    PreviewSelect(
-      label: 'Metric',
-      value: _series.metric,
-      values: ChartMetric.values,
-      display: (value) => value.label,
-      onChanged: (value) => _change(() {
-        _series.metric = value;
-        if (value != ChartMetric.time) _series.component = ChartComponent.full;
-        if ([ChartMetric.skipped, ChartMetric.attempts].contains(value)) {
-          _series.segment = 'Entire solve';
-        }
-        if (value == ChartMetric.attempts) _series.source = ChartSource.single;
-        if (_series.segment == 'Inspection' && value != ChartMetric.time) {
-          _series.segment = 'Entire solve';
-        }
-      }),
-    ),
-    const PracticeSectionLabel('SOURCE · HISTORY'),
-    Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      children: [
-        for (final source
-            in _series.metric == ChartMetric.attempts
-                ? [ChartSource.single]
-                : ChartSource.values)
-          FilterChip(
-            label: Text(source.label),
-            selected: _matchingSources.contains(source),
-            onSelected: (checked) => _change(() {
-              final index = _draft.series.indexWhere(
-                (item) => _sameMeasure(item, _series) && item.source == source,
-              );
-              if (checked && index < 0) {
-                _draft.series.add(_series.copy()..source = source);
-              }
-              if (!checked && index >= 0 && _draft.series.length > 1) {
-                _draft.series.removeAt(index);
-                _seriesIndex = _seriesIndex.clamp(0, _draft.series.length - 1);
-                _filterScope = -1;
-              }
+  Widget _data() => _section(
+    '1',
+    'Data',
+    '${_draft.series.length} series · ${_draft.range.label}',
+    [
+      OutlinedButton.icon(
+        onPressed: () async {
+          final selected = await pickPreviewRange(
+            context,
+            _draft.range,
+            allowDashboard: true,
+            data: widget.data,
+          );
+          if (mounted && selected != null) {
+            _change(() => _draft.range = selected);
+          }
+        },
+        icon: const Icon(Icons.date_range_outlined, size: 18),
+        label: Text(_draft.range.label),
+      ),
+      const PracticeSectionLabel('MEASUREMENTS'),
+      Wrap(
+        spacing: 5,
+        runSpacing: 4,
+        children: [
+          for (final index in _measurementIndexes)
+            ChoiceChip(
+              label: Text(
+                '${_draft.series[index].metric.label} · ${_draft.series[index].segment} · ${_draft.series[index].component.label}${_draft.series[index].filters.isEmpty ? '' : ' · filtered'}',
+              ),
+              selected: _series.measurement == _draft.series[index].measurement,
+              onSelected: (_) => setState(() => _seriesIndex = index),
+              visualDensity: VisualDensity.compact,
+            ),
+          ActionChip(
+            avatar: const Icon(Icons.add, size: 16),
+            label: const Text('Add comparison'),
+            onPressed: () => _change(() {
+              final nextId =
+                  _draft.series
+                      .map((item) => item.measurement)
+                      .reduce((a, b) => a > b ? a : b) +
+                  1;
+              _draft.series.add(_series.copy()..measurement = nextId);
+              _seriesIndex = _draft.series.length - 1;
             }),
-            visualDensity: VisualDensity.compact,
           ),
-      ],
-    ),
-    PreviewSelect(
-      label: 'Edit selected source',
-      value: _series.source,
-      values: _series.metric == ChartMetric.attempts
-          ? [ChartSource.single]
-          : ChartSource.values,
-      display: (value) => value.label,
-      onChanged: (value) => _change(() => _series.source = value),
-    ),
-    PreviewSelect(
-      label:
-          'Segment · ${widget.data.practice.selectedSession.method.displayName}',
-      value: _series.segment,
-      values:
-          [ChartMetric.attempts, ChartMetric.skipped].contains(_series.metric)
-          ? ['Entire solve']
-          : widget.data.segments
-                .where(
-                  (item) =>
-                      _series.metric == ChartMetric.time ||
-                      item != 'Inspection',
-                )
-                .toList(),
-      display: (value) => value,
-      onChanged: (value) => _change(() {
-        _series.segment = value;
-        if (value == 'Inspection') _series.component = ChartComponent.full;
-      }),
-    ),
-    if (_series.metric == ChartMetric.time && _series.segment != 'Inspection')
-      PreviewSelect(
-        label: 'Component',
-        value: _series.component,
-        values: ChartComponent.values,
-        display: (value) => value.label,
-        onChanged: (value) => _change(() => _series.component = value),
+        ],
       ),
-    if (_draft.series.length > 1)
-      Align(
-        alignment: Alignment.centerRight,
-        child: TextButton.icon(
-          onPressed: () => _change(() {
-            _draft.series.removeAt(_seriesIndex);
-            _seriesIndex = _seriesIndex.clamp(0, _draft.series.length - 1);
-            _filterScope = -1;
+      PreviewSelect(
+        label: 'Metric',
+        value: _series.metric,
+        values: ChartMetric.values,
+        display: (value) => value.label,
+        onChanged: (value) => _change(
+          () => _editMeasurement((series) {
+            series.metric = value;
+            if (value != ChartMetric.time) {
+              series.component = ChartComponent.full;
+            }
+            if ([ChartMetric.skipped, ChartMetric.attempts].contains(value)) {
+              series.segment = 'Entire solve';
+            }
+            if (value == ChartMetric.attempts) {
+              series.source = ChartSource.single;
+            }
+            if (series.segment == 'Inspection' && value != ChartMetric.time) {
+              series.segment = 'Entire solve';
+            }
           }),
-          icon: const Icon(Icons.remove_circle_outline, size: 17),
-          label: const Text('REMOVE SERIES'),
         ),
       ),
-  ]);
+      const PracticeSectionLabel('SOURCE · HISTORY'),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final source
+              in _series.metric == ChartMetric.attempts
+                  ? [ChartSource.single]
+                  : ChartSource.values)
+            FilterChip(
+              label: Text(source.label),
+              selected: _matchingSources.contains(source),
+              onSelected: (checked) => _change(() {
+                final index = _draft.series.indexWhere(
+                  (item) =>
+                      _sameMeasure(item, _series) && item.source == source,
+                );
+                if (checked && index < 0) {
+                  _draft.series.add(_series.copy()..source = source);
+                }
+                if (!checked && index >= 0 && _measurementSeries.length > 1) {
+                  final measurement = _series.measurement;
+                  _draft.series.removeAt(index);
+                  _seriesIndex = _draft.series.indexWhere(
+                    (item) => item.measurement == measurement,
+                  );
+                  _filterScope = -1;
+                }
+              }),
+              visualDensity: VisualDensity.compact,
+            ),
+        ],
+      ),
+      const Text(
+        'Each selected history source produces a series for this measurement. Add a comparison to choose another metric or segment.',
+        style: TextStyle(color: CrubikColors.muted, fontSize: 12),
+      ),
+      PreviewSelect(
+        label:
+            'Segment · ${widget.data.practice.selectedSession.method.displayName}',
+        value: _series.segment,
+        values:
+            [ChartMetric.attempts, ChartMetric.skipped].contains(_series.metric)
+            ? ['Entire solve']
+            : widget.data.segments
+                  .where(
+                    (item) =>
+                        _series.metric == ChartMetric.time ||
+                        item != 'Inspection',
+                  )
+                  .toList(),
+        display: (value) => value,
+        onChanged: (value) => _change(
+          () => _editMeasurement((series) {
+            series.segment = value;
+            if (value == 'Inspection') series.component = ChartComponent.full;
+          }),
+        ),
+      ),
+      if (_series.metric == ChartMetric.time && _series.segment != 'Inspection')
+        PreviewSelect(
+          label: 'Component',
+          value: _series.component,
+          values: ChartComponent.values,
+          display: (value) => value.label,
+          onChanged: (value) => _change(
+            () => _editMeasurement((series) => series.component = value),
+          ),
+        ),
+      if (_measurementIndexes.length > 1)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => _change(() {
+              final measurement = _series.measurement;
+              _draft.series.removeWhere(
+                (series) => series.measurement == measurement,
+              );
+              _seriesIndex = 0;
+              _filterScope = -1;
+            }),
+            icon: const Icon(Icons.remove_circle_outline, size: 17),
+            label: const Text('REMOVE MEASUREMENT'),
+          ),
+        ),
+    ],
+  );
 
   bool _sameMeasure(PreviewSeries a, PreviewSeries b) =>
-      a.metric == b.metric &&
-      a.segment == b.segment &&
-      a.component == b.component &&
-      a.filters.length == b.filters.length;
+      a.measurement == b.measurement;
   Set<ChartSource> get _matchingSources => {
     for (final item in _draft.series)
       if (_sameMeasure(item, _series)) item.source,
@@ -624,7 +697,7 @@ class _ChartEditorState extends State<ChartEditor> {
   Widget _aggregation() => _section(
     '3',
     'Aggregation',
-    'Group selected results and calculate a value.',
+    '${_draft.grouping.label} · ${_draft.statistic.label}',
     [
       PreviewSelect(
         label: 'Group by',
@@ -639,6 +712,9 @@ class _ChartEditorState extends State<ChartEditor> {
           if (value == ChartGrouping.buckets) {
             _draft.kind = ChartKind.histogram;
           } else if (_draft.kind == ChartKind.histogram) {
+            _draft.kind = ChartKind.columns;
+          } else if (_draft.kind == ChartKind.pie &&
+              value != ChartGrouping.period) {
             _draft.kind = ChartKind.columns;
           }
         }),
@@ -685,7 +761,7 @@ class _ChartEditorState extends State<ChartEditor> {
   Widget _presentation() => _section(
     '4',
     'Presentation',
-    'Decide how your chart looks and behaves.',
+    '${_draft.kind.label} · ${_draft.quickControl.label}',
     [
       TextFormField(
         initialValue: _draft.title,
@@ -698,14 +774,7 @@ class _ChartEditorState extends State<ChartEditor> {
       PreviewSelect(
         label: 'Chart type',
         value: _draft.kind,
-        values: _draft.grouping == ChartGrouping.buckets
-            ? [ChartKind.histogram]
-            : [
-                ChartKind.line,
-                ChartKind.columns,
-                ChartKind.stacked,
-                ChartKind.pie,
-              ],
+        values: _draft.availableKinds,
         display: (value) => value.label,
         onChanged: (value) => _change(() {
           _draft.kind = value;
@@ -715,6 +784,11 @@ class _ChartEditorState extends State<ChartEditor> {
           }
         }),
       ),
+      if (!_draft.canStack && _draft.grouping != ChartGrouping.buckets)
+        const Text(
+          'Stacked columns and pie require non-overlapping parts of one additive metric (time, turns or regrips).',
+          style: TextStyle(color: CrubikColors.muted, fontSize: 11),
+        ),
       InputDecorator(
         decoration: const InputDecoration(
           labelText: 'Axis',
@@ -795,8 +869,8 @@ class _ChartEditorState extends State<ChartEditor> {
           color: Colors.transparent,
           child: SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Solve number / By day'),
-            subtitle: const Text('Show axis switch on chart'),
+            title: const Text('By solve / By day'),
+            subtitle: const Text('Expose axis switch in quick settings'),
             value: _draft.showDailySwitch,
             onChanged: (value) => _change(() => _draft.showDailySwitch = value),
           ),

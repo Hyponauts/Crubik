@@ -72,7 +72,12 @@ class PlotData {
       series.every((item) => item.values.every((value) => value == null));
 }
 
-typedef _Range = ({DateTime start, DateTime end, int minPosition});
+typedef ResolvedPreviewRange = ({
+  DateTime start,
+  DateTime end,
+  int minPosition,
+  int maxPosition,
+});
 typedef _Point = ({PreviewResult result, double value});
 typedef _Part = ({PreviewSeries series, String label, int color});
 
@@ -141,33 +146,44 @@ class PreviewChartData {
     ...practice.selectedSession.method.stages.map((step) => step.shortLabel),
   ];
 
-  _Range _range(PreviewRange range) {
-    final last = _day(lastDate);
-    final end = last.add(const Duration(days: 1));
+  DateTime get referenceDate =>
+      DateTime.now().isBefore(lastDate) ? lastDate : DateTime.now();
+
+  ResolvedPreviewRange resolveRange(PreviewRange range) {
+    final today = _day(referenceDate);
     final first = _day(firstDate);
-    final start = switch (range.kind) {
-      RangeKind.year => DateTime(last.year - 1, last.month, last.day),
-      RangeKind.days => end.subtract(Duration(days: range.count)),
-      RangeKind.weeks => end.subtract(Duration(days: range.count * 7)),
-      RangeKind.months => DateTime(
-        last.year,
-        last.month - range.count,
-        last.day,
-      ),
-      RangeKind.dates => range.start ?? first,
-      RangeKind.attempts when solves.isNotEmpty => _day(
-        solves[math.max(0, solves.length - range.count)].createdAt.toLocal(),
-      ),
-      _ => first,
+    int? position(RangeBound bound) => switch (bound.kind) {
+      RangeBoundKind.solve => bound.count,
+      RangeBoundKind.recent => math.max(1, solves.length - bound.count + 1),
+      RangeBoundKind.first => 1,
+      _ => null,
     };
+    DateTime date(RangeBound bound) {
+      final index = position(bound);
+      if (index != null && solves.isNotEmpty) {
+        return _day(
+          solves[(index - 1).clamp(0, solves.length - 1)].createdAt.toLocal(),
+        );
+      }
+      return switch (bound.kind) {
+        RangeBoundKind.now => today,
+        RangeBoundKind.date => _day(bound.date ?? today),
+        RangeBoundKind.relative => _ago(
+          today,
+          bound.count.clamp(0, 10000),
+          bound.unit,
+        ),
+        _ => first,
+      };
+    }
+
+    final start = date(range.from);
+    final endDate = date(range.to);
     return (
-      start: start.isBefore(first) ? first : _day(start),
-      end: range.kind == RangeKind.dates && range.end != null
-          ? _day(range.end!).add(const Duration(days: 1))
-          : end,
-      minPosition: range.kind == RangeKind.attempts
-          ? math.max(1, solves.length - range.count + 1)
-          : 1,
+      start: start.isBefore(first) ? first : start,
+      end: DateTime(endDate.year, endDate.month, endDate.day + 1),
+      minPosition: position(range.from) ?? 1,
+      maxPosition: position(range.to) ?? solves.length,
     );
   }
 
@@ -329,9 +345,14 @@ class PreviewChartData {
     return any ? filters.any(matches) : filters.every(matches);
   }
 
-  List<_Point> _points(_Part part, PreviewChart chart, _Range range) => [
+  List<_Point> _points(
+    _Part part,
+    PreviewChart chart,
+    ResolvedPreviewRange range,
+  ) => [
     for (final result in results[part.series.source]!)
       if (result.position >= range.minPosition &&
+          result.position <= range.maxPosition &&
           !result.date.isBefore(range.start) &&
           result.date.isBefore(range.end) &&
           _matches(result, chart.filters, chart.matchAny) &&
@@ -349,8 +370,8 @@ class PreviewChartData {
         grouping: chart.grouping.label,
       );
     }
-    final range = _range(
-      chart.range.kind == RangeKind.dashboard ? dashboardRange : chart.range,
+    final range = resolveRange(
+      chart.range.inheritsDashboard ? dashboardRange : chart.range,
     );
     final parts = <_Part>[
       for (final (index, spec) in chart.series.indexed)
@@ -421,6 +442,7 @@ class PreviewChartData {
     if (grouping == ChartGrouping.attempt) {
       for (final result in results[ChartSource.single]!) {
         if (result.position >= range.minPosition &&
+            result.position <= range.maxPosition &&
             !result.date.isBefore(range.start) &&
             result.date.isBefore(range.end)) {
           keys.add('${result.position}');
@@ -477,7 +499,7 @@ class PreviewChartData {
     String Function(PreviewResult) key,
     ChartGrouping grouping,
     PreviewChart chart,
-    _Range range,
+    ResolvedPreviewRange range,
   ) {
     final groups = <String, List<_Point>>{};
     for (final point in points) {
@@ -627,15 +649,18 @@ class PreviewChartData {
     String number(double value) => value == value.roundToDouble()
         ? value.toStringAsFixed(0)
         : value.toStringAsFixed(1);
-    final labels = [
+    final ranges = [
       for (final bucket in used)
         bucket.$2.isInfinite
             ? '≥${number(bucket.$1)}'
             : '${number(bucket.$1)}–${number(bucket.$2)}',
     ];
     return PlotData(
-      labels: labels,
-      bucketRanges: labels,
+      labels: [
+        for (final bucket in used)
+          bucket.$2.isInfinite ? '≥${number(bucket.$1)}' : number(bucket.$1),
+      ],
+      bucketRanges: ranges,
       series: [
         for (final (index, part) in parts.indexed)
           PlotSeries(
@@ -666,6 +691,26 @@ class PreviewChartData {
 }
 
 DateTime _day(DateTime date) => DateTime(date.year, date.month, date.day);
+DateTime _ago(DateTime date, int count, RelativeUnit unit) {
+  if (unit == RelativeUnit.days || unit == RelativeUnit.weeks) {
+    return DateTime(
+      date.year,
+      date.month,
+      date.day - count * (unit == RelativeUnit.weeks ? 7 : 1),
+    );
+  }
+  final month = DateTime(
+    date.year,
+    date.month - count * (unit == RelativeUnit.years ? 12 : 1),
+    1,
+  );
+  return DateTime(
+    month.year,
+    month.month,
+    math.min(date.day, DateTime(month.year, month.month + 1, 0).day),
+  );
+}
+
 DateTime _calendar(DateTime value, ChartGrouping grouping) {
   final date = _day(value);
   return switch (grouping) {

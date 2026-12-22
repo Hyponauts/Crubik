@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:fl_chart/fl_chart.dart';
 
 import 'package:crubik/core/data/crubik_database.dart';
 import 'package:crubik/core/theme/app_theme.dart';
@@ -295,34 +296,26 @@ void main() {
       ),
       findsAtLeast(4),
     );
-    final currentBar = find.byKey(const Key('stage-current-cross'));
-    final averageBar = find.byKey(const Key('stage-average-cross'));
-    final currentRect = tester.getRect(currentBar);
-    final averageRect = tester.getRect(averageBar);
-    expect(currentRect.width, 18);
-    expect(averageRect.width, 6);
-    expect(averageRect.left, closeTo(currentRect.right, 0.01));
-    final currentSegments = find.descendant(
-      of: currentBar,
-      matching: find.byType(ColoredBox),
-    );
-    final averageSegments = find.descendant(
-      of: averageBar,
-      matching: find.byType(ColoredBox),
-    );
-    expect(currentSegments, findsWidgets);
-    expect(averageSegments, findsWidgets);
-    for (final segment in currentSegments.evaluate()) {
-      expect(
-        tester.getSize(find.byWidget(segment.widget)).width,
-        greaterThan(0),
-      );
+    final overview = tester
+        .widget<BarChart>(find.byKey(const Key('overview-axis')))
+        .data
+        .barGroups
+        .first;
+    final currentBar = overview.barRods.first;
+    final averageBar = overview.barRods[1];
+    expect(currentBar.width, 18);
+    expect(averageBar.width, 6);
+    expect(overview.barsSpace, 0);
+    expect(currentBar.rodStackItems, isNotEmpty);
+    expect(averageBar.rodStackItems, isNotEmpty);
+    for (final segment in currentBar.rodStackItems) {
+      expect(segment.toY, greaterThan(segment.fromY));
     }
-    for (final segment in averageSegments.evaluate()) {
-      final coloredBox = segment.widget as ColoredBox;
-      expect(tester.getSize(find.byWidget(coloredBox)).width, greaterThan(0));
-      expect(coloredBox.color.a, lessThan(1));
+    for (final segment in averageBar.rodStackItems) {
+      expect(segment.toY, greaterThan(segment.fromY));
+      expect(segment.color!.a, lessThan(1));
     }
+    expect(currentBar.rodStackItems.first.fromY, 0);
     final tabs = tester.widget<TabBar>(find.byType(TabBar));
     expect(tabs.labelStyle?.fontSize, tabs.unselectedLabelStyle?.fontSize);
     expect(tabs.labelStyle?.fontSize, 9);
@@ -340,14 +333,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tps-bar-CROSS')), findsOneWidget);
     expect(find.text('TPS Ao100'), findsOneWidget);
-    final currentTps = find.byKey(const Key('tps-current-CROSS'));
-    final averageTps = find.byKey(const Key('tps-average-CROSS'));
-    expect(tester.getSize(currentTps).width, 18);
-    expect(tester.getSize(averageTps).width, 6);
-    expect(
-      tester.getRect(averageTps).left,
-      closeTo(tester.getRect(currentTps).right, 0.01),
-    );
+    final tps = tester
+        .widget<BarChart>(find.byKey(const Key('tps-axis')))
+        .data
+        .barGroups
+        .first;
+    expect(tps.barRods.first.width, 18);
+    expect(tps.barRods[1].width, 6);
+    expect(tps.barsSpace, 0);
+    expect(tps.barRods[1].color!.a, lessThan(1));
     expect(
       find.descendant(
         of: find.byKey(const Key('tps-axis')),

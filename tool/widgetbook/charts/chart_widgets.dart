@@ -80,16 +80,14 @@ Future<PreviewRange?> pickPreviewRange(
   BuildContext context,
   PreviewRange current, {
   required bool allowDashboard,
-  required DateTime first,
-  required DateTime last,
+  required PreviewChartData data,
 }) => showDialog<PreviewRange>(
   context: context,
   useRootNavigator: false,
   builder: (context) => _RangeDialog(
     current: current,
     allowDashboard: allowDashboard,
-    first: first,
-    last: last,
+    data: data,
   ),
 );
 
@@ -97,114 +95,267 @@ class _RangeDialog extends StatefulWidget {
   const _RangeDialog({
     required this.current,
     required this.allowDashboard,
-    required this.first,
-    required this.last,
+    required this.data,
   });
   final PreviewRange current;
   final bool allowDashboard;
-  final DateTime first;
-  final DateTime last;
+  final PreviewChartData data;
 
   @override
   State<_RangeDialog> createState() => _RangeDialogState();
 }
 
 class _RangeDialogState extends State<_RangeDialog> {
-  late RangeKind _kind = widget.current.kind;
-  late final _count = TextEditingController(text: '${widget.current.count}');
-  late DateTime _start = widget.current.start ?? widget.first;
-  late DateTime _end = widget.current.end ?? widget.last;
+  late PreviewRange _draft = widget.current;
+  int _presetRevision = 0;
+
+  void _set(PreviewRange range, {bool preset = false}) => setState(() {
+    _draft = range;
+    if (preset) _presetRevision++;
+  });
+
+  bool _validBound(RangeBound bound) => switch (bound.kind) {
+    RangeBoundKind.date => bound.date != null,
+    RangeBoundKind.solve =>
+      bound.count > 0 && bound.count <= widget.data.solves.length,
+    RangeBoundKind.relative ||
+    RangeBoundKind.recent => bound.count > 0 && bound.count <= 10000,
+    _ => true,
+  };
 
   @override
-  void dispose() {
-    _count.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Period'),
-    content: SizedBox(
-      width: 320,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PreviewSelect(
-              label: 'Range',
-              value: _kind,
-              values: RangeKind.values
-                  .where(
-                    (kind) =>
-                        widget.allowDashboard || kind != RangeKind.dashboard,
-                  )
-                  .toList(),
-              display: (kind) => kind.label,
-              onChanged: (kind) => setState(() => _kind = kind),
-            ),
-            if ([
-              RangeKind.days,
-              RangeKind.weeks,
-              RangeKind.months,
-              RangeKind.attempts,
-            ].contains(_kind)) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _count,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: _kind.label.replaceFirst('Last N ', 'Number of '),
-                  border: const OutlineInputBorder(),
+  Widget build(BuildContext context) {
+    final resolved = widget.data.resolveRange(_draft);
+    final valid =
+        _draft.inheritsDashboard ||
+        (_validBound(_draft.from) &&
+            _validBound(_draft.to) &&
+            resolved.start.isBefore(resolved.end) &&
+            (widget.data.solves.isEmpty ||
+                resolved.minPosition <= resolved.maxPosition));
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      title: Text(widget.allowDashboard ? 'Chart period' : 'Dashboard period'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.allowDashboard)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Use dashboard period'),
+                  value: _draft.inheritsDashboard,
+                  onChanged: (value) => _set(
+                    PreviewRange(
+                      from: _draft.from,
+                      to: _draft.to,
+                      inheritsDashboard: value,
+                    ),
+                  ),
                 ),
-              ),
-            ],
-            if (_kind == RangeKind.dates) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.calendar_today_outlined, size: 16),
-                label: Text(
-                  '${shortDate(_start)}.${_start.year} – ${shortDate(_end)}.${_end.year}',
+              if (!_draft.inheritsDashboard) ...[
+                const PracticeSectionLabel('PRESETS'),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final (label, range) in [
+                      (
+                        '30 days',
+                        const PreviewRange(
+                          from: RangeBound.relative(30, RelativeUnit.days),
+                        ),
+                      ),
+                      ('12 months', const PreviewRange.lastYear()),
+                      (
+                        '100 solves',
+                        const PreviewRange(
+                          from: RangeBound(RangeBoundKind.recent, count: 100),
+                        ),
+                      ),
+                      (
+                        'All time',
+                        const PreviewRange(from: RangeBound.first()),
+                      ),
+                    ])
+                      ActionChip(
+                        label: Text(label),
+                        onPressed: () => _set(range, preset: true),
+                      ),
+                  ],
                 ),
-                onPressed: () async {
-                  final range = await showDateRangePicker(
-                    context: context,
-                    firstDate: DateTime(widget.first.year - 1),
-                    lastDate: DateTime(widget.last.year + 1),
-                    initialDateRange: DateTimeRange(start: _start, end: _end),
-                    useRootNavigator: false,
-                  );
-                  if (mounted && range != null) {
-                    setState(() {
-                      _start = range.start;
-                      _end = range.end;
-                    });
-                  }
-                },
-              ),
+                const SizedBox(height: 12),
+                _RangeBoundEditor(
+                  key: ValueKey('from-$_presetRevision'),
+                  label: 'FROM',
+                  bound: _draft.from,
+                  data: widget.data,
+                  from: true,
+                  onChanged: (bound) =>
+                      _set(PreviewRange(from: bound, to: _draft.to)),
+                ),
+                const SizedBox(height: 10),
+                _RangeBoundEditor(
+                  key: ValueKey('to-$_presetRevision'),
+                  label: 'TO',
+                  bound: _draft.to,
+                  data: widget.data,
+                  from: false,
+                  onChanged: (bound) =>
+                      _set(PreviewRange(from: _draft.from, to: bound)),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  valid
+                      ? '${shortDate(resolved.start)}.${resolved.start.year} → ${shortDate(resolved.end.subtract(const Duration(days: 1)))}.${resolved.end.subtract(const Duration(days: 1)).year}'
+                      : 'Choose a valid range: start must not be after end.',
+                  style: TextStyle(
+                    color: valid ? CrubikColors.muted : CrubikColors.warning,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
             ],
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('CANCEL'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(
-          context,
-          PreviewRange(
-            _kind,
-            count: (int.tryParse(_count.text) ?? 30).clamp(1, 10000),
-            start: _start,
-            end: _end,
           ),
         ),
-        child: const Text('APPLY'),
       ),
-    ],
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        FilledButton(
+          onPressed: valid ? () => Navigator.pop(context, _draft) : null,
+          child: const Text('APPLY'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RangeBoundEditor extends StatelessWidget {
+  const _RangeBoundEditor({
+    required this.label,
+    required this.bound,
+    required this.data,
+    required this.from,
+    required this.onChanged,
+    super.key,
+  });
+  final String label;
+  final RangeBound bound;
+  final PreviewChartData data;
+  final bool from;
+  final ValueChanged<RangeBound> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      border: Border.all(color: CrubikColors.border),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PracticeSectionLabel(label),
+        const SizedBox(height: 8),
+        PreviewSelect(
+          label: 'Boundary',
+          value: bound.kind,
+          values: RangeBoundKind.values
+              .where(
+                (kind) =>
+                    (from || kind != RangeBoundKind.recent) &&
+                    (data.solves.isNotEmpty || kind != RangeBoundKind.solve),
+              )
+              .toList(),
+          display: (kind) => kind.label,
+          onChanged: (kind) => onChanged(
+            RangeBound(
+              kind,
+              date: bound.date ?? (from ? data.firstDate : data.referenceDate),
+              count: kind == RangeBoundKind.solve
+                  ? (from ? 1 : data.solves.length)
+                  : kind == RangeBoundKind.recent
+                  ? 100
+                  : 1,
+              unit: bound.unit,
+            ),
+          ),
+        ),
+        if (bound.kind == RangeBoundKind.date) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.calendar_today_outlined, size: 17),
+            label: Text(bound.label),
+            onPressed: () async {
+              final today = data.referenceDate;
+              final earliest = DateTime(data.firstDate.year - 10);
+              final date = await showDatePicker(
+                context: context,
+                initialDate: bound.date ?? today,
+                firstDate: earliest,
+                lastDate: DateTime(today.year + 1),
+                useRootNavigator: false,
+              );
+              if (context.mounted && date != null) {
+                onChanged(RangeBound(RangeBoundKind.date, date: date));
+              }
+            },
+          ),
+        ],
+        if ([
+          RangeBoundKind.solve,
+          RangeBoundKind.recent,
+          RangeBoundKind.relative,
+        ].contains(bound.kind)) ...[
+          const SizedBox(height: 8),
+          if (bound.kind == RangeBoundKind.relative)
+            Row(
+              children: [
+                Expanded(flex: 2, child: _countField()),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 3,
+                  child: PreviewSelect(
+                    label: 'Unit',
+                    value: bound.unit,
+                    values: RelativeUnit.values,
+                    display: (unit) => unit.name,
+                    onChanged: (unit) => onChanged(
+                      RangeBound(bound.kind, count: bound.count, unit: unit),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Text('ago'),
+              ],
+            )
+          else
+            _countField(),
+        ],
+      ],
+    ),
+  );
+
+  Widget _countField() => TextFormField(
+    key: ValueKey(bound.kind),
+    initialValue: '${bound.count}',
+    keyboardType: TextInputType.number,
+    decoration: InputDecoration(
+      labelText: bound.kind == RangeBoundKind.solve
+          ? 'Solve # (1–${data.solves.length})'
+          : 'Count',
+      isDense: true,
+      border: const OutlineInputBorder(),
+    ),
+    onChanged: (value) => onChanged(
+      RangeBound(bound.kind, count: int.tryParse(value) ?? 0, unit: bound.unit),
+    ),
   );
 }
 
@@ -232,7 +383,8 @@ class ChartPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final plot = chart.compatibleUnits
+    final problem = chart.compatibilityIssue;
+    final plot = problem == null
         ? data.evaluate(chart, range)
         : const PlotData(
             labels: [],
@@ -260,6 +412,47 @@ class ChartPanel extends StatelessWidget {
                   ),
                 ),
               ),
+              if (quickValues.isNotEmpty || isTrend)
+                PopupMenuButton<String>(
+                  key: ValueKey('quick-${chart.title}'),
+                  tooltip: 'Quick chart settings',
+                  icon: const Icon(Icons.tune, size: 19),
+                  itemBuilder: (_) => [
+                    if (isTrend) ...[
+                      CheckedPopupMenuItem(
+                        value: 'axis:solve',
+                        checked: chart.grouping == ChartGrouping.attempt,
+                        child: const Text('By solve'),
+                      ),
+                      CheckedPopupMenuItem(
+                        value: 'axis:day',
+                        checked: chart.grouping == ChartGrouping.day,
+                        child: const Text('By day'),
+                      ),
+                    ],
+                    if (isTrend && quickValues.isNotEmpty)
+                      const PopupMenuDivider(),
+                    for (final value in quickValues)
+                      CheckedPopupMenuItem(
+                        value: 'quick:$value',
+                        checked: chart.currentQuickValue == value,
+                        child: Text(value),
+                      ),
+                  ],
+                  onSelected: (value) {
+                    if (value.startsWith('axis:')) {
+                      chart.grouping = value == 'axis:solve'
+                          ? ChartGrouping.attempt
+                          : ChartGrouping.day;
+                      chart.statistic = chart.grouping == ChartGrouping.attempt
+                          ? ChartStatistic.observed
+                          : ChartStatistic.mean;
+                    } else {
+                      chart.selectQuickValue(value.substring(6));
+                    }
+                    onChanged();
+                  },
+                ),
               if (onEdit != null || onRemove != null)
                 PopupMenuButton<String>(
                   tooltip: 'Chart actions',
@@ -294,7 +487,7 @@ class ChartPanel extends StatelessWidget {
                 ),
             ],
           ),
-          if (chart.range.kind != RangeKind.dashboard)
+          if (!chart.range.inheritsDashboard)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(
@@ -338,61 +531,14 @@ class ChartPanel extends StatelessWidget {
                   ),
               ],
             ),
-          if (quickValues.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Wrap(
-                spacing: 5,
-                runSpacing: 4,
-                children: [
-                  for (final value in quickValues)
-                    _CompactChoice(
-                      label: value,
-                      selected: chart.currentQuickValue == value,
-                      onTap: () {
-                        chart.selectQuickValue(value);
-                        onChanged();
-                      },
-                    ),
-                ],
-              ),
-            ),
-          if (isTrend)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Wrap(
-                spacing: 5,
-                children: [
-                  for (final group in [
-                    ChartGrouping.attempt,
-                    ChartGrouping.day,
-                  ])
-                    _CompactChoice(
-                      label: group == ChartGrouping.attempt
-                          ? 'Solve no.'
-                          : group == ChartGrouping.day && isTrend
-                          ? 'By day'
-                          : group.label,
-                      selected: chart.grouping == group,
-                      onTap: () {
-                        chart.grouping = group;
-                        chart.statistic = group == ChartGrouping.attempt
-                            ? ChartStatistic.observed
-                            : ChartStatistic.mean;
-                        onChanged();
-                      },
-                    ),
-                ],
-              ),
-            ),
           const SizedBox(height: 4),
-          if (!chart.compatibleUnits)
+          if (problem != null)
             SizedBox(
               height: height,
-              child: const Center(
+              child: Center(
                 child: Text(
-                  'Series must share compatible units.',
-                  style: TextStyle(color: CrubikColors.warning),
+                  problem,
+                  style: const TextStyle(color: CrubikColors.warning),
                 ),
               ),
             )
@@ -409,16 +555,32 @@ class ChartPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  plot.grouping,
+                  [
+                    if (isTrend)
+                      chart.grouping == ChartGrouping.attempt
+                          ? 'By solve'
+                          : 'By day'
+                    else
+                      plot.grouping,
+                    if (quickValues.isNotEmpty) chart.currentQuickValue,
+                  ].join(' · '),
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: CrubikColors.muted),
                 ),
               ),
               if (!plot.isEmpty)
-                const Text(
-                  'Tap for details',
-                  style: TextStyle(color: CrubikColors.muted, fontSize: 10),
+                Flexible(
+                  child: Text(
+                    chart.kind == ChartKind.histogram
+                        ? 'Swipe · tap for details'
+                        : 'Tap for details',
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(
+                      color: CrubikColors.muted,
+                      fontSize: 10,
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -441,7 +603,9 @@ class ChartPanel extends StatelessWidget {
       context: context,
       useRootNavigator: false,
       builder: (dialogContext) => AlertDialog(
-        title: Text('${line.label} · ${plot.labels[point]}'),
+        title: Text(
+          '${line.label} · ${(plot.bucketRanges.isEmpty ? plot.labels : plot.bucketRanges)[point]}',
+        ),
         content: SizedBox(
           width: 350,
           child: Column(
@@ -565,30 +729,6 @@ class _LegendChip extends StatelessWidget {
           ],
         ),
       ),
-    ),
-  );
-}
-
-class _CompactChoice extends StatelessWidget {
-  const _CompactChoice({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ChoiceChip(
-    label: Text(label),
-    selected: selected,
-    onSelected: (_) => onTap(),
-    showCheckmark: false,
-    visualDensity: VisualDensity.compact,
-    labelStyle: TextStyle(
-      fontSize: 11,
-      color: selected ? CrubikColors.primaryAccent : CrubikColors.muted,
     ),
   );
 }

@@ -14,6 +14,7 @@ import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_formatters.dart';
 import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1301,20 +1302,18 @@ void main() {
       );
       expect(detail, findsOneWidget);
       expect(find.text('OVERVIEW'), findsOneWidget);
-      final execution = find.descendant(
-        of: detail,
-        matching: find.byKey(const Key('execution-segment')),
-      );
-      final recognition = find.descendant(
-        of: detail,
-        matching: find.byKey(const Key('recognition-segment')),
-      );
-      expect(execution, findsOneWidget);
-      expect(recognition, findsOneWidget);
-      expect(
-        tester.getTopLeft(recognition).dy,
-        greaterThan(tester.getTopLeft(execution).dy),
-      );
+      final overview = tester
+          .widget<BarChart>(
+            find.descendant(of: detail, matching: find.byType(BarChart)),
+          )
+          .data;
+      final parts = overview.barGroups.first.barRods.single.rodStackItems;
+      expect(parts, hasLength(2));
+      expect(parts.first.color, const Color(0xFFC0AAEC));
+      expect(parts.last.color, const Color(0xFF62C7D4));
+      expect(parts.first.fromY, 0);
+      expect(parts.first.toY, closeTo(parts.last.fromY, 0.00001));
+      expect(parts.last.toY, greaterThan(parts.first.toY));
       expect(
         tester
             .widget<Text>(

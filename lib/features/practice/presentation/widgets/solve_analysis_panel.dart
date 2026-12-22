@@ -3,8 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:fl_chart/fl_chart.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/chart_style.dart';
 import '../../application/practice_controller.dart';
 import '../../domain/solve_analysis.dart';
 import '../../domain/solve_average.dart';
@@ -609,17 +611,13 @@ class _AverageOverview extends StatelessWidget {
             shortLabel: stage.kind.shortLabel,
             tooltip:
                 '${stage.kind.label}\nRecognition ${_preciseDuration(stage.recognitionTime)}\nExecution ${_preciseDuration(stage.executionTime)}\n${stage.sampleCount} solves',
-            barBuilder: (height, scale) => _StackedTimingBar(
-              recognitionMicroseconds:
-                  stage.recognitionTime?.inMicroseconds ?? 0,
-              executionMicroseconds: stage.executionTime?.inMicroseconds ?? 0,
-              maximumMicroseconds: axis.maximum * 1000000,
-              availableHeight: height,
-              width: 18 * scale,
-              recognitionColor: _recognitionColor,
-              executionColor: _executionColor,
-              showBorder: true,
-            ),
+            rods: (scale) => [
+              _timingRod(
+                stage.recognitionTime,
+                stage.executionTime,
+                width: 18 * scale,
+              ),
+            ],
           ),
       ],
     );
@@ -1016,11 +1014,7 @@ class _OverviewTab extends StatelessWidget {
       ),
       columns: [
         for (final stage in stages)
-          _StageBar(
-            stage: stage,
-            average: stageAverages[stage.kind],
-            maximumMicroseconds: axis.maximum * Duration.microsecondsPerSecond,
-          ),
+          _stageBar(stage: stage, average: stageAverages[stage.kind]),
       ],
     );
     if (!isDnf && analysis?.isComplete == true) return chart;
@@ -1107,71 +1101,6 @@ final class _ChartAxis {
 
   final int maximum;
   final int step;
-
-  int get tickCount => maximum ~/ step;
-}
-
-class _ChartScale extends StatelessWidget {
-  const _ChartScale({
-    required this.axis,
-    required this.suffix,
-    required this.bottomPadding,
-    super.key,
-  });
-
-  final _ChartAxis axis;
-  final String suffix;
-  final double bottomPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
-      color: CrubikColors.muted,
-      fontSize: 9,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    return SizedBox(
-      width: 30,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomPadding),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            for (var value = axis.maximum; value >= 0; value -= axis.step)
-              Text('$value$suffix', style: style),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ChartGridPainter extends CustomPainter {
-  const _ChartGridPainter({
-    required this.tickCount,
-    required this.bottomPadding,
-  });
-
-  final int tickCount;
-  final double bottomPadding;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = CrubikColors.border
-      ..strokeWidth = 1;
-    final chartHeight = size.height - bottomPadding;
-    for (var tick = 0; tick <= tickCount; tick++) {
-      final y = chartHeight * tick / tickCount;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ChartGridPainter oldDelegate) =>
-      oldDelegate.tickCount != tickCount ||
-      oldDelegate.bottomPadding != bottomPadding;
 }
 
 class _StageColumnChart extends StatelessWidget {
@@ -1186,7 +1115,7 @@ class _StageColumnChart extends StatelessWidget {
   final _ChartAxis axis;
   final String suffix;
   final Widget legend;
-  final List<Widget> columns;
+  final List<_ChartStageColumn> columns;
   final Key? axisKey;
 
   @override
@@ -1244,36 +1173,80 @@ class _StageColumnChart extends StatelessWidget {
         Align(alignment: Alignment.centerRight, child: legend),
         const SizedBox(height: 6),
         Expanded(
-          child: Row(
-            children: [
-              _ChartScale(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final cellWidth = math.max(
+                1.0,
+                (constraints.maxWidth - 32) / columns.length,
+              );
+              final groups = [
+                for (final (index, column) in columns.indexed)
+                  BarChartGroupData(
+                    x: index,
+                    barsSpace: 0,
+                    barRods: column.rods(
+                      (cellWidth / (column.barWidth + 4)).clamp(0.0, 1.0),
+                    ),
+                  ),
+              ];
+              return BarChart(
                 key: axisKey,
-                axis: axis,
-                suffix: suffix,
-                bottomPadding: 20,
-              ),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _ChartGridPainter(
-                          tickCount: axis.tickCount,
-                          bottomPadding: 20,
+                BarChartData(
+                  minY: 0,
+                  maxY: axis.maximum.toDouble(),
+                  alignment: BarChartAlignment.spaceAround,
+                  barGroups: groups,
+                  borderData: CrubikChartStyle.border,
+                  gridData: CrubikChartStyle.grid(axis.step.toDouble()),
+                  titlesData: CrubikChartStyle.titles(
+                    step: axis.step.toDouble(),
+                    leftSize: 30,
+                    bottomSize: 20,
+                    left: (value) => '${value.round()}$suffix',
+                    bottom: (value, meta) {
+                      final index = value.round();
+                      if (index < 0 || index >= columns.length) {
+                        return const SizedBox.shrink();
+                      }
+                      final column = columns[index];
+                      return Tooltip(
+                        key: column.tooltipKey,
+                        message: column.tooltip,
+                        triggerMode: TooltipTriggerMode.tap,
+                        showDuration: const Duration(seconds: 4),
+                        child: Semantics(
+                          button: true,
+                          label: column.tooltip.replaceAll('\n', '. '),
+                          child: CrubikChartStyle.title(
+                            meta,
+                            column.shortLabel,
+                            size: 9,
+                            width: cellWidth - 2 > 0 ? cellWidth - 2 : 1,
+                          ),
                         ),
-                      ),
+                      );
+                    },
+                  ),
+                  barTouchData: BarTouchData(
+                    touchTooltipData: BarTouchTooltipData(
+                      maxContentWidth: 240,
+                      fitInsideHorizontally: true,
+                      fitInsideVertically: true,
+                      getTooltipColor: (_) => CrubikColors.elevated,
+                      getTooltipItem: (group, index, rod, rodIndex) =>
+                          BarTooltipItem(
+                            columns[index].tooltip,
+                            const TextStyle(
+                              color: CrubikColors.text,
+                              fontSize: 11,
+                            ),
+                          ),
                     ),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final column in columns) Expanded(child: column),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ],
+                duration: Duration.zero,
+              );
+            },
           ),
         ),
       ],
@@ -1281,196 +1254,80 @@ class _StageColumnChart extends StatelessWidget {
   );
 }
 
-class _ChartStageColumn extends StatelessWidget {
+class _ChartStageColumn {
   const _ChartStageColumn({
     required this.shortLabel,
     required this.tooltip,
-    required this.barBuilder,
+    required this.rods,
     this.tooltipKey,
     this.barWidth = 18,
   });
 
   final String shortLabel;
   final String tooltip;
-  final Widget Function(double availableHeight, double widthScale) barBuilder;
+  final List<BarChartRodData> Function(double widthScale) rods;
   final double barWidth;
   final Key? tooltipKey;
+}
 
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    key: tooltipKey,
-    message: tooltip,
-    triggerMode: TooltipTriggerMode.tap,
-    showDuration: const Duration(seconds: 4),
-    child: Semantics(
-      button: true,
-      label: tooltip.replaceAll('\n', '. '),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: Column(
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) => Align(
-                  alignment: Alignment.bottomCenter,
-                  child: barBuilder(
-                    constraints.maxHeight,
-                    (constraints.maxWidth / barWidth).clamp(0.0, 1.0),
-                  ),
-                ),
-              ),
-            ),
-            SizedBox(
-              height: 20,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    shortLabel,
-                    maxLines: 1,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: CrubikColors.muted,
-                      fontSize: 9,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
+_ChartStageColumn _stageBar({
+  required SolveStageAnalysis stage,
+  required SolveStageTimingAverage? average,
+}) {
+  final tooltip =
+      '${stage.kind.label}\n'
+      'Step ${_preciseDuration(stage.stepTime)}\n'
+      'Recognition ${_preciseDuration(stage.recognitionTime)}\n'
+      'Execution ${_preciseDuration(stage.executionTime)}'
+      '${average == null ? '' : '\nRecognition Ao100 ${_preciseDuration(average.recognitionTime)}\nExecution Ao100 ${_preciseDuration(average.executionTime)}\n${average.sampleCount} ${average.sampleCount == 1 ? 'solve' : 'solves'}'}';
+  return _ChartStageColumn(
+    tooltipKey: Key('stage-bar-${stage.kind.serializedValue}'),
+    shortLabel: stage.kind.shortLabel,
+    tooltip: tooltip,
+    barWidth: average == null ? 18 : 24,
+    rods: (scale) => [
+      _timingRod(stage.recognitionTime, stage.executionTime, width: 18 * scale),
+      if (average != null)
+        _timingRod(
+          average.recognitionTime,
+          average.executionTime,
+          width: 6 * scale,
+          average: true,
         ),
-      ),
-    ),
+    ],
   );
 }
 
-class _StageBar extends StatelessWidget {
-  const _StageBar({
-    required this.stage,
-    required this.average,
-    required this.maximumMicroseconds,
-  });
-
-  final SolveStageAnalysis stage;
-  final SolveStageTimingAverage? average;
-  final int maximumMicroseconds;
-
-  @override
-  Widget build(BuildContext context) {
-    final recognition = stage.recognitionTime?.inMicroseconds ?? 0;
-    final execution = stage.executionTime?.inMicroseconds ?? 0;
-    final average = this.average;
-    final averageRecognition = average?.recognitionTime?.inMicroseconds ?? 0;
-    final averageExecution = average?.executionTime?.inMicroseconds ?? 0;
-    final tooltip =
-        '${stage.kind.label}\n'
-        'Step ${_preciseDuration(stage.stepTime)}\n'
-        'Recognition ${_preciseDuration(stage.recognitionTime)}\n'
-        'Execution ${_preciseDuration(stage.executionTime)}'
-        '${average == null ? '' : '\nRecognition Ao100 ${_preciseDuration(average.recognitionTime)}\nExecution Ao100 ${_preciseDuration(average.executionTime)}\n${average.sampleCount} ${average.sampleCount == 1 ? 'solve' : 'solves'}'}';
-    return _ChartStageColumn(
-      tooltipKey: Key('stage-bar-${stage.kind.serializedValue}'),
-      shortLabel: stage.kind.shortLabel,
-      tooltip: tooltip,
-      barWidth: average == null ? 18 : 24,
-      barBuilder: (height, scale) => Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          _StackedTimingBar(
-            key: Key('stage-current-${stage.kind.serializedValue}'),
-            recognitionMicroseconds: recognition,
-            executionMicroseconds: execution,
-            maximumMicroseconds: maximumMicroseconds,
-            availableHeight: height,
-            width: 18 * scale,
-            recognitionColor: _recognitionColor,
-            executionColor: _executionColor,
-            showBorder: true,
-          ),
-          if (average != null)
-            _StackedTimingBar(
-              key: Key('stage-average-${stage.kind.serializedValue}'),
-              recognitionMicroseconds: averageRecognition,
-              executionMicroseconds: averageExecution,
-              maximumMicroseconds: maximumMicroseconds,
-              availableHeight: height,
-              width: 6 * scale,
-              recognitionColor: _averageRecognitionColor,
-              executionColor: _averageExecutionColor,
-              showBorder: false,
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StackedTimingBar extends StatelessWidget {
-  const _StackedTimingBar({
-    required this.recognitionMicroseconds,
-    required this.executionMicroseconds,
-    required this.maximumMicroseconds,
-    required this.availableHeight,
-    required this.width,
-    required this.recognitionColor,
-    required this.executionColor,
-    required this.showBorder,
-    super.key,
-  });
-
-  final int recognitionMicroseconds;
-  final int executionMicroseconds;
-  final int maximumMicroseconds;
-  final double availableHeight;
-  final double width;
-  final Color recognitionColor;
-  final Color executionColor;
-  final bool showBorder;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = recognitionMicroseconds + executionMicroseconds;
-    final minimumHeight = math.min(2.0, availableHeight);
-    final height = total == 0
-        ? minimumHeight
-        : (availableHeight * total / maximumMicroseconds).clamp(
-            minimumHeight,
-            availableHeight,
-          );
-    return Container(
-      width: width,
-      height: height,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(showBorder ? 4 : 2),
+BarChartRodData _timingRod(
+  Duration? recognition,
+  Duration? execution, {
+  required double width,
+  bool average = false,
+}) {
+  final recog =
+      (recognition?.inMicroseconds ?? 0) / Duration.microsecondsPerSecond;
+  final exec =
+      (execution?.inMicroseconds ?? 0) / Duration.microsecondsPerSecond;
+  return BarChartRodData(
+    toY: recog + exec,
+    width: width,
+    color: Colors.transparent,
+    borderRadius: BorderRadius.vertical(top: Radius.circular(average ? 2 : 4)),
+    rodStackItems: [
+      if (recog > 0)
+        BarChartRodStackItem(
+          0,
+          recog,
+          average ? _averageRecognitionColor : _recognitionColor,
         ),
-        border: showBorder ? Border.all(color: CrubikColors.border) : null,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (executionMicroseconds > 0)
-            Expanded(
-              flex: executionMicroseconds,
-              child: ColoredBox(
-                key: const Key('execution-segment'),
-                color: executionColor,
-              ),
-            ),
-          if (recognitionMicroseconds > 0)
-            Expanded(
-              flex: recognitionMicroseconds,
-              child: ColoredBox(
-                key: const Key('recognition-segment'),
-                color: recognitionColor,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+      if (exec > 0)
+        BarChartRodStackItem(
+          recog,
+          recog + exec,
+          average ? _averageExecutionColor : _executionColor,
+        ),
+    ],
+  );
 }
 
 class _StepsTab extends StatelessWidget {
@@ -1984,66 +1841,29 @@ class _StageTpsChart extends StatelessWidget {
                 '${stage.label}\nTPS ${_decimal(stage.value)}'
                 '${stage.average == null ? '' : '\nTPS Ao100 ${_decimal(stage.average)}'}',
             barWidth: stage.average == null ? 18 : 24,
-            barBuilder: (height, scale) => Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _TpsBar(
-                  key: Key('tps-current-${stage.shortLabel}'),
-                  value: stage.value ?? 0,
-                  maximum: axis.maximum,
-                  availableHeight: height,
-                  width: 18 * scale,
-                  color: _tpsColor,
-                  showBorder: true,
+            rods: (scale) => [
+              BarChartRodData(
+                toY: stage.value ?? 0,
+                width: 18 * scale,
+                color: _tpsColor,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(4),
                 ),
-                if (stage.average != null)
-                  _TpsBar(
-                    key: Key('tps-average-${stage.shortLabel}'),
-                    value: stage.average!,
-                    maximum: axis.maximum,
-                    availableHeight: height,
-                    width: 6 * scale,
-                    color: averageColor,
+              ),
+              if (stage.average != null)
+                BarChartRodData(
+                  toY: stage.average!,
+                  width: 6 * scale,
+                  color: averageColor,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(2),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
       ],
     );
   }
-}
-
-class _TpsBar extends StatelessWidget {
-  const _TpsBar({
-    required this.value,
-    required this.maximum,
-    required this.availableHeight,
-    required this.width,
-    required this.color,
-    this.showBorder = false,
-    super.key,
-  });
-
-  final double value;
-  final int maximum;
-  final double availableHeight;
-  final double width;
-  final Color color;
-  final bool showBorder;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: width,
-    height: availableHeight * (value / maximum).clamp(0.0, 1.0),
-    decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.vertical(
-        top: Radius.circular(showBorder ? 4 : 2),
-      ),
-      border: showBorder ? Border.all(color: CrubikColors.border) : null,
-    ),
-  );
 }
 
 class _InfoTab extends StatelessWidget {

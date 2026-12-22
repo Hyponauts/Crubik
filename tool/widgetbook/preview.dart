@@ -93,7 +93,7 @@ class _CrubikPreviewState extends State<CrubikPreview> {
     if (!mounted) return;
     if (widget.chartsStory != null) {
       await Future.wait(
-        _practice.solves
+        _practice.allSolves
             .where((solve) => solve.hasUsableStepAnalysis)
             .map(_practice.analysisFor),
       );

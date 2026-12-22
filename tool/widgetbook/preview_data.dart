@@ -9,6 +9,7 @@ import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
+import 'package:crubik/features/practice/domain/practice_session.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 
 final previewScrambles = [
@@ -62,9 +63,13 @@ Future<void> seedPreviewHistory(
   bool noTelemetry = false,
 }) async {
   final count = charts ? 240 : 110;
-  for (var index = 1; index <= count; index++) {
+  for (var ordinal = 1; ordinal <= count + (charts ? 48 : 0); ordinal++) {
+    final training = ordinal > count;
+    final index = training ? ordinal - count : ordinal;
     final method = SolveMethodConfig.preset(
-      index % 8 == 0 ? SolveMethodPreset.fourLookCfop : SolveMethodPreset.cfop,
+      training || index % 8 == 0
+          ? SolveMethodPreset.fourLookCfop
+          : SolveMethodPreset.cfop,
     );
     final stages = <SolveStageAnalysis>[];
     var total = Duration.zero;
@@ -115,7 +120,13 @@ Future<void> seedPreviewHistory(
     final dnf = charts ? index % 47 == 0 : index == 110;
     final hasAnalysis = !noTelemetry && index % 9 != 0 && !unavailable && !dnf;
     final solve = SolveRecord(
-      id: 'preview-$index',
+      id: training ? 'preview-training-$index' : 'preview-$index',
+      sessionId: training
+          ? 'preview-training'
+          : PracticeSession.defaultSession().id,
+      sessionName: training
+          ? 'Training'
+          : PracticeSession.defaultSession().name,
       scramble: previewScrambles[index % 2].toString(),
       elapsed: total,
       moveCount: stages.fold(0, (sum, step) => sum + step.moves.length),

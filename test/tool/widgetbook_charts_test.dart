@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../tool/widgetbook/charts/chart_config.dart';
 import '../../tool/widgetbook/charts/chart_data.dart';
 import '../../tool/widgetbook/charts/charts_preview.dart';
+import '../../tool/widgetbook/charts/dashboard_preferences.dart';
 import '../../tool/widgetbook/preview.dart';
 
 void main() {
@@ -65,7 +66,7 @@ void main() {
         .widget<PracticePage>(find.byType(PracticePage))
         .practiceController;
     final data = PreviewChartData(practice);
-    const range = PreviewRange(RangeKind.year);
+    const range = PreviewRange.lastYear();
     for (final chart in defaultCharts()) {
       expect(data.evaluate(chart, range).isEmpty, isFalse, reason: chart.title);
     }
@@ -87,7 +88,39 @@ void main() {
       statistic: ChartStatistic.count,
       kind: ChartKind.histogram,
     );
-    expect(data.evaluate(integer, range).labels.first, '0–1');
+    expect(data.evaluate(integer, range).labels.first, '0');
+    expect(data.evaluate(integer, range).bucketRanges.first, '0–1');
+    final volume = defaultCharts()[2];
+    expect(volume.range.inheritsDashboard, isTrue);
+    final limited = PreviewRange(
+      from: const RangeBound(RangeBoundKind.solve, count: 10),
+      to: const RangeBound(RangeBoundKind.solve, count: 15),
+    );
+    final resolved = data.resolveRange(limited);
+    expect(resolved.minPosition, 10);
+    expect(resolved.maxPosition, 15);
+    expect(
+      data
+          .evaluate(volume, limited)
+          .series
+          .single
+          .contributors
+          .expand((items) => items)
+          .length,
+      6,
+    );
+
+    final stacked = defaultCharts()[4]..quickControl = QuickControl.metric;
+    final options = stacked.quickValues(data.segments);
+    expect(options, containsAll(['Time', 'Turns', 'Regrips']));
+    expect(options, isNot(contains('TPS')));
+    expect(options, isNot(contains('Steps skipped')));
+    stacked.selectQuickValue('Steps skipped');
+    expect(stacked.series.single.segment, 'Method breakdown');
+    expect(stacked.series.single.metric, ChartMetric.time);
+    stacked.selectQuickValue('Turns');
+    expect(stacked.kind, ChartKind.stacked);
+    expect(data.evaluate(stacked, range).series.length, greaterThan(1));
 
     await tester.tap(find.byKey(const Key('charts-section-HISTORY')));
     await tester.pumpAndSettle();
@@ -155,7 +188,7 @@ void main() {
         .widget<PracticePage>(find.byType(PracticePage))
         .practiceController;
     final data = PreviewChartData(practice);
-    const range = PreviewRange(RangeKind.year);
+    const range = PreviewRange.lastYear();
     final charts = defaultCharts();
     for (final chart in charts.take(3)) {
       expect(data.evaluate(chart, range).isEmpty, isFalse);
@@ -163,5 +196,85 @@ void main() {
     for (final chart in charts.skip(3)) {
       expect(data.evaluate(chart, range).isEmpty, isTrue);
     }
+  });
+
+  testWidgets('Period and quick controls fit a compact phone with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.dashboard,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dashboard-period')));
+    await tester.pumpAndSettle();
+    expect(find.text('FROM'), findsOneWidget);
+    expect(find.text('TO'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('100 solves'));
+    await tester.tap(find.text('100 solves'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('APPLY'));
+    await tester.pumpAndSettle();
+    expect(find.text('Last 100 solves – Now'), findsOneWidget);
+    final quick = find.byKey(const ValueKey('quick-Solve Time'));
+    await tester.ensureVisible(quick);
+    await tester.tap(quick);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text('By day'),
+        matching: find.byType(CheckedPopupMenuItem<String>),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('By day'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('dashboard scope and quick choices survive a persisted round trip', () {
+    final preferences = DashboardPreferences();
+    preferences.shared.charts.first.series[1].visible = true;
+    preferences.shared.charts.first.grouping = ChartGrouping.day;
+    preferences.shared.charts[4].selectQuickValue('Recognition');
+    preferences.customize('training');
+    final training = preferences.profile('training');
+    training.charts.first.series[1].visible = false;
+    training.range = const PreviewRange(
+      from: RangeBound.relative(3, RelativeUnit.weeks),
+      to: RangeBound.relative(1, RelativeUnit.weeks),
+    );
+    training.singleColumn = true;
+    final restored = DashboardPreferences.decode(preferences.encode());
+    expect(restored.profile('other').charts.first.series[1].visible, isTrue);
+    expect(
+      restored.profile('training').charts.first.series[1].visible,
+      isFalse,
+    );
+    expect(restored.shared.charts.first.grouping, ChartGrouping.day);
+    expect(
+      restored.shared.charts[4].series.single.component,
+      ChartComponent.recognition,
+    );
+    expect(
+      restored.profile('training').range.label,
+      '3 weeks ago – 1 week ago',
+    );
+    expect(restored.profile('training').singleColumn, isTrue);
+    restored.resetShared();
+    expect(
+      restored.shared.charts[4].series.single.component,
+      ChartComponent.full,
+    );
+    expect(restored.profile('training').singleColumn, isTrue);
+    restored.useShared('training');
+    expect(identical(restored.profile('training'), restored.shared), isTrue);
   });
 }

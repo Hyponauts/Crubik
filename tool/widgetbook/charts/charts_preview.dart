@@ -9,6 +9,7 @@ import 'chart_config.dart';
 import 'chart_data.dart';
 import 'chart_editor.dart';
 import 'chart_widgets.dart';
+import 'dashboard_preferences.dart';
 
 enum ChartsStory {
   dashboard,
@@ -37,10 +38,9 @@ class ChartsPreview extends StatefulWidget {
 }
 
 class _ChartsPreviewState extends State<ChartsPreview> {
-  final _sharedCharts = defaultCharts();
-  final _overrides = <String, List<PreviewChart>>{};
+  late final _preferences = DashboardPreferences.load(_scope);
+  bool _editingShared = false;
   final _dashboardScroll = ScrollController();
-  PreviewRange _range = const PreviewRange(RangeKind.year);
   PreviewChartData? _data;
   String? _dataSession;
   int? _dataRevision;
@@ -48,10 +48,21 @@ class _ChartsPreviewState extends State<ChartsPreview> {
   int? _editIndex;
   PreviewResult? _focusedResult;
   var _history = false;
-  var _singleColumn = false;
-
+  String get _scope =>
+      [ChartsStory.dashboard, ChartsStory.history].contains(widget.story)
+      ? 'dashboard'
+      : widget.story.name;
   String get _session => widget.practice.selectedSession.id;
-  List<PreviewChart> get _charts => _overrides[_session] ?? _sharedCharts;
+  DashboardProfile get _profile =>
+      _preferences.profile(_session, editShared: _editingShared);
+  bool get _hasOverride => _preferences.overrides.containsKey(_session);
+  List<PreviewChart> get _charts => _profile.charts;
+  PreviewRange get _range => _profile.range;
+
+  void _save(VoidCallback change) {
+    setState(change);
+    _preferences.save(_scope);
+  }
 
   @override
   void initState() {
@@ -75,6 +86,14 @@ class _ChartsPreviewState extends State<ChartsPreview> {
   Widget build(BuildContext context) {
     if (_dataSession != _session ||
         _dataRevision != widget.practice.historyRevision) {
+      if (_dataSession != _session) {
+        _editingShared = false;
+        _focusedResult = null;
+        if (_dataSession != null) {
+          _editor = null;
+          _editIndex = null;
+        }
+      }
       _data = PreviewChartData(widget.practice);
       _dataSession = _session;
       _dataRevision = widget.practice.historyRevision;
@@ -102,7 +121,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                       _editor = null;
                       _editIndex = null;
                     }),
-                    onSave: (chart) => setState(() {
+                    onSave: (chart) => _save(() {
                       if (_editIndex == null) {
                         _charts.add(chart);
                       } else {
@@ -197,6 +216,29 @@ class _ChartsPreviewState extends State<ChartsPreview> {
       Row(
         children: [
           Expanded(
+            child: Text(
+              _editingShared
+                  ? 'EDITING SHARED DASHBOARD'
+                  : _hasOverride
+                  ? 'SESSION DASHBOARD · ${widget.practice.selectedSession.name}'
+                  : 'SHARED DASHBOARD',
+              style: const TextStyle(
+                color: CrubikColors.muted,
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (_editingShared)
+            TextButton(
+              onPressed: () => setState(() => _editingShared = false),
+              child: const Text('DONE'),
+            ),
+        ],
+      ),
+      Row(
+        children: [
+          Expanded(
             child: OutlinedButton.icon(
               key: const Key('dashboard-period'),
               onPressed: () async {
@@ -204,10 +246,9 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                   context,
                   _range,
                   allowDashboard: false,
-                  first: data.firstDate,
-                  last: data.lastDate,
+                  data: data,
                 );
-                if (mounted && next != null) setState(() => _range = next);
+                if (mounted && next != null) _save(() => _profile.range = next);
               },
               icon: const Icon(Icons.date_range_outlined, size: 18),
               label: Row(
@@ -220,28 +261,14 @@ class _ChartsPreviewState extends State<ChartsPreview> {
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            tooltip: _overrides.containsKey(_session)
-                ? 'Session dashboard'
-                : 'Shared dashboard',
-            onPressed: _editLayout,
-            icon: Icon(
-              _overrides.containsKey(_session)
-                  ? Icons.person_outline
-                  : Icons.dashboard_customize_outlined,
-              color: CrubikColors.muted,
-            ),
-          ),
         ],
       ),
       const SizedBox(height: 6),
       Expanded(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final columns = !_singleColumn && constraints.maxWidth >= 700
-                ? 2
-                : 1;
+            final columns =
+                !_profile.singleColumn && constraints.maxWidth >= 700 ? 2 : 1;
             final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
             return SingleChildScrollView(
               key: const PageStorageKey('charts-dashboard-scroll'),
@@ -272,7 +299,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                             data: data,
                             range: _range,
                             height: columns == 2 ? 190 : 170,
-                            onChanged: () => setState(() {}),
+                            onChanged: () => _save(() {}),
                             onEdit: () => setState(() {
                               _editIndex = index;
                               _editor = chart;
@@ -293,7 +320,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                             Icons.dashboard_customize_outlined,
                             size: 19,
                           ),
-                          label: const Text('EDIT LAYOUT'),
+                          label: const Text('SETTINGS'),
                           onPressed: _editLayout,
                         ),
                       ),
@@ -409,7 +436,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
         ],
       ),
     );
-    if (remove == true && mounted) setState(() => _charts.remove(chart));
+    if (remove == true && mounted) _save(() => _charts.remove(chart));
   }
 
   Future<void> _editLayout() async {
@@ -418,7 +445,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
       useRootNavigator: false,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
-          title: const Text('Dashboard layout'),
+          title: const Text('Dashboard settings'),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -429,38 +456,89 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                   const PracticeSectionLabel('DASHBOARD SCOPE'),
                   const SizedBox(height: 8),
                   Text(
-                    _overrides.containsKey(_session)
-                        ? 'Custom for ${widget.practice.selectedSession.name}'
-                        : 'Shared across sessions',
+                    _editingShared || !_hasOverride
+                        ? 'Editing the shared dashboard'
+                        : 'Editing ${widget.practice.selectedSession.name} only',
                   ),
-                  OutlinedButton(
-                    onPressed: () {
-                      setState(() {
-                        if (_overrides.containsKey(_session)) {
-                          _overrides.remove(_session);
-                        } else {
-                          _overrides[_session] = _sharedCharts
-                              .map((chart) => chart.copy())
-                              .toList();
-                        }
-                      });
-                      update(() {});
-                    },
-                    child: Text(
-                      _overrides.containsKey(_session)
-                          ? 'USE SHARED DASHBOARD'
-                          : 'CUSTOMIZE FOR THIS SESSION',
-                      textAlign: TextAlign.center,
+                  const SizedBox(height: 6),
+                  const Text(
+                    'The shared profile is used by every session without an override. Each override has its own period, chart order and choices.',
+                    style: TextStyle(color: CrubikColors.muted, fontSize: 12),
+                  ),
+                  if (!_hasOverride)
+                    OutlinedButton(
+                      onPressed: () {
+                        _save(() {
+                          _preferences.customize(_session);
+                          _editingShared = false;
+                        });
+                        update(() {});
+                      },
+                      child: const Text(
+                        'CUSTOMIZE FOR THIS SESSION',
+                        textAlign: TextAlign.center,
+                      ),
                     ),
+                  if (_hasOverride && !_editingShared)
+                    OutlinedButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        setState(() => _editingShared = true);
+                      },
+                      child: const Text('EDIT SHARED DASHBOARD'),
+                    ),
+                  if (_hasOverride && _editingShared)
+                    OutlinedButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        setState(() => _editingShared = false);
+                      },
+                      child: const Text('RETURN TO SESSION DASHBOARD'),
+                    ),
+                  if (_hasOverride)
+                    TextButton(
+                      onPressed: () async {
+                        if (!await _confirmSettingsReset(
+                          context,
+                          'Use shared dashboard?',
+                          'Discard only the dashboard override for this session? Its solves and the shared dashboard remain unchanged.',
+                        )) {
+                          return;
+                        }
+                        if (mounted && context.mounted) {
+                          _save(() {
+                            _preferences.useShared(_session);
+                            _editingShared = false;
+                          });
+                          update(() {});
+                        }
+                      },
+                      child: const Text('USE SHARED DASHBOARD'),
+                    ),
+                  TextButton(
+                    onPressed: () async {
+                      if (!await _confirmSettingsReset(
+                        context,
+                        'Reset shared dashboard?',
+                        'Restore the default charts, period, layout and quick settings. Session overrides and solve history are unchanged.',
+                      )) {
+                        return;
+                      }
+                      if (mounted && context.mounted) {
+                        _save(_preferences.resetShared);
+                        update(() {});
+                      }
+                    },
+                    child: const Text('RESET SHARED TO DEFAULTS'),
                   ),
                   const Divider(),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Single column'),
                     subtitle: const Text('On wider screens'),
-                    value: _singleColumn,
+                    value: _profile.singleColumn,
                     onChanged: (value) {
-                      setState(() => _singleColumn = value);
+                      _save(() => _profile.singleColumn = value);
                       update(() {});
                     },
                   ),
@@ -472,7 +550,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                     buildDefaultDragHandles: false,
                     itemCount: _charts.length,
                     onReorderItem: (oldIndex, newIndex) {
-                      setState(() {
+                      _save(() {
                         _charts.insert(newIndex, _charts.removeAt(oldIndex));
                       });
                       update(() {});
@@ -495,7 +573,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                             onPressed: index == 0
                                 ? null
                                 : () {
-                                    setState(
+                                    _save(
                                       () => _charts.insert(
                                         index - 1,
                                         _charts.removeAt(index),
@@ -510,7 +588,7 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                             onPressed: index == _charts.length - 1
                                 ? null
                                 : () {
-                                    setState(
+                                    _save(
                                       () => _charts.insert(
                                         index + 1,
                                         _charts.removeAt(index),
@@ -522,16 +600,6 @@ class _ChartsPreviewState extends State<ChartsPreview> {
                         ],
                       ),
                     ),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        _charts.clear();
-                        _charts.addAll(defaultCharts());
-                      });
-                      update(() {});
-                    },
-                    child: const Text('RESET DEFAULT CHARTS'),
                   ),
                 ],
               ),
@@ -547,4 +615,29 @@ class _ChartsPreviewState extends State<ChartsPreview> {
       ),
     );
   }
+
+  Future<bool> _confirmSettingsReset(
+    BuildContext context,
+    String title,
+    String message,
+  ) async =>
+      await showDialog<bool>(
+        context: context,
+        useRootNavigator: false,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('CANCEL'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('CONFIRM'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 }

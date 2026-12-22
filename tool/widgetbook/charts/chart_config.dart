@@ -20,6 +20,17 @@ enum ChartMetric {
   const ChartMetric(this.label, this.unit);
   final String label;
   final String unit;
+
+  bool get additiveByStep => this == time || this == turns || this == regrips;
+
+  bool supports(String segment, ChartComponent component) {
+    if (component != ChartComponent.full && this != time) return false;
+    if (segment == 'Inspection') {
+      return this == time && component == ChartComponent.full;
+    }
+    if (this == skipped || this == attempts) return segment == 'Entire solve';
+    return true;
+  }
 }
 
 enum ChartComponent {
@@ -80,39 +91,63 @@ enum QuickControl {
   final String label;
 }
 
-enum RangeKind {
-  dashboard('Dashboard period'),
-  all('All time'),
-  year('Last 12 months'),
-  days('Last N days'),
-  weeks('Last N weeks'),
-  months('Last N months'),
-  attempts('Last N attempts'),
-  dates('Date range');
+enum RangeBoundKind {
+  first('First solve'),
+  now('Now'),
+  date('Date'),
+  solve('Solve number'),
+  relative('Time ago'),
+  recent('Last N solves');
 
-  const RangeKind(this.label);
+  const RangeBoundKind(this.label);
   final String label;
 }
 
-class PreviewRange {
-  const PreviewRange(this.kind, {this.count = 30, this.start, this.end});
+enum RelativeUnit { days, weeks, months, years }
 
-  final RangeKind kind;
+class RangeBound {
+  const RangeBound(
+    this.kind, {
+    this.date,
+    this.count = 1,
+    this.unit = RelativeUnit.days,
+  });
+  const RangeBound.now() : this(RangeBoundKind.now);
+  const RangeBound.first() : this(RangeBoundKind.first);
+  const RangeBound.relative(int count, RelativeUnit unit)
+    : this(RangeBoundKind.relative, count: count, unit: unit);
+
+  final RangeBoundKind kind;
+  final DateTime? date;
   final int count;
-  final DateTime? start;
-  final DateTime? end;
+  final RelativeUnit unit;
 
   String get label => switch (kind) {
-    RangeKind.days => 'Last $count days',
-    RangeKind.weeks => 'Last $count weeks',
-    RangeKind.months => 'Last $count months',
-    RangeKind.attempts => 'Last $count attempts',
-    RangeKind.dates =>
-      start == null || end == null
-          ? 'Date range'
-          : '${shortDate(start!)} – ${shortDate(end!)}',
+    RangeBoundKind.date =>
+      date == null ? 'Select date' : '${shortDate(date!)}.${date!.year}',
+    RangeBoundKind.solve => 'Solve #$count',
+    RangeBoundKind.relative =>
+      '$count ${count == 1 ? unit.name.substring(0, unit.name.length - 1) : unit.name} ago',
+    RangeBoundKind.recent => 'Last $count solves',
     _ => kind.label,
   };
+}
+
+class PreviewRange {
+  const PreviewRange({
+    this.from = const RangeBound.relative(12, RelativeUnit.months),
+    this.to = const RangeBound.now(),
+    this.inheritsDashboard = false,
+  });
+  const PreviewRange.dashboard() : this(inheritsDashboard: true);
+  const PreviewRange.lastYear() : this();
+
+  final RangeBound from;
+  final RangeBound to;
+  final bool inheritsDashboard;
+
+  String get label =>
+      inheritsDashboard ? 'Dashboard period' : '${from.label} – ${to.label}';
 }
 
 String shortDate(DateTime date) =>
@@ -141,6 +176,7 @@ class PreviewFilter {
 
 class PreviewSeries {
   PreviewSeries({
+    this.measurement = 0,
     this.metric = ChartMetric.time,
     this.source = ChartSource.single,
     this.segment = 'Entire solve',
@@ -151,6 +187,7 @@ class PreviewSeries {
   });
 
   ChartMetric metric;
+  int measurement;
   ChartSource source;
   String segment;
   ChartComponent component;
@@ -170,6 +207,7 @@ class PreviewSeries {
   }
 
   PreviewSeries copy() => PreviewSeries(
+    measurement: measurement,
     metric: metric,
     source: source,
     segment: segment,
@@ -184,7 +222,7 @@ class PreviewChart {
   PreviewChart({
     required this.title,
     required this.series,
-    this.range = const PreviewRange(RangeKind.dashboard),
+    this.range = const PreviewRange.dashboard(),
     this.filters = const [],
     this.matchAny = false,
     this.grouping = ChartGrouping.attempt,
@@ -214,7 +252,73 @@ class PreviewChart {
   bool get compatibleUnits =>
       series.map((item) => item.metric.unit).toSet().length == 1;
 
-  List<String> quickValues(List<String> segments) => switch (quickControl) {
+  // A stack represents non-overlapping parts of the same measurement; rates,
+  // overlapping rolling windows and whole-solve counters are not additive.
+  bool get canStack {
+    if (series.isEmpty ||
+        !compatibleUnits ||
+        series.any(
+          (item) =>
+              !item.metric.additiveByStep || item.source != series.first.source,
+        )) {
+      return false;
+    }
+    if (series.length == 1) return series.single.segment == 'Method breakdown';
+    if (series.any((item) => item.segment == 'Method breakdown')) return false;
+    bool overlap(PreviewSeries a, PreviewSeries b) {
+      final segmentsOverlap =
+          a.segment == b.segment ||
+          (a.segment == 'Entire solve' && b.segment != 'Inspection') ||
+          (b.segment == 'Entire solve' && a.segment != 'Inspection') ||
+          (a.segment == 'All F2L pairs' && b.segment.startsWith('F2L ')) ||
+          (b.segment == 'All F2L pairs' && a.segment.startsWith('F2L '));
+      final componentsOverlap =
+          a.component == b.component ||
+          a.component == ChartComponent.full ||
+          b.component == ChartComponent.full;
+      return segmentsOverlap && componentsOverlap;
+    }
+
+    for (var i = 0; i < series.length; i++) {
+      for (var j = i + 1; j < series.length; j++) {
+        if (overlap(series[i], series[j])) return false;
+      }
+    }
+    return true;
+  }
+
+  List<ChartKind> get availableKinds => grouping == ChartGrouping.buckets
+      ? [ChartKind.histogram]
+      : [
+          ChartKind.line,
+          ChartKind.columns,
+          if (canStack) ...[ChartKind.stacked, ChartKind.pie],
+        ];
+
+  String? get compatibilityIssue {
+    if (!compatibleUnits) return 'Series must share compatible units.';
+    if (series.any(
+      (item) => !item.metric.supports(item.segment, item.component),
+    )) {
+      return 'Choose a compatible metric, segment and component.';
+    }
+    if (!availableKinds.contains(kind)) {
+      return 'Stacked columns and pie charts require non-overlapping additive parts (time, turns or regrips).';
+    }
+    return null;
+  }
+
+  List<String> quickValues(List<String> segments) {
+    final candidates = _quickCandidates(segments);
+    return [
+      for (final value in candidates)
+        if ((copy().._applyQuickValue(value)).compatibilityIssue == null) value,
+    ];
+  }
+
+  List<String> _quickCandidates(
+    List<String> segments,
+  ) => switch (quickControl) {
     QuickControl.component =>
       series.every(
             (item) =>
@@ -265,6 +369,12 @@ class PreviewChart {
   };
 
   void selectQuickValue(String value) {
+    final candidate = copy().._applyQuickValue(value);
+    if (candidate.compatibilityIssue != null) return;
+    _applyQuickValue(value);
+  }
+
+  void _applyQuickValue(String value) {
     switch (quickControl) {
       case QuickControl.component:
         componentSwitch = ChartComponent.values.firstWhere(
@@ -284,16 +394,10 @@ class PreviewChart {
           item.metric = ChartMetric.values.firstWhere(
             (metric) => metric.label == value,
           );
-          if (item.metric != ChartMetric.time) {
-            item.component = ChartComponent.full;
-            if (item.segment == 'Inspection') item.segment = 'Entire solve';
-          }
-          if (item.metric == ChartMetric.skipped) item.segment = 'Entire solve';
         }
       case QuickControl.segment:
         for (final item in series) {
           item.segment = value;
-          if (value == 'Inspection') item.component = ChartComponent.full;
         }
       case QuickControl.grouping:
         grouping = ChartGrouping.values.firstWhere(
@@ -347,6 +451,7 @@ List<PreviewChart> defaultCharts() => [
   ),
   PreviewChart(
     title: 'Practice Volume',
+    range: const PreviewRange.dashboard(),
     series: [PreviewSeries(metric: ChartMetric.attempts)],
     grouping: ChartGrouping.week,
     statistic: ChartStatistic.perDay,
@@ -365,7 +470,7 @@ List<PreviewChart> defaultCharts() => [
     title: 'Recognition & Execution',
     series: [
       PreviewSeries(component: ChartComponent.recognition),
-      PreviewSeries(component: ChartComponent.execution),
+      PreviewSeries(measurement: 1, component: ChartComponent.execution),
     ],
     grouping: ChartGrouping.auto,
     statistic: ChartStatistic.mean,
@@ -381,6 +486,7 @@ PreviewChart comparisonChart() => PreviewChart(
       component: ChartComponent.recognition,
     ),
     PreviewSeries(
+      measurement: 1,
       segment: 'All F2L pairs',
       component: ChartComponent.recognition,
       filters: [
