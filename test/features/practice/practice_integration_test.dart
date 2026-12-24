@@ -1943,6 +1943,19 @@ void main() {
     expect(find.text('Other available devices'), findsOneWidget);
     expect(find.text('WCU_MY32'), findsOneWidget);
     expect(find.text('MOYU · -35 dBm'), findsOneWidget);
+    final connect = find.byKey(const Key('connect-device-moyu-wcu'));
+    final tile = find
+        .ancestor(of: connect, matching: find.byType(Container))
+        .first;
+    expect(
+      tester.getRect(connect).right,
+      closeTo(tester.getRect(tile).right - 12, 2),
+    );
+    expect(
+      tester.getRect(connect).left -
+          tester.getRect(find.text('WCU_MY32')).right,
+      greaterThanOrEqualTo(12),
+    );
     expect(
       tester.getTopLeft(find.text('WCU_MY32')).dy,
       lessThan(tester.getTopLeft(find.text('Other available devices')).dy),
