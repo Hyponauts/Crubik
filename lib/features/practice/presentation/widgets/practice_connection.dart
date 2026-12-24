@@ -435,42 +435,31 @@ class _ConnectedCubeCardState extends State<_ConnectedCubeCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Flex(
-            mainAxisSize: MainAxisSize.min,
-            direction:
-                MediaQuery.textScalerOf(context).scale(1) > 1.2 ||
-                    MediaQuery.sizeOf(context).width < 360
-                ? Axis.vertical
-                : Axis.horizontal,
-            children: [
-              const Icon(
-                Icons.bluetooth_connected,
-                color: CrubikColors.primaryAccent,
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      device.name,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      connectionStatus,
-                      semanticsLabel: batteryLevel == null
-                          ? connectionStatus
-                          : 'BLE link active, battery $batteryLevel percent',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+          _DeviceRow(
+            icon: const Icon(
+              Icons.bluetooth_connected,
+              color: CrubikColors.primaryAccent,
+            ),
+            details: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  device.name,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-              ),
-              TextButton(
-                onPressed: connection.disconnect,
-                child: const Text('Disconnect'),
-              ),
-            ],
+                Text(
+                  connectionStatus,
+                  semanticsLabel: batteryLevel == null
+                      ? connectionStatus
+                      : 'BLE link active, battery $batteryLevel percent',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            action: TextButton(
+              onPressed: connection.disconnect,
+              child: const Text('Disconnect'),
+            ),
           ),
           if (connection.canResetCubeState) ...[
             const SizedBox(height: 12),
@@ -721,71 +710,94 @@ class _DeviceResult extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: CrubikColors.border),
       ),
-      child: Flex(
-        mainAxisSize: MainAxisSize.min,
-        direction:
-            MediaQuery.textScalerOf(context).scale(1) > 1.2 ||
-                MediaQuery.sizeOf(context).width < 360
-            ? Axis.vertical
-            : Axis.horizontal,
-        children: [
-          Icon(isOtherDevice ? Icons.bluetooth : Icons.view_in_ar_outlined),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  device.name,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: CrubikColors.text,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (isOtherDevice)
-                  Text(
-                    '${device.rssi ?? '—'} dBm · Not identified as a smart cube',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  )
-                else if (device.isSupported)
-                  Text(
-                    '${device.vendor.name.toUpperCase()} · ${device.rssi ?? '—'} dBm',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  )
-                else ...[
-                  Text(
-                    '${device.vendor.name.toUpperCase()} · Detected, not supported yet',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: CrubikColors.warning,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    device.supportMessage ??
-                        'This smart-cube protocol is not supported yet.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (device.canConnect)
-            FilledButton(
-              key: Key('connect-device-${device.id}'),
-              onPressed: connectionBusy ? null : onConnect,
-              child: Text(connecting ? 'Connecting…' : 'Connect'),
-            )
-          else if (device.isIdentifiedCube)
-            const Padding(
-              padding: EdgeInsets.only(left: 8),
-              child: Icon(
-                Icons.info_outline,
-                semanticLabel: 'Protocol not supported',
+      child: _DeviceRow(
+        icon: Icon(isOtherDevice ? Icons.bluetooth : Icons.view_in_ar_outlined),
+        details: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              device.name,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: CrubikColors.text,
+                fontWeight: FontWeight.w600,
               ),
             ),
-        ],
+            if (isOtherDevice)
+              Text(
+                '${device.rssi ?? '—'} dBm · Not identified as a smart cube',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else if (device.isSupported)
+              Text(
+                '${device.vendor.name.toUpperCase()} · ${device.rssi ?? '—'} dBm',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else ...[
+              Text(
+                '${device.vendor.name.toUpperCase()} · Detected, not supported yet',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: CrubikColors.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                device.supportMessage ??
+                    'This smart-cube protocol is not supported yet.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+        action: device.canConnect
+            ? FilledButton(
+                key: Key('connect-device-${device.id}'),
+                onPressed: connectionBusy ? null : onConnect,
+                child: Text(connecting ? 'Connecting…' : 'Connect'),
+              )
+            : device.isIdentifiedCube
+            ? const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Icon(
+                  Icons.info_outline,
+                  semanticLabel: 'Protocol not supported',
+                ),
+              )
+            : null,
       ),
     );
   }
+}
+
+class _DeviceRow extends StatelessWidget {
+  const _DeviceRow({
+    required this.icon,
+    required this.details,
+    required this.action,
+  });
+  final Widget icon;
+  final Widget details;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final stack =
+          constraints.maxWidth < MediaQuery.textScalerOf(context).scale(270);
+      final row = Row(
+        children: [
+          icon,
+          const SizedBox(width: 12),
+          Expanded(child: details),
+          if (!stack && action != null) ...[const SizedBox(width: 12), action!],
+        ],
+      );
+      if (!stack || action == null) return row;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [row, const SizedBox(height: 8), action!],
+      );
+    },
+  );
 }
