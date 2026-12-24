@@ -1206,7 +1206,7 @@ class _StageColumnChart extends StatelessWidget {
                   ),
               ];
               return ChartInspector(
-                builder: (show) => ChartZoomViewport(
+                builder: (show, hide) => ChartZoomViewport(
                   builder: (transformation, _) => BarChart(
                     key: axisKey,
                     BarChartData(
@@ -1232,7 +1232,7 @@ class _StageColumnChart extends StatelessWidget {
                             button: true,
                             label: column.tooltip,
                             child: InkWell(
-                              onTap: () => show(column.details),
+                              onTap: () => show(index, column.details),
                               child: CrubikChartStyle.title(
                                 meta,
                                 column.shortLabel,
@@ -1247,8 +1247,12 @@ class _StageColumnChart extends StatelessWidget {
                         handleBuiltInTouches: false,
                         touchCallback: (event, response) {
                           final hit = response?.spot;
-                          if (event is FlTapUpEvent && hit != null) {
-                            show(columns[hit.touchedBarGroupIndex].details);
+                          if (event is! FlTapUpEvent) return;
+                          if (hit == null) {
+                            hide();
+                          } else {
+                            final index = hit.touchedBarGroupIndex;
+                            show(index, columns[index].details);
                           }
                         },
                       ),

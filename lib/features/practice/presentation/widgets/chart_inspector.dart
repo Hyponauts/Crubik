@@ -14,7 +14,11 @@ class ChartInspector extends StatefulWidget {
   static void dismiss(BuildContext context) =>
       context.findAncestorStateOfType<_ChartInspectorState>()?._portal.hide();
 
-  final Widget Function(ValueChanged<ChartDetails> show) builder;
+  final Widget Function(
+    void Function(int index, ChartDetails details) show,
+    VoidCallback hide,
+  )
+  builder;
 
   @override
   State<ChartInspector> createState() => _ChartInspectorState();
@@ -24,15 +28,27 @@ class _ChartInspectorState extends State<ChartInspector> {
   final _portal = OverlayPortalController();
   late ChartDetails _details;
 
-  void _show(ChartDetails details) {
-    _details = details;
+  int? _selected;
+
+  void _show(int index, ChartDetails details) {
+    if (_portal.isShowing && _selected == index) return;
+    setState(() {
+      _selected = index;
+      _details = details;
+    });
     _portal.show();
   }
 
   @override
   Widget build(BuildContext context) => OverlayPortal.overlayChildLayoutBuilder(
     controller: _portal,
-    child: widget.builder(_show),
+    child: TapRegion(
+      groupId: this,
+      child: GestureDetector(
+        onTap: _portal.hide,
+        child: widget.builder(_show, _portal.hide),
+      ),
+    ),
     overlayChildBuilder: (context, info) {
       final rect = MatrixUtils.transformRect(
         info.childPaintTransform,
@@ -60,6 +76,7 @@ class _ChartInspectorState extends State<ChartInspector> {
         child: Align(
           alignment: onTop ? Alignment.bottomLeft : Alignment.topLeft,
           child: TapRegion(
+            groupId: this,
             onTapOutside: (_) => _portal.hide(),
             child: Material(
               shape: theme.shape,

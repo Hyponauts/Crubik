@@ -596,12 +596,16 @@ class _ChartPanelState extends State<ChartPanel> {
             )
           else
             ChartInspector(
-              builder: (show) => ChartPlot(
+              builder: (show, hide) => ChartPlot(
                 key: ValueKey('plot-${chart.title}'),
                 data: plot,
                 kind: chart.kind,
                 height: widget.height,
-                onPoint: (series, point) => show(_details(plot, series, point)),
+                onMiss: hide,
+                onPoint: (series, point) => show(
+                  chart.kind == ChartKind.pie ? series : point,
+                  _details(plot, series, point),
+                ),
               ),
             ),
           Row(

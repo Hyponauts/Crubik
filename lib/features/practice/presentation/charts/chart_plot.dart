@@ -26,12 +26,14 @@ class ChartPlot extends StatelessWidget {
     required this.kind,
     this.height = 250,
     this.onPoint,
+    this.onMiss,
     super.key,
   });
   final PlotData data;
   final ChartKind kind;
   final double height;
   final void Function(int series, int point)? onPoint;
+  final VoidCallback? onMiss;
 
   ({double min, double max, double step}) get _axis {
     var low = double.infinity;
@@ -209,7 +211,10 @@ class ChartPlot extends StatelessWidget {
         touchCallback: (event, response) {
           if (event is! FlTapUpEvent || onPoint == null) return;
           final hits = response?.lineBarSpots;
-          if (hits == null || hits.isEmpty) return;
+          if (hits == null || hits.isEmpty) {
+            onMiss?.call();
+            return;
+          }
           onPoint!(hits.first.barIndex, hits.first.x.round());
         },
       ),
@@ -285,7 +290,9 @@ class ChartPlot extends StatelessWidget {
           touchExtraThreshold: const EdgeInsets.all(5),
           touchCallback: (event, response) {
             final spot = response?.spot;
-            if (event is! FlTapUpEvent || spot == null || onPoint == null) {
+            if (event is! FlTapUpEvent || onPoint == null) return;
+            if (spot == null) {
+              onMiss?.call();
               return;
             }
             final series = stacked ? 0 : spot.touchedRodDataIndex;
@@ -321,8 +328,11 @@ class ChartPlot extends StatelessWidget {
         pieTouchData: PieTouchData(
           touchCallback: (event, response) {
             final section = response?.touchedSection?.touchedSectionIndex;
-            if (event is FlTapUpEvent && section != null && section >= 0) {
+            if (event is! FlTapUpEvent) return;
+            if (section != null && section >= 0) {
               onPoint?.call(section, 0);
+            } else {
+              onMiss?.call();
             }
           },
         ),

@@ -109,6 +109,13 @@ void main() {
       expect(find.text('1 contributing result'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       expect(find.byType(ChartDetails), findsOneWidget);
+      final panel = tester.element(find.byType(ChartDetails));
+      final repeat = await tester.startGesture(first);
+      await tester.pump();
+      expect(find.byType(ChartDetails), findsOneWidget);
+      await repeat.up();
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byType(ChartDetails)), same(panel));
       await tester.tapAt(second);
       await tester.pumpAndSettle();
       expect(find.text('23.00 s'), findsOneWidget);
@@ -120,6 +127,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('contributing'));
       await tester.pumpAndSettle();
+      await tester.tapAt(first);
+      await tester.pumpAndSettle();
+      expect(find.text('Single #1'), findsOneWidget);
       await tester.ensureVisible(find.text('Single #1'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Single #1'));
