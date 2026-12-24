@@ -259,29 +259,28 @@ class _AnalyzeViewState extends State<AnalyzeView> {
 
   Widget _dashboard(ChartData data) => Column(
     children: [
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              _editingShared
-                  ? 'EDITING SHARED DASHBOARD'
-                  : _hasOverride
-                  ? 'SESSION DASHBOARD · ${widget.practice.selectedSession.name}'
-                  : 'SHARED DASHBOARD',
-              style: const TextStyle(
-                color: CrubikColors.muted,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
+      if (_editingShared || _hasOverride)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _editingShared
+                    ? 'EDITING SHARED DASHBOARD'
+                    : 'SESSION DASHBOARD · ${widget.practice.selectedSession.name}',
+                style: const TextStyle(
+                  color: CrubikColors.muted,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          if (_editingShared)
-            TextButton(
-              onPressed: () => setState(() => _editingShared = false),
-              child: const Text('DONE'),
-            ),
-        ],
-      ),
+            if (_editingShared)
+              TextButton(
+                onPressed: () => setState(() => _editingShared = false),
+                child: const Text('DONE'),
+              ),
+          ],
+        ),
       Row(
         children: [
           Expanded(
@@ -351,7 +350,7 @@ class _AnalyzeViewState extends State<AnalyzeView> {
                               chart: _charts[index],
                               data: data,
                               range: _range,
-                              height: columns == 2 ? 190 : 170,
+                              height: columns == 2 ? 270 : 250,
                               onChanged: () => _save(() {}),
                               onEdit: () => setState(() {
                                 _editIndex = index;

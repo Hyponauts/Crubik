@@ -13,6 +13,7 @@ import '../../domain/solve_average.dart';
 import '../../domain/solve_method.dart';
 import '../../domain/solve_record.dart';
 import '../../domain/solve_recording.dart';
+import 'chart_inspector.dart';
 import 'chart_zoom_viewport.dart';
 import 'history_position.dart';
 import 'practice_formatters.dart';
@@ -610,8 +611,22 @@ class _AverageOverview extends StatelessWidget {
         for (final stage in stages)
           _ChartStageColumn(
             shortLabel: stage.kind.shortLabel,
-            tooltip:
-                '${stage.kind.label}\nRecognition ${_preciseDuration(stage.recognitionTime)}\nExecution ${_preciseDuration(stage.executionTime)}\n${stage.sampleCount} solves',
+            details: ChartDetails(
+              title: stage.kind.label,
+              rows: [
+                (
+                  label: 'Recognition',
+                  value: _preciseDuration(stage.recognitionTime),
+                  color: _recognitionColor,
+                ),
+                (
+                  label: 'Execution',
+                  value: _preciseDuration(stage.executionTime),
+                  color: _executionColor,
+                ),
+                (label: 'Solves', value: '${stage.sampleCount}', color: null),
+              ],
+            ),
             rods: (scale) => [
               _timingRod(
                 stage.recognitionTime,
@@ -1190,64 +1205,57 @@ class _StageColumnChart extends StatelessWidget {
                     ),
                   ),
               ];
-              return ChartZoomViewport(
-                builder: (transformation, _) => BarChart(
-                  key: axisKey,
-                  BarChartData(
-                    minY: 0,
-                    maxY: axis.maximum.toDouble(),
-                    alignment: BarChartAlignment.spaceAround,
-                    barGroups: groups,
-                    borderData: CrubikChartStyle.border,
-                    gridData: CrubikChartStyle.grid(axis.step.toDouble()),
-                    titlesData: CrubikChartStyle.titles(
-                      step: axis.step.toDouble(),
-                      leftSize: 30,
-                      bottomSize: 20,
-                      left: (value) => '${value.round()}$suffix',
-                      bottom: (value, meta) {
-                        final index = value.round();
-                        if (index < 0 || index >= columns.length) {
-                          return const SizedBox.shrink();
-                        }
-                        final column = columns[index];
-                        return Tooltip(
-                          key: column.tooltipKey,
-                          message: column.tooltip,
-                          triggerMode: TooltipTriggerMode.tap,
-                          showDuration: const Duration(seconds: 4),
-                          child: Semantics(
+              return ChartInspector(
+                builder: (show) => ChartZoomViewport(
+                  builder: (transformation, _) => BarChart(
+                    key: axisKey,
+                    BarChartData(
+                      minY: 0,
+                      maxY: axis.maximum.toDouble(),
+                      alignment: BarChartAlignment.spaceAround,
+                      barGroups: groups,
+                      borderData: CrubikChartStyle.border,
+                      gridData: CrubikChartStyle.grid(axis.step.toDouble()),
+                      titlesData: CrubikChartStyle.titles(
+                        step: axis.step.toDouble(),
+                        leftSize: 30,
+                        bottomSize: 20,
+                        left: (value) => '${value.round()}$suffix',
+                        bottom: (value, meta) {
+                          final index = value.round();
+                          if (index < 0 || index >= columns.length) {
+                            return const SizedBox.shrink();
+                          }
+                          final column = columns[index];
+                          return Semantics(
+                            key: column.tooltipKey,
                             button: true,
-                            label: column.tooltip.replaceAll('\n', '. '),
-                            child: CrubikChartStyle.title(
-                              meta,
-                              column.shortLabel,
-                              size: 9,
-                              width: cellWidth - 2 > 0 ? cellWidth - 2 : 1,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    barTouchData: BarTouchData(
-                      touchTooltipData: BarTouchTooltipData(
-                        maxContentWidth: 240,
-                        fitInsideHorizontally: true,
-                        fitInsideVertically: true,
-                        getTooltipColor: (_) => CrubikColors.elevated,
-                        getTooltipItem: (group, index, rod, rodIndex) =>
-                            BarTooltipItem(
-                              columns[index].tooltip,
-                              const TextStyle(
-                                color: CrubikColors.text,
-                                fontSize: 11,
+                            label: column.tooltip,
+                            child: InkWell(
+                              onTap: () => show(column.details),
+                              child: CrubikChartStyle.title(
+                                meta,
+                                column.shortLabel,
+                                size: 9,
+                                width: cellWidth - 2 > 0 ? cellWidth - 2 : 1,
                               ),
                             ),
+                          );
+                        },
+                      ),
+                      barTouchData: BarTouchData(
+                        handleBuiltInTouches: false,
+                        touchCallback: (event, response) {
+                          final hit = response?.spot;
+                          if (event is FlTapUpEvent && hit != null) {
+                            show(columns[hit.touchedBarGroupIndex].details);
+                          }
+                        },
                       ),
                     ),
+                    transformationConfig: transformation,
+                    duration: Duration.zero,
                   ),
-                  transformationConfig: transformation,
-                  duration: Duration.zero,
                 ),
               );
             },
@@ -1261,14 +1269,18 @@ class _StageColumnChart extends StatelessWidget {
 class _ChartStageColumn {
   const _ChartStageColumn({
     required this.shortLabel,
-    required this.tooltip,
+    required this.details,
     required this.rods,
     this.tooltipKey,
     this.barWidth = 18,
   });
 
   final String shortLabel;
-  final String tooltip;
+  final ChartDetails details;
+  String get tooltip => [
+    details.title,
+    for (final row in details.rows) '${row.label} ${row.value}',
+  ].join('. ');
   final List<BarChartRodData> Function(double widthScale) rods;
   final double barWidth;
   final Key? tooltipKey;
@@ -1278,16 +1290,38 @@ _ChartStageColumn _stageBar({
   required SolveStageAnalysis stage,
   required SolveStageTimingAverage? average,
 }) {
-  final tooltip =
-      '${stage.kind.label}\n'
-      'Step ${_preciseDuration(stage.stepTime)}\n'
-      'Recognition ${_preciseDuration(stage.recognitionTime)}\n'
-      'Execution ${_preciseDuration(stage.executionTime)}'
-      '${average == null ? '' : '\nRecognition Ao100 ${_preciseDuration(average.recognitionTime)}\nExecution Ao100 ${_preciseDuration(average.executionTime)}\n${average.sampleCount} ${average.sampleCount == 1 ? 'solve' : 'solves'}'}';
   return _ChartStageColumn(
     tooltipKey: Key('stage-bar-${stage.kind.serializedValue}'),
     shortLabel: stage.kind.shortLabel,
-    tooltip: tooltip,
+    details: ChartDetails(
+      title: stage.kind.label,
+      rows: [
+        (label: 'Step', value: _preciseDuration(stage.stepTime), color: null),
+        (
+          label: 'Recognition',
+          value: _preciseDuration(stage.recognitionTime),
+          color: _recognitionColor,
+        ),
+        (
+          label: 'Execution',
+          value: _preciseDuration(stage.executionTime),
+          color: _executionColor,
+        ),
+        if (average != null) ...[
+          (
+            label: 'Recognition Ao100',
+            value: _preciseDuration(average.recognitionTime),
+            color: _averageRecognitionColor,
+          ),
+          (
+            label: 'Execution Ao100',
+            value: _preciseDuration(average.executionTime),
+            color: _averageExecutionColor,
+          ),
+          (label: 'Solves', value: '${average.sampleCount}', color: null),
+        ],
+      ],
+    ),
     barWidth: average == null ? 18 : 24,
     rods: (scale) => [
       _timingRod(stage.recognitionTime, stage.executionTime, width: 18 * scale),
@@ -1841,9 +1875,18 @@ class _StageTpsChart extends StatelessWidget {
           _ChartStageColumn(
             tooltipKey: Key('tps-bar-${stage.shortLabel}'),
             shortLabel: stage.shortLabel,
-            tooltip:
-                '${stage.label}\nTPS ${_decimal(stage.value)}'
-                '${stage.average == null ? '' : '\nTPS Ao100 ${_decimal(stage.average)}'}',
+            details: ChartDetails(
+              title: stage.label,
+              rows: [
+                (label: 'TPS', value: _decimal(stage.value), color: _tpsColor),
+                if (stage.average != null)
+                  (
+                    label: 'TPS Ao100',
+                    value: _decimal(stage.average),
+                    color: averageColor,
+                  ),
+              ],
+            ),
             barWidth: stage.average == null ? 18 : 24,
             rods: (scale) => [
               BarChartRodData(

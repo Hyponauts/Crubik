@@ -100,11 +100,6 @@ class _PracticeSessionDialogState extends State<_PracticeSessionDialog> {
     final method = session.method;
     return Dialog(
       insetPadding: const EdgeInsets.all(18),
-      backgroundColor: CrubikColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: CrubikColors.border),
-      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 720),
         child: Padding(

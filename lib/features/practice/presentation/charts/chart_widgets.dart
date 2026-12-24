@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../application/charts/chart_config.dart';
 import '../../application/charts/chart_data.dart';
+import '../widgets/chart_inspector.dart';
 import 'chart_plot.dart';
 
 class ChartSelect<T> extends StatefulWidget {
@@ -378,7 +379,7 @@ class ChartPanel extends StatefulWidget {
     this.onEdit,
     this.onRemove,
     this.onOpenResult,
-    this.height = 178,
+    this.height = 250,
     super.key,
   });
 
@@ -457,14 +458,7 @@ class _ChartPanelState extends State<ChartPanel> {
         children: [
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  chart.title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+              Expanded(child: PracticeSectionLabel(chart.title.toUpperCase())),
               if (quickValues.isNotEmpty || isTrend)
                 PopupMenuButton<String>(
                   key: ValueKey('quick-${chart.title}'),
@@ -601,13 +595,14 @@ class _ChartPanelState extends State<ChartPanel> {
               child: const Center(child: Text('Loading step data…')),
             )
           else
-            ChartPlot(
-              key: ValueKey('plot-${chart.title}'),
-              data: plot,
-              kind: chart.kind,
-              height: widget.height,
-              onPoint: (series, point) =>
-                  _showContributors(context, plot, series, point),
+            ChartInspector(
+              builder: (show) => ChartPlot(
+                key: ValueKey('plot-${chart.title}'),
+                data: plot,
+                kind: chart.kind,
+                height: widget.height,
+                onPoint: (series, point) => show(_details(plot, series, point)),
+              ),
             ),
           Row(
             children: [
@@ -627,17 +622,6 @@ class _ChartPanelState extends State<ChartPanel> {
                   ).textTheme.bodySmall?.copyWith(color: CrubikColors.muted),
                 ),
               ),
-              if (!plot.isEmpty)
-                Flexible(
-                  child: Text(
-                    'Tap for details',
-                    textAlign: TextAlign.end,
-                    style: const TextStyle(
-                      color: CrubikColors.muted,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
             ],
           ),
         ],
@@ -645,81 +629,93 @@ class _ChartPanelState extends State<ChartPanel> {
     );
   }
 
-  void _showContributors(
-    BuildContext context,
-    PlotData plot,
-    int series,
-    int point,
-  ) {
-    final line = plot.series[series];
-    final value = line.values[point];
-    if (value == null) return;
-    final members = line.contributors[point].reversed.toList();
-    showDialog<void>(
-      context: context,
-      useRootNavigator: false,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          '${line.label} · ${(plot.bucketRanges.isEmpty ? plot.labels : plot.bucketRanges)[point]}',
-        ),
-        content: SizedBox(
-          width: 350,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${value.toStringAsFixed(plot.unit == 'results' ? 0 : 2)} ${plot.unit}',
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: CrubikColors.primaryAccent,
-                ),
+  ChartDetails _details(PlotData plot, int selected, int point) {
+    final parts = chart.kind == ChartKind.pie
+        ? [plot.series[selected]]
+        : plot.series;
+    final results = <(ChartSource, String), ChartResult>{};
+    for (final part in parts) {
+      for (final result in part.contributors[point]) {
+        results[(result.source, result.anchor.id)] = result;
+      }
+    }
+    final members = results.values.toList()
+      ..sort((a, b) => b.position.compareTo(a.position));
+    String format(double? value) {
+      if (value == null) return '—';
+      final precision =
+          [
+                'results',
+                'attempts',
+                'turns',
+                'steps',
+                'regrips',
+              ].contains(plot.unit) &&
+              value == value.roundToDouble()
+          ? 0
+          : 2;
+      return '${value.toStringAsFixed(precision)} ${plot.unit}';
+    }
+
+    return ChartDetails(
+      title: (plot.bucketRanges.isEmpty
+          ? plot.labels
+          : plot.bucketRanges)[point],
+      total: chart.kind == ChartKind.stacked
+          ? format(
+              parts.fold<double>(
+                0,
+                (sum, part) => sum + (part.values[point] ?? 0),
               ),
-              Text(
+            )
+          : null,
+      rows: [
+        for (final part in parts)
+          (
+            label: part.label.replaceAll(' · Single', ''),
+            value: part.values[point] == null
+                ? part.contributors[point].lastOrNull?.resultLabel ?? '—'
+                : format(part.values[point]),
+            color: plotColor(part.colorIndex),
+          ),
+      ],
+      footer: members.isEmpty
+          ? null
+          : ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
                 '${members.length} contributing ${members.length == 1 ? 'result' : 'results'}',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              const SizedBox(height: 8),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: members.length,
-                  itemBuilder: (_, index) {
-                    final member = members[index];
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: Text(member.label),
-                      subtitle: Text(
-                        '${shortDate(member.date)}.${member.date.year}',
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(member.resultLabel),
-                          const SizedBox(width: 8),
-                          if (widget.onOpenResult != null)
-                            const Icon(Icons.arrow_forward, size: 16),
-                        ],
-                      ),
-                      onTap: widget.onOpenResult == null
-                          ? null
-                          : () {
-                              Navigator.pop(dialogContext);
-                              widget.onOpenResult!(member);
-                            },
-                    );
-                  },
+              children: [
+                SizedBox(
+                  height: (members.length * 60.0).clamp(60.0, 180.0),
+                  child: ListView.builder(
+                    primary: false,
+                    itemCount: members.length,
+                    itemBuilder: (context, index) {
+                      final member = members[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(member.label),
+                        subtitle: Text(
+                          '${shortDate(member.date)}.${member.date.year}',
+                        ),
+                        trailing: Text(member.resultLabel),
+                        onTap: widget.onOpenResult == null
+                            ? null
+                            : () {
+                                ChartInspector.dismiss(context);
+                                widget.onOpenResult!(member);
+                              },
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('CLOSE'),
-          ),
-        ],
-      ),
+              ],
+            ),
     );
   }
 }

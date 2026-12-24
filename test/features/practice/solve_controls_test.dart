@@ -260,11 +260,17 @@ void main() {
     await tester.pump();
     final crossBar = find.byKey(const Key('stage-bar-cross'));
     expect(crossBar, findsOneWidget);
-    final tooltip = tester.widget<Tooltip>(crossBar);
-    expect(tooltip.triggerMode, TooltipTriggerMode.tap);
-    expect(tooltip.message, contains('Step'));
-    expect(tooltip.message, contains('Recognition Ao100'));
-    expect(tooltip.message, isNot(contains('STEP')));
+    final label = tester.widget<Semantics>(crossBar).properties.label;
+    expect(label, contains('Step'));
+    expect(label, contains('Recognition Ao100'));
+    expect(label, isNot(contains('STEP')));
+    await tester.tap(crossBar);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close chart details'), findsOneWidget);
+    expect(find.text('Recognition Ao100'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Close chart details'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close chart details'), findsNothing);
     expect(find.text('Recognition'), findsOneWidget);
     expect(find.text('Recognition Ao100'), findsOneWidget);
     Color legendColor(String label) {

@@ -1040,8 +1040,9 @@ void main() {
       practice.deleteSolve('average-solve-1');
       await tester.pumpAndSettle();
       String? tooltip() => tester
-          .widget<Tooltip>(find.byKey(const Key('stage-bar-cross')))
-          .message;
+          .widget<Semantics>(find.byKey(const Key('stage-bar-cross')))
+          .properties
+          .label;
       expect(tooltip(), contains('Recognition Ao100 0.350s'));
       repository.gate.complete();
       await tester.pumpAndSettle();

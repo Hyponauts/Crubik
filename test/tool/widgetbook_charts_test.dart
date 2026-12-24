@@ -1,6 +1,7 @@
 import 'package:crubik/features/practice/presentation/practice_page.dart';
 import 'package:crubik/features/practice/presentation/charts/analyze_view.dart';
 import 'package:crubik/features/practice/presentation/charts/chart_plot.dart';
+import 'package:crubik/features/practice/presentation/widgets/chart_inspector.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,7 +46,7 @@ void main() {
         } else {
           expect(find.text('CHARTS'), findsOneWidget);
           expect(find.text('HISTORY'), findsOneWidget);
-          expect(find.text('Solve Time'), findsOneWidget);
+          expect(find.text('SOLVE TIME'), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
       });
@@ -128,7 +129,7 @@ void main() {
     expect(find.byKey(const Key('analyze-history-tabs')), findsOneWidget);
     await tester.tap(find.byKey(const Key('charts-section-CHARTS')));
     await tester.pumpAndSettle();
-    expect(find.text('Solve Time'), findsOneWidget);
+    expect(find.text('SOLVE TIME'), findsOneWidget);
   });
 
   testWidgets('Explore saves a chart and returns to the dashboard', (
@@ -146,7 +147,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ADD TO DASHBOARD'));
     await tester.pumpAndSettle();
-    expect(find.text('F2L recognition'), findsOneWidget);
+    expect(find.text('F2L RECOGNITION'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -172,7 +173,9 @@ void main() {
       await tester.tap(plot);
       await tester.pumpAndSettle();
       expect(find.textContaining('contributing'), findsOneWidget);
-      await tester.tap(find.text('CLOSE'));
+      final details = tester.widget<ChartDetails>(find.byType(ChartDetails));
+      expect(details.rows.map((row) => row.label), ['Single', 'Ao12', 'Ao100']);
+      await tester.tap(find.byTooltip('Close chart details'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     },

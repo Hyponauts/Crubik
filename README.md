@@ -125,6 +125,8 @@ Choose a scenario on the left, then open **Addons → Viewport** on the right to
 
 The dashboard defaults to the last 12 months and also has a last 1000 solves preset. Set either boundary independently. **Settings** below the charts controls layout, the shared profile, session overrides and resets. Explore's live preview does not rewrite saved choices until the chart is saved. Histograms fit all bars on screen at the default zoom; on narrow screens, some axis labels are omitted. On a phone, spread two fingers to zoom along the horizontal axis, then swipe left or right to explore. Pinch inward or use **Reset chart zoom** to fit the chart again. Tap a bar to see its exact interval and contributing results.
 
+Line charts fit the selected series' range. Bars retain a zero baseline. Tap a point or column for all visible measurements at that position, including the total for a stack. Expand the contributing results to open a history entry. The same pop-up in Overview and TPS stays open until you select another column, tap outside or press the close button.
+
 For a static build, run the commands below and open [localhost:8080](http://127.0.0.1:8080/) in a browser. Serve it over HTTP rather than opening `index.html` directly. This build is separate from the production web bundle.
 
 ```sh

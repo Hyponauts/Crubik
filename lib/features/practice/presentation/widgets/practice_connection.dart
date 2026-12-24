@@ -104,11 +104,6 @@ class _PracticeConnectionDialog extends StatelessWidget {
         final scanning = connection.status == CubeConnectionStatus.scanning;
         return Dialog(
           insetPadding: const EdgeInsets.all(18),
-          backgroundColor: CrubikColors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: const BorderSide(color: CrubikColors.border),
-          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: CrubikLayout.connectionDialogMaxWidth,

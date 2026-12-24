@@ -166,7 +166,7 @@ class _ChartEditorState extends State<ChartEditor> {
                     data: widget.data,
                     range: widget.range,
                     onChanged: () => setState(() {}),
-                    height: constraints.maxWidth >= 760 ? 250 : 160,
+                    height: constraints.maxWidth >= 760 ? 270 : 220,
                   ),
                 if (_previewExpanded) const SizedBox(height: 8),
                 if (_previewExpanded)

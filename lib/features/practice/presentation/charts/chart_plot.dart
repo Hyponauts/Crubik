@@ -24,7 +24,7 @@ class ChartPlot extends StatelessWidget {
   const ChartPlot({
     required this.data,
     required this.kind,
-    this.height = 178,
+    this.height = 250,
     this.onPoint,
     super.key,
   });
@@ -33,21 +33,32 @@ class ChartPlot extends StatelessWidget {
   final double height;
   final void Function(int series, int point)? onPoint;
 
-  double get _step {
+  ({double min, double max, double step}) get _axis {
+    var low = double.infinity;
     var maxValue = 0.0;
     for (var index = 0; index < data.labels.length; index++) {
-      final values = data.series.map((series) => series.values[index] ?? 0);
+      final values = data.series
+          .map((series) => series.values[index])
+          .whereType<double>();
+      if (kind == ChartKind.line) low = values.fold<double>(low, math.min);
       final value = kind == ChartKind.stacked
           ? values.fold<double>(0, (a, b) => a + b)
           : values.fold<double>(0, math.max);
       maxValue = math.max(maxValue, value);
     }
-    if (maxValue <= 0) return 1;
-    final target = maxValue / 4;
+    if (maxValue <= 0) return (min: 0.0, max: 4.0, step: 1.0);
+    final isLine = kind == ChartKind.line;
+    final padding = isLine
+        ? math.max((maxValue - low) * .06, maxValue * .01)
+        : 0.0;
+    final bottom = isLine ? math.max(0.0, low - padding) : 0.0;
+    final top = maxValue + padding;
+    final target = (top - bottom) / 5;
     final magnitude = math
         .pow(10, (math.log(target) / math.ln10).floor())
         .toDouble();
-    return [
+    final step =
+        [
           1.0,
           2.0,
           2.5,
@@ -55,11 +66,21 @@ class ChartPlot extends StatelessWidget {
           10.0,
         ].firstWhere((value) => magnitude * value >= target, orElse: () => 10) *
         magnitude;
+    return (
+      min: (bottom / step).floor() * step,
+      max: (top / step).ceil() * step,
+      step: step,
+    );
   }
 
-  String _number(double value, double step) => value == value.roundToDouble()
-      ? value.toStringAsFixed(0)
-      : value.toStringAsFixed(step < .1 ? 2 : 1);
+  String _number(double value, double step) {
+    var digits = 0;
+    while (digits < 6 && (step - step.round()).abs() > 1e-8) {
+      digits++;
+      step *= 10;
+    }
+    return value.toStringAsFixed(digits);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +103,7 @@ class ChartPlot extends StatelessWidget {
             return SizedBox(height: height, child: _pie());
           }
           final width = constraints.maxWidth;
-          final step = _step;
+          final axis = _axis;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -110,8 +131,8 @@ class ChartPlot extends StatelessWidget {
                   builder: (transformation, labelScale) {
                     final plotWidth = (width - 34) * labelScale + 34;
                     return kind == ChartKind.line
-                        ? _line(plotWidth, step, transformation)
-                        : _bars(plotWidth, step, transformation);
+                        ? _line(plotWidth, axis, transformation)
+                        : _bars(plotWidth, axis, transformation);
                   },
                 ),
               ),
@@ -152,16 +173,16 @@ class ChartPlot extends StatelessWidget {
 
   Widget _line(
     double width,
-    double step,
+    ({double min, double max, double step}) axis,
     FlTransformationConfig transformation,
   ) => LineChart(
     LineChartData(
       minX: 0,
       maxX: math.max(1, data.labels.length - 1).toDouble(),
-      minY: 0,
-      maxY: step * 4,
-      gridData: CrubikChartStyle.grid(step),
-      titlesData: _titles(width, step),
+      minY: axis.min,
+      maxY: axis.max,
+      gridData: CrubikChartStyle.grid(axis.step),
+      titlesData: _titles(width, axis.step),
       borderData: CrubikChartStyle.border,
       clipData: const FlClipData.all(),
       lineBarsData: [
@@ -183,7 +204,8 @@ class ChartPlot extends StatelessWidget {
       ],
       lineTouchData: LineTouchData(
         handleBuiltInTouches: false,
-        touchSpotThreshold: 35,
+        touchSpotThreshold: 24,
+        distanceCalculator: (a, b) => (a - b).distance,
         touchCallback: (event, response) {
           if (event is! FlTapUpEvent || onPoint == null) return;
           final hits = response?.lineBarSpots;
@@ -198,7 +220,7 @@ class ChartPlot extends StatelessWidget {
 
   Widget _bars(
     double width,
-    double step,
+    ({double min, double max, double step}) axis,
     FlTransformationConfig transformation,
   ) {
     final count = data.labels.length;
@@ -235,10 +257,10 @@ class ChartPlot extends StatelessWidget {
     return BarChart(
       BarChartData(
         minY: 0,
-        maxY: step * 4,
+        maxY: axis.max,
         alignment: BarChartAlignment.spaceAround,
-        gridData: CrubikChartStyle.grid(step),
-        titlesData: _titles(width, step),
+        gridData: CrubikChartStyle.grid(axis.step),
+        titlesData: _titles(width, axis.step),
         borderData: CrubikChartStyle.border,
         barGroups: [
           for (var point = 0; point < count; point++)
@@ -266,9 +288,7 @@ class ChartPlot extends StatelessWidget {
             if (event is! FlTapUpEvent || spot == null || onPoint == null) {
               return;
             }
-            final series = stacked
-                ? math.max(0, spot.touchedStackItemIndex)
-                : spot.touchedRodDataIndex;
+            final series = stacked ? 0 : spot.touchedRodDataIndex;
             onPoint!(series, spot.touchedBarGroupIndex);
           },
         ),
