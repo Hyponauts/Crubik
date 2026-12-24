@@ -546,7 +546,14 @@ class _DesktopPracticeHero extends StatelessWidget {
                           ),
                         ),
                       ),
-                      PracticeAccessoryPanel(practice: practice, compact: true),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: PracticeAccessoryPanel(
+                            practice: practice,
+                            compact: true,
+                          ),
+                        ),
+                      ),
                     ],
                   );
                 }
@@ -563,9 +570,11 @@ class _DesktopPracticeHero extends StatelessWidget {
                         padding: EdgeInsets.symmetric(
                           horizontal: constraints.maxWidth < 620 ? 12 : 24,
                         ),
-                        child: PracticeAccessoryPanel(
-                          practice: practice,
-                          compact: constraints.maxWidth < 620,
+                        child: SingleChildScrollView(
+                          child: PracticeAccessoryPanel(
+                            practice: practice,
+                            compact: constraints.maxWidth < 620,
+                          ),
                         ),
                       ),
                     ),
