@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../application/charts/chart_config.dart';
 import '../../application/charts/chart_data.dart';
+import '../widgets/chart_zoom_viewport.dart';
 
 const chartPalette = [
   CrubikColors.primaryAccent,
@@ -98,9 +99,21 @@ class ChartPlot extends StatelessWidget {
               ),
               SizedBox(
                 height: height - 14,
-                child: kind == ChartKind.line
-                    ? _line(width, step)
-                    : _bars(width, step),
+                child: ChartZoomViewport(
+                  key: ValueKey((
+                    kind,
+                    data.grouping,
+                    data.labels.length,
+                    data.labels.first,
+                    data.labels.last,
+                  )),
+                  builder: (transformation, labelScale) {
+                    final plotWidth = (width - 34) * labelScale + 34;
+                    return kind == ChartKind.line
+                        ? _line(plotWidth, step, transformation)
+                        : _bars(plotWidth, step, transformation);
+                  },
+                ),
               ),
             ],
           );
@@ -137,7 +150,11 @@ class ChartPlot extends StatelessWidget {
     );
   }
 
-  Widget _line(double width, double step) => LineChart(
+  Widget _line(
+    double width,
+    double step,
+    FlTransformationConfig transformation,
+  ) => LineChart(
     LineChartData(
       minX: 0,
       maxX: math.max(1, data.labels.length - 1).toDouble(),
@@ -175,10 +192,15 @@ class ChartPlot extends StatelessWidget {
         },
       ),
     ),
+    transformationConfig: transformation,
     duration: Duration.zero,
   );
 
-  Widget _bars(double width, double step) {
+  Widget _bars(
+    double width,
+    double step,
+    FlTransformationConfig transformation,
+  ) {
     final count = data.labels.length;
     final stacked = kind == ChartKind.stacked;
     final rodWidth = math.min(
@@ -251,6 +273,7 @@ class ChartPlot extends StatelessWidget {
           },
         ),
       ),
+      transformationConfig: transformation,
       duration: Duration.zero,
     );
   }

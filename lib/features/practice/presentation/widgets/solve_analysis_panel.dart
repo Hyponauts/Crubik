@@ -13,6 +13,7 @@ import '../../domain/solve_average.dart';
 import '../../domain/solve_method.dart';
 import '../../domain/solve_record.dart';
 import '../../domain/solve_recording.dart';
+import 'chart_zoom_viewport.dart';
 import 'history_position.dart';
 import 'practice_formatters.dart';
 import 'practice_panel.dart';
@@ -1189,62 +1190,65 @@ class _StageColumnChart extends StatelessWidget {
                     ),
                   ),
               ];
-              return BarChart(
-                key: axisKey,
-                BarChartData(
-                  minY: 0,
-                  maxY: axis.maximum.toDouble(),
-                  alignment: BarChartAlignment.spaceAround,
-                  barGroups: groups,
-                  borderData: CrubikChartStyle.border,
-                  gridData: CrubikChartStyle.grid(axis.step.toDouble()),
-                  titlesData: CrubikChartStyle.titles(
-                    step: axis.step.toDouble(),
-                    leftSize: 30,
-                    bottomSize: 20,
-                    left: (value) => '${value.round()}$suffix',
-                    bottom: (value, meta) {
-                      final index = value.round();
-                      if (index < 0 || index >= columns.length) {
-                        return const SizedBox.shrink();
-                      }
-                      final column = columns[index];
-                      return Tooltip(
-                        key: column.tooltipKey,
-                        message: column.tooltip,
-                        triggerMode: TooltipTriggerMode.tap,
-                        showDuration: const Duration(seconds: 4),
-                        child: Semantics(
-                          button: true,
-                          label: column.tooltip.replaceAll('\n', '. '),
-                          child: CrubikChartStyle.title(
-                            meta,
-                            column.shortLabel,
-                            size: 9,
-                            width: cellWidth - 2 > 0 ? cellWidth - 2 : 1,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  barTouchData: BarTouchData(
-                    touchTooltipData: BarTouchTooltipData(
-                      maxContentWidth: 240,
-                      fitInsideHorizontally: true,
-                      fitInsideVertically: true,
-                      getTooltipColor: (_) => CrubikColors.elevated,
-                      getTooltipItem: (group, index, rod, rodIndex) =>
-                          BarTooltipItem(
-                            columns[index].tooltip,
-                            const TextStyle(
-                              color: CrubikColors.text,
-                              fontSize: 11,
+              return ChartZoomViewport(
+                builder: (transformation, _) => BarChart(
+                  key: axisKey,
+                  BarChartData(
+                    minY: 0,
+                    maxY: axis.maximum.toDouble(),
+                    alignment: BarChartAlignment.spaceAround,
+                    barGroups: groups,
+                    borderData: CrubikChartStyle.border,
+                    gridData: CrubikChartStyle.grid(axis.step.toDouble()),
+                    titlesData: CrubikChartStyle.titles(
+                      step: axis.step.toDouble(),
+                      leftSize: 30,
+                      bottomSize: 20,
+                      left: (value) => '${value.round()}$suffix',
+                      bottom: (value, meta) {
+                        final index = value.round();
+                        if (index < 0 || index >= columns.length) {
+                          return const SizedBox.shrink();
+                        }
+                        final column = columns[index];
+                        return Tooltip(
+                          key: column.tooltipKey,
+                          message: column.tooltip,
+                          triggerMode: TooltipTriggerMode.tap,
+                          showDuration: const Duration(seconds: 4),
+                          child: Semantics(
+                            button: true,
+                            label: column.tooltip.replaceAll('\n', '. '),
+                            child: CrubikChartStyle.title(
+                              meta,
+                              column.shortLabel,
+                              size: 9,
+                              width: cellWidth - 2 > 0 ? cellWidth - 2 : 1,
                             ),
                           ),
+                        );
+                      },
+                    ),
+                    barTouchData: BarTouchData(
+                      touchTooltipData: BarTouchTooltipData(
+                        maxContentWidth: 240,
+                        fitInsideHorizontally: true,
+                        fitInsideVertically: true,
+                        getTooltipColor: (_) => CrubikColors.elevated,
+                        getTooltipItem: (group, index, rod, rodIndex) =>
+                            BarTooltipItem(
+                              columns[index].tooltip,
+                              const TextStyle(
+                                color: CrubikColors.text,
+                                fontSize: 11,
+                              ),
+                            ),
+                      ),
                     ),
                   ),
+                  transformationConfig: transformation,
+                  duration: Duration.zero,
                 ),
-                duration: Duration.zero,
               );
             },
           ),
