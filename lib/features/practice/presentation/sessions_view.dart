@@ -224,16 +224,20 @@ class _RecentAverages extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              PracticeSectionLabel(kind.label),
-              Text(
-                '${averages.length} TOTAL',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                PracticeSectionLabel(kind.label),
+                Text(
+                  '${averages.length} TOTAL',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           Expanded(
@@ -510,16 +514,20 @@ class _RecentSolves extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const PracticeSectionLabel('SOLVES'),
-              Text(
-                '${solves.length} TOTAL',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const PracticeSectionLabel('SOLVES'),
+                Text(
+                  '${solves.length} TOTAL',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           if (scrollable)
