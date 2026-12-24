@@ -2,8 +2,8 @@ import 'package:crubik/core/theme/app_theme.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_panel.dart';
 import 'package:flutter/material.dart';
 
-import 'chart_config.dart';
-import 'chart_data.dart';
+import '../../application/charts/chart_config.dart';
+import '../../application/charts/chart_data.dart';
 import 'chart_widgets.dart';
 
 class ChartEditor extends StatefulWidget {
@@ -17,20 +17,20 @@ class ChartEditor extends StatefulWidget {
     super.key,
   });
 
-  final PreviewChart initial;
-  final PreviewChartData data;
-  final PreviewRange range;
+  final ChartDefinition initial;
+  final ChartData data;
+  final ChartRange range;
   final bool editing;
   final VoidCallback onCancel;
-  final ValueChanged<PreviewChart> onSave;
+  final ValueChanged<ChartDefinition> onSave;
 
   @override
   State<ChartEditor> createState() => _ChartEditorState();
 }
 
 class _ChartEditorState extends State<ChartEditor> {
-  late final PreviewChart _draft = widget.initial.copy();
-  late PreviewChart _preview = _draft.copy();
+  late final ChartDefinition _draft = widget.initial.copy();
+  late ChartDefinition _preview = _draft.copy();
   var _seriesIndex = 0;
   late int _filterScope = _draft.filters.isEmpty
       ? _draft.series.indexWhere((series) => series.filters.isNotEmpty)
@@ -44,8 +44,8 @@ class _ChartEditorState extends State<ChartEditor> {
   var _previewExpanded = true;
   String? _adjustment;
 
-  PreviewSeries get _series => _draft.series[_seriesIndex];
-  List<PreviewSeries> get _measurementSeries => _draft.series
+  ChartSeries get _series => _draft.series[_seriesIndex];
+  List<ChartSeries> get _measurementSeries => _draft.series
       .where((item) => item.measurement == _series.measurement)
       .toList();
   List<int> get _measurementIndexes {
@@ -56,7 +56,7 @@ class _ChartEditorState extends State<ChartEditor> {
     ];
   }
 
-  void _editMeasurement(void Function(PreviewSeries) edit) {
+  void _editMeasurement(void Function(ChartSeries) edit) {
     final items = _measurementSeries;
     for (final item in items) {
       edit(item);
@@ -332,7 +332,7 @@ class _ChartEditorState extends State<ChartEditor> {
     [
       OutlinedButton.icon(
         onPressed: () async {
-          final selected = await pickPreviewRange(
+          final selected = await pickChartRange(
             context,
             _draft.range,
             allowDashboard: true,
@@ -374,7 +374,7 @@ class _ChartEditorState extends State<ChartEditor> {
           ),
         ],
       ),
-      PreviewSelect(
+      ChartSelect(
         label: 'Metric',
         value: _series.metric,
         values: ChartMetric.values,
@@ -434,9 +434,8 @@ class _ChartEditorState extends State<ChartEditor> {
         'Each selected history source produces a series for this measurement. Add a comparison to choose another metric or segment.',
         style: TextStyle(color: CrubikColors.muted, fontSize: 12),
       ),
-      PreviewSelect(
-        label:
-            'Segment · ${widget.data.practice.selectedSession.method.displayName}',
+      ChartSelect(
+        label: 'Segment · ${widget.data.method.displayName}',
         value: _series.segment,
         values:
             [ChartMetric.attempts, ChartMetric.skipped].contains(_series.metric)
@@ -457,7 +456,7 @@ class _ChartEditorState extends State<ChartEditor> {
         ),
       ),
       if (_series.metric == ChartMetric.time && _series.segment != 'Inspection')
-        PreviewSelect(
+        ChartSelect(
           label: 'Component',
           value: _series.component,
           values: ChartComponent.values,
@@ -485,7 +484,7 @@ class _ChartEditorState extends State<ChartEditor> {
     ],
   );
 
-  bool _sameMeasure(PreviewSeries a, PreviewSeries b) =>
+  bool _sameMeasure(ChartSeries a, ChartSeries b) =>
       a.measurement == b.measurement;
   Set<ChartSource> get _matchingSources => {
     for (final item in _draft.series)
@@ -501,7 +500,7 @@ class _ChartEditorState extends State<ChartEditor> {
         : _draft.series[_filterScope].matchAny;
     return _section('2', 'Filters', 'Select results before aggregation.', [
       FieldPair(
-        PreviewSelect(
+        ChartSelect(
           label: 'Applies to',
           value: _filterScope,
           values: [
@@ -513,7 +512,7 @@ class _ChartEditorState extends State<ChartEditor> {
               : 'Series ${value + 1} · ${_draft.series[value].source.label}',
           onChanged: (value) => setState(() => _filterScope = value),
         ),
-        PreviewSelect(
+        ChartSelect(
           label: 'Match',
           value: matchAny,
           values: const [false, true],
@@ -539,7 +538,7 @@ class _ChartEditorState extends State<ChartEditor> {
           () => _change(() => filters.removeAt(index)),
         ),
       OutlinedButton.icon(
-        onPressed: () => _change(() => filters.add(PreviewFilter())),
+        onPressed: () => _change(() => filters.add(ChartFilter())),
         icon: const Icon(Icons.add, size: 18),
         label: const Text('ADD FILTER'),
       ),
@@ -550,7 +549,7 @@ class _ChartEditorState extends State<ChartEditor> {
     ]);
   }
 
-  Widget _filterRule(int index, PreviewFilter filter, VoidCallback remove) {
+  Widget _filterRule(int index, ChartFilter filter, VoidCallback remove) {
     final boolean =
         filter.field.endsWith(' skipped') && filter.field != 'Steps skipped';
     final categorical =
@@ -594,7 +593,7 @@ class _ChartEditorState extends State<ChartEditor> {
               ),
             ],
           ),
-          PreviewSelect(
+          ChartSelect(
             label: 'Target',
             value: filter.allMembers,
             values: const [false, true],
@@ -602,7 +601,7 @@ class _ChartEditorState extends State<ChartEditor> {
             onChanged: (value) => _change(() => filter.allMembers = value),
           ),
           const SizedBox(height: 9),
-          PreviewSelect(
+          ChartSelect(
             label: 'Field',
             value: filter.field,
             values: [
@@ -637,7 +636,7 @@ class _ChartEditorState extends State<ChartEditor> {
           const SizedBox(height: 9),
           if (hasValue)
             FieldPair(
-              PreviewSelect(
+              ChartSelect(
                 label: 'Operator',
                 value: filter.operator,
                 values: operators,
@@ -645,7 +644,7 @@ class _ChartEditorState extends State<ChartEditor> {
                 onChanged: (value) => _change(() => filter.operator = value),
               ),
               categorical
-                  ? PreviewSelect(
+                  ? ChartSelect(
                       label: 'Value',
                       value: filter.value,
                       values: categories,
@@ -669,7 +668,7 @@ class _ChartEditorState extends State<ChartEditor> {
                     ),
             )
           else
-            PreviewSelect(
+            ChartSelect(
               label: 'Operator',
               value: filter.operator,
               values: operators,
@@ -699,7 +698,7 @@ class _ChartEditorState extends State<ChartEditor> {
     'Aggregation',
     '${_draft.grouping.label} · ${_draft.statistic.label}',
     [
-      PreviewSelect(
+      ChartSelect(
         label: 'Group by',
         value: _draft.grouping,
         values: ChartGrouping.values,
@@ -719,7 +718,7 @@ class _ChartEditorState extends State<ChartEditor> {
           }
         }),
       ),
-      PreviewSelect(
+      ChartSelect(
         label: 'Statistic',
         value: _draft.statistic,
         values: _statistics,
@@ -727,7 +726,7 @@ class _ChartEditorState extends State<ChartEditor> {
         onChanged: (value) => _change(() => _draft.statistic = value),
       ),
       if (_draft.grouping == ChartGrouping.buckets) ...[
-        PreviewSelect(
+        ChartSelect(
           label: 'Bucket width',
           value: _draft.bucketWidth == null ? 'Auto' : 'Fixed',
           values: const ['Auto', 'Fixed'],
@@ -745,7 +744,7 @@ class _ChartEditorState extends State<ChartEditor> {
             ),
             onChanged: (value) {
               final width = double.tryParse(value);
-              if (width != null && width > 0) {
+              if (width != null && width.isFinite && width >= 0.000001) {
                 _change(() => _draft.bucketWidth = width);
               }
             },
@@ -771,7 +770,7 @@ class _ChartEditorState extends State<ChartEditor> {
         ),
         onChanged: (value) => _change(() => _draft.title = value),
       ),
-      PreviewSelect(
+      ChartSelect(
         label: 'Chart type',
         value: _draft.kind,
         values: _draft.availableKinds,
@@ -802,7 +801,7 @@ class _ChartEditorState extends State<ChartEditor> {
           _ => 'Calendar period',
         }),
       ),
-      PreviewSelect(
+      ChartSelect(
         label: 'Quick controls',
         value: _draft.quickControl,
         values: QuickControl.values,
@@ -853,7 +852,7 @@ class _ChartEditorState extends State<ChartEditor> {
               ),
           ],
         ),
-        PreviewSelect(
+        ChartSelect(
           label: 'Starting choice',
           value: _draft.currentQuickValue,
           values: _draft

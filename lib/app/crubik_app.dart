@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/data/crubik_database.dart';
+import '../core/data/drift_dashboard_settings_store.dart';
 import '../core/theme/app_theme.dart';
 import '../core/time/monotonic_clock.dart';
 import '../features/cube/application/cube_connection_controller.dart';
@@ -10,6 +11,7 @@ import '../features/cube/application/scramble_cache.dart';
 import '../features/cube/data/ble_cube_connection_gateway.dart';
 import '../features/cube/data/solver/cuber_cube_solver.dart';
 import '../features/cube/domain/scramble_generator.dart';
+import '../features/practice/application/charts/dashboard_settings.dart';
 import '../features/practice/application/practice_controller.dart';
 import '../features/practice/application/practice_input_coordinator.dart';
 import '../features/practice/presentation/practice_page.dart';
@@ -32,6 +34,7 @@ class _CrubikAppState extends State<CrubikApp> {
   late final PracticeController _practiceController;
   late final CubeConnectionController _connectionController;
   late final PracticeInputCoordinator _inputCoordinator;
+  late final DashboardSettings _dashboardSettings;
   CrubikDatabase? _database;
   ScrambleCache? _scrambleCache;
   CuberCubeSolver? _cubeSolver;
@@ -61,6 +64,9 @@ class _CrubikAppState extends State<CrubikApp> {
     } else {
       _practiceController = widget.practiceController!;
     }
+    _dashboardSettings = DashboardSettings(
+      _database == null ? null : DriftDashboardSettingsStore(_database!),
+    );
     _connectionController =
         widget.connectionController ??
         CubeConnectionController(
@@ -88,6 +94,7 @@ class _CrubikAppState extends State<CrubikApp> {
       final flush = () async {
         await Future.wait([
           _practiceController.flushPersistence(),
+          _dashboardSettings.flush(),
           if (scrambleCache != null) scrambleCache.flush(),
         ]);
       }();
@@ -110,6 +117,7 @@ class _CrubikAppState extends State<CrubikApp> {
         practiceController: _practiceController,
         inputCoordinator: _inputCoordinator,
         connectionController: _connectionController,
+        dashboardSettings: _dashboardSettings,
       ),
     );
   }

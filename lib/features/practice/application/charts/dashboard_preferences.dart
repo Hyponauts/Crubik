@@ -1,23 +1,19 @@
 import 'dart:convert';
 
 import 'chart_config.dart';
-import 'dashboard_storage_stub.dart'
-    if (dart.library.js_interop) 'dashboard_storage_web.dart'
-    as storage;
 
-/// The catalog persists configuration only, in browser-local storage. No solve
-/// records or database settings are written by the prototype.
+/// One shared or session-specific dashboard, without derived data.
 class DashboardProfile {
   DashboardProfile({
     required this.charts,
-    this.range = const PreviewRange.lastYear(),
+    this.range = const ChartRange.lastYear(),
     this.singleColumn = false,
   });
   factory DashboardProfile.defaults() =>
       DashboardProfile(charts: defaultCharts());
 
-  final List<PreviewChart> charts;
-  PreviewRange range;
+  final List<ChartDefinition> charts;
+  ChartRange range;
   bool singleColumn;
 
   DashboardProfile copy() => DashboardProfile(
@@ -76,27 +72,6 @@ class DashboardPreferences {
       },
     );
   }
-
-  static DashboardPreferences load(String scope) {
-    try {
-      final saved = storage.readDashboard(
-        'crubik.widgetbook.dashboard.v2.$scope',
-      );
-      return saved == null
-          ? DashboardPreferences()
-          : DashboardPreferences.decode(saved);
-    } on Object {
-      return DashboardPreferences();
-    }
-  }
-
-  void save(String scope) {
-    try {
-      storage.writeDashboard('crubik.widgetbook.dashboard.v2.$scope', encode());
-    } on Object {
-      /* Storage may be unavailable in embedded testing contexts. */
-    }
-  }
 }
 
 Map<String, Object?> _boundJson(RangeBound bound) => {
@@ -111,32 +86,32 @@ RangeBound _readBound(Map<String, dynamic> json) => RangeBound(
   count: json['count'] as int,
   unit: RelativeUnit.values.byName(json['unit'] as String),
 );
-Map<String, Object?> _rangeJson(PreviewRange range) => {
+Map<String, Object?> _rangeJson(ChartRange range) => {
   'inheritsDashboard': range.inheritsDashboard,
   'from': _boundJson(range.from),
   'to': _boundJson(range.to),
 };
-PreviewRange _readRange(Map<String, dynamic> json) => PreviewRange(
+ChartRange _readRange(Map<String, dynamic> json) => ChartRange(
   inheritsDashboard: json['inheritsDashboard'] == true,
   from: _readBound((json['from'] as Map).cast<String, dynamic>()),
   to: _readBound((json['to'] as Map).cast<String, dynamic>()),
 );
-Map<String, Object?> _filterJson(PreviewFilter filter) => {
+Map<String, Object?> _filterJson(ChartFilter filter) => {
   'field': filter.field,
   'operator': filter.operator,
   'value': filter.value,
   'allMembers': filter.allMembers,
 };
-List<PreviewFilter> _readFilters(List<dynamic> filters) => [
+List<ChartFilter> _readFilters(List<dynamic> filters) => [
   for (final filter in filters)
-    PreviewFilter(
+    ChartFilter(
       field: filter['field'] as String,
       operator: filter['operator'] as String,
       value: filter['value'] as String,
       allMembers: filter['allMembers'] == true,
     ),
 ];
-Map<String, Object?> _seriesJson(PreviewSeries series) => {
+Map<String, Object?> _seriesJson(ChartSeries series) => {
   'measurement': series.measurement,
   'metric': series.metric.name,
   'source': series.source.name,
@@ -146,7 +121,7 @@ Map<String, Object?> _seriesJson(PreviewSeries series) => {
   'matchAny': series.matchAny,
   'filters': series.filters.map(_filterJson).toList(),
 };
-PreviewSeries _readSeries(Map<String, dynamic> json) => PreviewSeries(
+ChartSeries _readSeries(Map<String, dynamic> json) => ChartSeries(
   measurement: json['measurement'] as int,
   metric: ChartMetric.values.byName(json['metric'] as String),
   source: ChartSource.values.byName(json['source'] as String),
@@ -156,7 +131,7 @@ PreviewSeries _readSeries(Map<String, dynamic> json) => PreviewSeries(
   matchAny: json['matchAny'] == true,
   filters: _readFilters(json['filters'] as List),
 );
-Map<String, Object?> _chartJson(PreviewChart chart) => {
+Map<String, Object?> _chartJson(ChartDefinition chart) => {
   'title': chart.title,
   'series': chart.series.map(_seriesJson).toList(),
   'range': _rangeJson(chart.range),
@@ -171,7 +146,7 @@ Map<String, Object?> _chartJson(PreviewChart chart) => {
   'componentSwitch': chart.componentSwitch.name,
   'quickOptions': chart.quickOptions?.toList(),
 };
-PreviewChart _readChart(Map<String, dynamic> json) => PreviewChart(
+ChartDefinition _readChart(Map<String, dynamic> json) => ChartDefinition(
   title: json['title'] as String,
   series: [
     for (final item in json['series'] as List)

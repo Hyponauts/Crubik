@@ -26,6 +26,7 @@ flowchart TB
     subgraph Presentation["Presentation"]
         Page["PracticePage"]
         Layouts["DesktopPracticeLayout / MobilePracticeLayout"]
+        AnalyzeView["AnalyzeView / ChartEditor"]
         Widgets["Scramble, timer, session, connection, and 3D widgets"]
     end
 
@@ -33,6 +34,8 @@ flowchart TB
         Coordinator["PracticeInputCoordinator"]
         Practice["PracticeController"]
         History["SolveHistory"]
+        Charts["ChartData / DashboardSettings"]
+        DashboardContract["DashboardSettingsStore"]
         Analyzer["SolveAnalyzer"]
         ScramblePool["ScrambleCache"]
         Connection["CubeConnectionController"]
@@ -65,6 +68,9 @@ flowchart TB
     end
 
     Page --> Layouts --> Widgets
+    Page --> AnalyzeView --> Charts
+    Charts --> Practice
+    Charts --> DashboardContract
     Page --> Coordinator
     Page --> Practice
     Page --> Connection
@@ -100,6 +106,7 @@ flowchart TB
     SessionContract -. implemented by .-> Repositories
     RememberedContract -. implemented by .-> Repositories
     ScrambleStoreContract -. implemented by .-> Repositories
+    DashboardContract -. implemented by .-> Repositories
     Repositories --> Database
     Scrambling -. implemented by .-> Cuber
     Cuber --> SolverRuntime
@@ -123,8 +130,11 @@ The main source areas are:
 | Class or contract | Responsibility |
 | --- | --- |
 | `CrubikApp` | Creates and owns the controllers, shared database, monotonic clock, scramble cache and solver, and input coordinator. Starts history loading and reconnects to the remembered cube. Saves pending changes before closing its database. |
-| `tool/widgetbook/` | Development-only web catalog. Uses the production theme, page and dialogs with in-memory history, deterministic scrambles and a simulated connection. Dialogs use the nearest navigator so they stay within the preview viewport. The Charts design prototype injects an alternate Analyze body through the page's optional builder and reuses the History view. Drafts, fixture evaluation and browser-local dashboard preferences remain inside the catalog. The production entrypoint does not import the catalog. |
-| `CrubikChartStyle` | Shared `fl_chart` axis labels, grid and border styling for solve-detail charts and the Charts prototype. Data evaluation, chart-specific legends and touch actions remain with the respective views. |
+| `tool/widgetbook/` | Development-only web catalog. Uses production UI, including Analyze and Explore, with in-memory history, browser-local dashboard preferences, deterministic scrambles and a simulated connection. Dialogs use the nearest navigator so they stay within the preview viewport. The production entrypoint does not import the catalog. |
+| `AnalyzeView` / `ChartEditor` | Charts and History for the active session, with a shared or session-specific dashboard and an independent editor draft. History still owns its existing result details; a chart opens the same detail panels for a contributor. |
+| `ChartData` | Evaluates chart definitions against a snapshot of the active session, using stored rolling average results. Reconstructs an official window's membership on demand, applies filters before grouping, and reads only the needed step evidence in batches. |
+| `DashboardSettings` / `DriftDashboardSettingsStore` | Loads and serializes dashboard preferences independently of solve history. Stores a versioned settings document with the shared profile and per-session overrides. |
+| `CrubikChartStyle` | Shared `fl_chart` axis labels, grid and border styling for solve-detail charts and the dashboard. Data evaluation, chart-specific legends and touch actions remain with the respective views. |
 | `PracticePage` | Handles top-level navigation and chooses the layout for the screen width. Reads both controllers directly and uses the coordinator for actions involving both. Enables keyboard timing only on the active practice screen. |
 | `DesktopPracticeLayout` / `MobilePracticeLayout` | Separate wide and compact layouts for preparation, attempts, solve review, and session history. Portrait preparation keeps the scramble and session summary around the expanding cube/review card. Wide preparation places scramble and summary on the left and cube/review on the right; short wide screens compact the scramble and place demo controls beside the cube. The Analyze destination owns history rather than duplicating it beside Practice. |
 | `PracticeInputCoordinator` | Coordinates demo selection, connection changes, disconnect handling, state reset, and forwarding common cube events. Reset runs under the practice controller's attempt-start guard: confirmation is rechecked at dispatch, reports still update live state, and no attempt can start until reset finishes or fails. These operations involve both controllers. UI code does not read state from the coordinator. |
@@ -303,13 +313,15 @@ The practice controller records a connection gap and keeps the native timer runn
 
 Desktop Analyze retains the same session selector used in Practice; mobile uses its shared app-bar selector. A review kept open after a session switch shows its saved session only when it differs from the active selection. The full session-settings form scrolls at constrained heights while the custom stage list keeps its own bounded reorderable viewport. Dialogs handle keyboard insets without resizing the background Practice/Analyze scaffold.
 
-The shared database and concrete persistence adapters live under `lib/core/data` because the database serves practice history, remembered cube state, and the ready-scramble pool. Feature code continues to depend on feature-owned repository and store contracts.
+The shared database and concrete persistence adapters live under `lib/core/data` because the database serves practice history, dashboard settings, remembered cube state, and the ready-scramble pool. Feature code continues to depend on feature-owned repository and store contracts.
 
 ```mermaid
 flowchart LR
     Practice["PracticeController"] --> History["SolveHistory"]
     Practice --> SessionStore["DriftPracticeSessionStore"]
     Practice --> Analyzer["SolveAnalyzer"]
+    Charts["DashboardSettings"] --> DashboardStore["DriftDashboardSettingsStore"]
+    DashboardStore --> DB
     History -->|serialized add / delete| SolveRepo["DriftSolveHistoryRepository"]
     Connection["CubeConnectionController"] --> Remembered["DriftRememberedCubeStore"]
     Cache["ScrambleCache"] --> ScrambleStore["DriftScrambleCacheStore"]
@@ -320,7 +332,7 @@ flowchart LR
     DB --> Recordings["solve_recordings: gzip-compressed JSON BLOB"]
     DB --> Analyses["solve_analyses: versioned JSON"]
     DB --> Averages["solve_averages: anchored Ao results"]
-    DB --> Settings["app_settings: sessions and selected ID"]
+    DB --> Settings["app_settings: sessions, selected ID, dashboard preferences"]
     ScrambleStore --> DB
     DB --> Native["SQLite on native platforms"]
     DB --> Web["SQLite Wasm + IndexedDB on web"]
@@ -332,6 +344,8 @@ flowchart LR
 ### Saving and loading
 
 - Local data is the source of truth. Recording and review work without a network connection.
+- Dashboard preferences use the existing `app_settings` table under `chart_dashboard_v1`; there is no schema change and no chart data in solve exports. Filters, layout, periods and quick settings are serialized in save order. Missing or invalid preferences fall back to the default dashboard without affecting access to solve history.
+- Time, volume and summary TPS charts do not read recordings. Step charts request evidence for the selected period and any earlier members of the included rolling windows, retaining compact measurements rather than adding all solves to the review cache. Solves without comparable evidence contribute no step metric.
 - Completed attempts and attempts retained with Save as DNF enter in-memory history and review before their writes commit. In line with the [trustworthy records contract](crubik-product-vision.md#trustworthy-records), the app shows a non-interactive saving notice only if a history write stays pending for 500 ms. Required write failures are visible and announced immediately and offer Retry. Neither notice takes space from the content. A result shown while its write is pending is not yet saved and may be lost if the app is terminated before the commit. Derived step-analysis writes are best effort after the required solve write and do not hold later writes in the retry queue when they fail.
 - `SolveHistory` orders writes and export snapshot reads. Failed writes stay queued and are retried on later changes, an explicit save of pending changes (flush), or export. Operations capture their write sequence boundary when queued, so an earlier retry cannot save mutations queued after an export. A flush requested during startup waits for initialization before joining the queue, so it includes the cache rebuild without crossing an intervening export boundary. Export captures its summaries and timestamp immediately, merges history still loading with the local changes captured at that point, and keeps later writes behind its evidence reads. Drift captures compressed recordings and analysis JSON in batches of 200 IDs within one transaction through the optional `SolveExportRepository` contract. Decompression and JSON output run after releasing the persistence queue, yielding between solves; later deletions cannot change the snapshot. This retains the compressed evidence for the exported session in memory, not all decoded event graphs. Export fails if an earlier write still has not been saved.
 - A smart-cube summary and its versioned raw recording JSON are saved in one transaction. Recording JSON is compact UTF-8, losslessly gzip-compressed into the `solve_recordings.payload` BLOB column without base64 encoding. The same codec works on native platforms and web. Each solve has at most one recording row, with explicit event sequence numbers. Deleting the solve also deletes its recording. Times between moves are calculated during export, not stored in the recording.

@@ -2,12 +2,12 @@ import 'package:crubik/core/theme/app_theme.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_panel.dart';
 import 'package:flutter/material.dart';
 
-import 'chart_config.dart';
-import 'chart_data.dart';
+import '../../application/charts/chart_config.dart';
+import '../../application/charts/chart_data.dart';
 import 'chart_plot.dart';
 
-class PreviewSelect<T> extends StatelessWidget {
-  const PreviewSelect({
+class ChartSelect<T> extends StatefulWidget {
+  const ChartSelect({
     required this.label,
     required this.value,
     required this.values,
@@ -23,31 +23,44 @@ class PreviewSelect<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
 
   @override
-  Widget build(BuildContext context) => InputDecorator(
-    decoration: InputDecoration(
-      labelText: label,
-      isDense: true,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-    ),
-    child: DropdownButtonHideUnderline(
-      child: DropdownButton<T>(
-        isExpanded: true,
-        value: values.contains(value) ? value : null,
-        items: [
-          for (final item in values)
-            DropdownMenuItem(
-              value: item,
-              child: Text(
-                display(item),
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
+  State<ChartSelect<T>> createState() => _ChartSelectState<T>();
+}
+
+class _ChartSelectState<T> extends State<ChartSelect<T>> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    onFocusChange: (focused) => setState(() => _focused = focused),
+    child: InputDecorator(
+      isFocused: _focused,
+      decoration: InputDecoration(
+        labelText: widget.label,
+        isDense: true,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          focusColor: Colors.transparent,
+          isExpanded: true,
+          value: widget.values.contains(widget.value) ? widget.value : null,
+          items: [
+            for (final item in widget.values)
+              DropdownMenuItem(
+                value: item,
+                child: Text(
+                  widget.display(item),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
               ),
-            ),
-        ],
-        onChanged: (item) {
-          if (item != null) onChanged(item);
-        },
+          ],
+          onChanged: (item) {
+            if (item != null) widget.onChanged(item);
+          },
+        ),
       ),
     ),
   );
@@ -76,12 +89,12 @@ class FieldPair extends StatelessWidget {
   );
 }
 
-Future<PreviewRange?> pickPreviewRange(
+Future<ChartRange?> pickChartRange(
   BuildContext context,
-  PreviewRange current, {
+  ChartRange current, {
   required bool allowDashboard,
-  required PreviewChartData data,
-}) => showDialog<PreviewRange>(
+  required ChartData data,
+}) => showDialog<ChartRange>(
   context: context,
   useRootNavigator: false,
   builder: (context) => _RangeDialog(
@@ -97,19 +110,19 @@ class _RangeDialog extends StatefulWidget {
     required this.allowDashboard,
     required this.data,
   });
-  final PreviewRange current;
+  final ChartRange current;
   final bool allowDashboard;
-  final PreviewChartData data;
+  final ChartData data;
 
   @override
   State<_RangeDialog> createState() => _RangeDialogState();
 }
 
 class _RangeDialogState extends State<_RangeDialog> {
-  late PreviewRange _draft = widget.current;
+  late ChartRange _draft = widget.current;
   int _presetRevision = 0;
 
-  void _set(PreviewRange range, {bool preset = false}) => setState(() {
+  void _set(ChartRange range, {bool preset = false}) => setState(() {
     _draft = range;
     if (preset) _presetRevision++;
   });
@@ -148,7 +161,7 @@ class _RangeDialogState extends State<_RangeDialog> {
                   title: const Text('Use dashboard period'),
                   value: _draft.inheritsDashboard,
                   onChanged: (value) => _set(
-                    PreviewRange(
+                    ChartRange(
                       from: _draft.from,
                       to: _draft.to,
                       inheritsDashboard: value,
@@ -165,21 +178,18 @@ class _RangeDialogState extends State<_RangeDialog> {
                     for (final (label, range) in [
                       (
                         '30 days',
-                        const PreviewRange(
+                        const ChartRange(
                           from: RangeBound.relative(30, RelativeUnit.days),
                         ),
                       ),
-                      ('12 months', const PreviewRange.lastYear()),
+                      ('12 months', const ChartRange.lastYear()),
                       (
-                        '100 solves',
-                        const PreviewRange(
-                          from: RangeBound(RangeBoundKind.recent, count: 100),
+                        '1000 solves',
+                        const ChartRange(
+                          from: RangeBound(RangeBoundKind.recent, count: 1000),
                         ),
                       ),
-                      (
-                        'All time',
-                        const PreviewRange(from: RangeBound.first()),
-                      ),
+                      ('All time', const ChartRange(from: RangeBound.first())),
                     ])
                       ActionChip(
                         label: Text(label),
@@ -195,7 +205,7 @@ class _RangeDialogState extends State<_RangeDialog> {
                   data: widget.data,
                   from: true,
                   onChanged: (bound) =>
-                      _set(PreviewRange(from: bound, to: _draft.to)),
+                      _set(ChartRange(from: bound, to: _draft.to)),
                 ),
                 const SizedBox(height: 10),
                 _RangeBoundEditor(
@@ -205,7 +215,7 @@ class _RangeDialogState extends State<_RangeDialog> {
                   data: widget.data,
                   from: false,
                   onChanged: (bound) =>
-                      _set(PreviewRange(from: _draft.from, to: bound)),
+                      _set(ChartRange(from: _draft.from, to: bound)),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -247,7 +257,7 @@ class _RangeBoundEditor extends StatelessWidget {
   });
   final String label;
   final RangeBound bound;
-  final PreviewChartData data;
+  final ChartData data;
   final bool from;
   final ValueChanged<RangeBound> onChanged;
 
@@ -263,7 +273,7 @@ class _RangeBoundEditor extends StatelessWidget {
       children: [
         PracticeSectionLabel(label),
         const SizedBox(height: 8),
-        PreviewSelect(
+        ChartSelect(
           label: 'Boundary',
           value: bound.kind,
           values: RangeBoundKind.values
@@ -281,7 +291,7 @@ class _RangeBoundEditor extends StatelessWidget {
               count: kind == RangeBoundKind.solve
                   ? (from ? 1 : data.solves.length)
                   : kind == RangeBoundKind.recent
-                  ? 100
+                  ? 1000
                   : 1,
               unit: bound.unit,
             ),
@@ -321,7 +331,7 @@ class _RangeBoundEditor extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   flex: 3,
-                  child: PreviewSelect(
+                  child: ChartSelect(
                     label: 'Unit',
                     value: bound.unit,
                     values: RelativeUnit.values,
@@ -359,7 +369,7 @@ class _RangeBoundEditor extends StatelessWidget {
   );
 }
 
-class ChartPanel extends StatelessWidget {
+class ChartPanel extends StatefulWidget {
   const ChartPanel({
     required this.chart,
     required this.data,
@@ -372,25 +382,68 @@ class ChartPanel extends StatelessWidget {
     super.key,
   });
 
-  final PreviewChart chart;
-  final PreviewChartData data;
-  final PreviewRange range;
+  final ChartDefinition chart;
+  final ChartData data;
+  final ChartRange range;
   final VoidCallback onChanged;
   final VoidCallback? onEdit;
   final VoidCallback? onRemove;
-  final ValueChanged<PreviewResult>? onOpenResult;
+  final ValueChanged<ChartResult>? onOpenResult;
   final double height;
 
   @override
+  State<ChartPanel> createState() => _ChartPanelState();
+}
+
+class _ChartPanelState extends State<ChartPanel> {
+  ChartDefinition get chart => widget.chart;
+  ChartData get data => widget.data;
+  late Future<void> _evidence;
+  (ChartData, ChartRange, Set<ChartSource>)? _evidenceScope;
+
+  void _updateEvidence() {
+    final range = chart.range.inheritsDashboard ? widget.range : chart.range;
+    final sources = data.needsStepData(chart)
+        ? chart.series
+              .where((item) => item.visible)
+              .map((item) => item.source)
+              .toSet()
+        : <ChartSource>{};
+    final previous = _evidenceScope;
+    if (previous != null &&
+        previous.$1 == data &&
+        previous.$2 == range &&
+        previous.$3.length == sources.length &&
+        previous.$3.containsAll(sources)) {
+      return;
+    }
+    _evidenceScope = (data, range, sources);
+    _evidence = data.loadStepData(chart, widget.range);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    _updateEvidence();
+    return FutureBuilder<void>(
+      future: _evidence,
+      builder: (context, snapshot) => _buildChart(
+        context,
+        loading:
+            _evidenceScope!.$3.isNotEmpty &&
+            snapshot.connectionState != ConnectionState.done,
+      ),
+    );
+  }
+
+  Widget _buildChart(BuildContext context, {required bool loading}) {
     final problem = chart.compatibilityIssue;
-    final plot = problem == null
-        ? data.evaluate(chart, range)
-        : const PlotData(
-            labels: [],
-            series: [],
+    final plot = problem == null && !loading
+        ? data.evaluate(chart, widget.range)
+        : PlotData(
+            labels: const [],
+            series: const [],
             unit: '',
-            grouping: 'Incompatible units',
+            grouping: chart.grouping.label,
           );
     final isTrend = chart.showDailySwitch;
     final quickValues = chart
@@ -450,15 +503,15 @@ class ChartPanel extends StatelessWidget {
                     } else {
                       chart.selectQuickValue(value.substring(6));
                     }
-                    onChanged();
+                    widget.onChanged();
                   },
                 ),
-              if (onEdit != null || onRemove != null)
+              if (widget.onEdit != null || widget.onRemove != null)
                 PopupMenuButton<String>(
                   tooltip: 'Chart actions',
                   icon: const Icon(Icons.more_vert, size: 20),
                   itemBuilder: (_) => [
-                    if (onEdit != null)
+                    if (widget.onEdit != null)
                       const PopupMenuItem(
                         value: 'edit',
                         child: ListTile(
@@ -467,7 +520,7 @@ class ChartPanel extends StatelessWidget {
                           title: Text('Edit chart'),
                         ),
                       ),
-                    if (onRemove != null)
+                    if (widget.onRemove != null)
                       const PopupMenuItem(
                         value: 'remove',
                         child: ListTile(
@@ -479,9 +532,9 @@ class ChartPanel extends StatelessWidget {
                   ],
                   onSelected: (action) {
                     if (action == 'edit') {
-                      onEdit?.call();
+                      widget.onEdit?.call();
                     } else {
-                      onRemove?.call();
+                      widget.onRemove?.call();
                     }
                   },
                 ),
@@ -513,7 +566,7 @@ class ChartPanel extends StatelessWidget {
                     selected: series.visible,
                     onSelected: () {
                       series.visible = !series.visible;
-                      onChanged();
+                      widget.onChanged();
                     },
                   ),
               ],
@@ -534,7 +587,7 @@ class ChartPanel extends StatelessWidget {
           const SizedBox(height: 4),
           if (problem != null)
             SizedBox(
-              height: height,
+              height: widget.height,
               child: Center(
                 child: Text(
                   problem,
@@ -542,12 +595,17 @@ class ChartPanel extends StatelessWidget {
                 ),
               ),
             )
+          else if (loading)
+            SizedBox(
+              height: widget.height,
+              child: const Center(child: Text('Loading step data…')),
+            )
           else
-            PreviewPlot(
+            ChartPlot(
               key: ValueKey('plot-${chart.title}'),
               data: plot,
               kind: chart.kind,
-              height: height,
+              height: widget.height,
               onPoint: (series, point) =>
                   _showContributors(context, plot, series, point),
             ),
@@ -572,9 +630,7 @@ class ChartPanel extends StatelessWidget {
               if (!plot.isEmpty)
                 Flexible(
                   child: Text(
-                    chart.kind == ChartKind.histogram
-                        ? 'Swipe · tap for details'
-                        : 'Tap for details',
+                    'Tap for details',
                     textAlign: TextAlign.end,
                     style: const TextStyle(
                       color: CrubikColors.muted,
@@ -640,15 +696,15 @@ class ChartPanel extends StatelessWidget {
                         children: [
                           Text(member.resultLabel),
                           const SizedBox(width: 8),
-                          if (onOpenResult != null)
+                          if (widget.onOpenResult != null)
                             const Icon(Icons.arrow_forward, size: 16),
                         ],
                       ),
-                      onTap: onOpenResult == null
+                      onTap: widget.onOpenResult == null
                           ? null
                           : () {
                               Navigator.pop(dialogContext);
-                              onOpenResult!(member);
+                              widget.onOpenResult!(member);
                             },
                     );
                   },

@@ -1,11 +1,14 @@
 import 'package:crubik/features/practice/presentation/practice_page.dart';
+import 'package:crubik/features/practice/presentation/charts/analyze_view.dart';
+import 'package:crubik/features/practice/presentation/charts/chart_plot.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../tool/widgetbook/charts/chart_config.dart';
-import '../../tool/widgetbook/charts/chart_data.dart';
+import 'package:crubik/features/practice/application/charts/chart_config.dart';
+import 'package:crubik/features/practice/application/charts/chart_data.dart';
 import '../../tool/widgetbook/charts/charts_preview.dart';
-import '../../tool/widgetbook/charts/dashboard_preferences.dart';
+import 'package:crubik/features/practice/application/charts/dashboard_preferences.dart';
 import '../../tool/widgetbook/preview.dart';
 
 void main() {
@@ -31,7 +34,7 @@ void main() {
           CrubikPreview(scenario: PreviewScenario.history, chartsStory: story),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(ChartsPreview), findsOneWidget);
+        expect(find.byType(AnalyzeView), findsOneWidget);
         if ([
           ChartsStory.explore,
           ChartsStory.filtered,
@@ -65,8 +68,8 @@ void main() {
     final practice = tester
         .widget<PracticePage>(find.byType(PracticePage))
         .practiceController;
-    final data = PreviewChartData(practice);
-    const range = PreviewRange.lastYear();
+    final data = ChartData(practice);
+    const range = ChartRange.lastYear();
     for (final chart in defaultCharts()) {
       expect(data.evaluate(chart, range).isEmpty, isFalse, reason: chart.title);
     }
@@ -78,12 +81,10 @@ void main() {
       ),
       practice.solves.where((solve) => solve.hasVerifiedTime).length,
     );
-    final integer = PreviewChart(
+    final integer = ChartDefinition(
       title: 'Skips',
-      series: [PreviewSeries(metric: ChartMetric.skipped)],
-      filters: [
-        PreviewFilter(field: 'Steps skipped', operator: '=', value: '0'),
-      ],
+      series: [ChartSeries(metric: ChartMetric.skipped)],
+      filters: [ChartFilter(field: 'Steps skipped', operator: '=', value: '0')],
       grouping: ChartGrouping.buckets,
       statistic: ChartStatistic.count,
       kind: ChartKind.histogram,
@@ -92,7 +93,7 @@ void main() {
     expect(data.evaluate(integer, range).bucketRanges.first, '0–1');
     final volume = defaultCharts()[2];
     expect(volume.range.inheritsDashboard, isTrue);
-    final limited = PreviewRange(
+    final limited = ChartRange(
       from: const RangeBound(RangeBoundKind.solve, count: 10),
       to: const RangeBound(RangeBoundKind.solve, count: 15),
     );
@@ -167,6 +168,7 @@ void main() {
       expect(tester.takeException(), isNull);
       final plot = find.byKey(const ValueKey('plot-Solve Time'));
       await tester.ensureVisible(plot);
+      await tester.pumpAndSettle();
       await tester.tap(plot);
       await tester.pumpAndSettle();
       expect(find.textContaining('contributing'), findsOneWidget);
@@ -187,8 +189,8 @@ void main() {
     final practice = tester
         .widget<PracticePage>(find.byType(PracticePage))
         .practiceController;
-    final data = PreviewChartData(practice);
-    const range = PreviewRange.lastYear();
+    final data = ChartData(practice);
+    const range = ChartRange.lastYear();
     final charts = defaultCharts();
     for (final chart in charts.take(3)) {
       expect(data.evaluate(chart, range).isEmpty, isFalse);
@@ -196,6 +198,46 @@ void main() {
     for (final chart in charts.skip(3)) {
       expect(data.evaluate(chart, range).isEmpty, isTrue);
     }
+  });
+
+  testWidgets('a dense histogram retains every bar while thinning labels', (
+    tester,
+  ) async {
+    final labels = [for (var index = 0; index < 40; index++) 'bin$index'];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 280,
+            child: ChartPlot(
+              data: PlotData(
+                labels: labels,
+                series: [
+                  PlotSeries(
+                    'Time',
+                    List.filled(labels.length, 1),
+                    List.generate(labels.length, (_) => []),
+                    0,
+                  ),
+                ],
+                unit: 'results',
+                grouping: 'Auto',
+              ),
+              kind: ChartKind.histogram,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.widget<BarChart>(find.byType(BarChart)).data.barGroups,
+      hasLength(labels.length),
+    );
+    expect(find.text('bin0'), findsOneWidget);
+    expect(find.text('bin1'), findsNothing);
+    expect(find.byType(Scrollable), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Period and quick controls fit a compact phone with large text', (
@@ -218,12 +260,12 @@ void main() {
     expect(find.text('FROM'), findsOneWidget);
     expect(find.text('TO'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.ensureVisible(find.text('100 solves'));
-    await tester.tap(find.text('100 solves'));
+    await tester.ensureVisible(find.text('1000 solves'));
+    await tester.tap(find.text('1000 solves'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('APPLY'));
     await tester.pumpAndSettle();
-    expect(find.text('Last 100 solves – Now'), findsOneWidget);
+    expect(find.text('Last 1000 solves – Now'), findsOneWidget);
     final quick = find.byKey(const ValueKey('quick-Solve Time'));
     await tester.ensureVisible(quick);
     await tester.tap(quick);
@@ -247,7 +289,7 @@ void main() {
     preferences.customize('training');
     final training = preferences.profile('training');
     training.charts.first.series[1].visible = false;
-    training.range = const PreviewRange(
+    training.range = const ChartRange(
       from: RangeBound.relative(3, RelativeUnit.weeks),
       to: RangeBound.relative(1, RelativeUnit.weeks),
     );

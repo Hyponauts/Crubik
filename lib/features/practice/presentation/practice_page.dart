@@ -5,10 +5,11 @@ import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../cube/application/cube_connection_controller.dart';
+import '../application/charts/dashboard_settings.dart';
 import '../application/practice_controller.dart';
 import '../application/practice_input_coordinator.dart';
+import 'charts/analyze_view.dart';
 import 'practice_layout.dart';
-import 'sessions_view.dart';
 import 'widgets/practice_brand.dart';
 import 'widgets/practice_connection.dart';
 import 'widgets/practice_panel.dart';
@@ -25,6 +26,7 @@ class PracticePage extends StatefulWidget {
     required this.connectionController,
     this.initialDestination = PracticeDestination.practice,
     this.analyzeBuilder,
+    this.dashboardSettings,
     super.key,
   });
 
@@ -33,6 +35,7 @@ class PracticePage extends StatefulWidget {
   final CubeConnectionController connectionController;
   final PracticeDestination initialDestination;
   final Widget Function(bool mobile)? analyzeBuilder;
+  final DashboardSettings? dashboardSettings;
 
   @override
   State<PracticePage> createState() => _PracticePageState();
@@ -42,6 +45,8 @@ class _PracticePageState extends State<PracticePage> {
   static const _historySaveBannerDelay = Duration(milliseconds: 500);
 
   late int _selectedIndex = widget.initialDestination.index;
+  late final _dashboardSettings =
+      widget.dashboardSettings ?? DashboardSettings();
   Timer? _historySaveDelay;
   bool _showHistorySaving = false;
 
@@ -210,8 +215,7 @@ class _PracticePageState extends State<PracticePage> {
 
   Widget _desktopContent() {
     if (_selectedIndex != 0) {
-      return widget.analyzeBuilder?.call(false) ??
-          SessionsView(practice: widget.practiceController);
+      return _analyze(mobile: false);
     }
     if (widget.practiceController.inputMode == PracticeInputMode.unselected) {
       return _InputModeChooser(
@@ -231,8 +235,7 @@ class _PracticePageState extends State<PracticePage> {
 
   Widget _mobileContent({required bool focusMode}) {
     if (_selectedIndex != 0) {
-      return widget.analyzeBuilder?.call(true) ??
-          SessionsView(practice: widget.practiceController, mobile: true);
+      return _analyze(mobile: true);
     }
     if (widget.practiceController.inputMode == PracticeInputMode.unselected) {
       return _InputModeChooser(
@@ -248,6 +251,14 @@ class _PracticePageState extends State<PracticePage> {
     );
     return focusMode ? SafeArea(child: practice) : practice;
   }
+
+  Widget _analyze({required bool mobile}) =>
+      widget.analyzeBuilder?.call(mobile) ??
+      AnalyzeView(
+        practice: widget.practiceController,
+        settings: _dashboardSettings,
+        mobile: mobile,
+      );
 
   Future<void> _showConnectionDialog() async {
     await showPracticeConnectionDialog(

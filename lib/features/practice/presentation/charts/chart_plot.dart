@@ -5,10 +5,10 @@ import 'package:crubik/core/theme/chart_style.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
-import 'chart_config.dart';
-import 'chart_data.dart';
+import '../../application/charts/chart_config.dart';
+import '../../application/charts/chart_data.dart';
 
-const previewChartColors = [
+const chartPalette = [
   CrubikColors.primaryAccent,
   Color(0xFF72C8E8),
   Color(0xFFFFAA89),
@@ -17,11 +17,10 @@ const previewChartColors = [
   Color(0xFF76D7B3),
   Color(0xFFF294BC),
 ];
-Color plotColor(int index) =>
-    previewChartColors[index % previewChartColors.length];
+Color plotColor(int index) => chartPalette[index % chartPalette.length];
 
-class PreviewPlot extends StatelessWidget {
-  const PreviewPlot({
+class ChartPlot extends StatelessWidget {
+  const ChartPlot({
     required this.data,
     required this.kind,
     this.height = 178,
@@ -76,56 +75,50 @@ class PreviewPlot extends StatelessWidget {
     }
     return Semantics(
       label: '${kind.label}, ${data.labels.length} groups, ${data.unit}',
-      child: SizedBox(
-        height: height,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            if (kind == ChartKind.pie) return _pie();
-            final histogram = kind == ChartKind.histogram;
-            final width = histogram
-                ? math.max(constraints.maxWidth, 38 + data.labels.length * 30.0)
-                : constraints.maxWidth;
-            final plot = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 34),
-                  child: Text(
-                    data.unit,
-                    style: const TextStyle(
-                      color: CrubikColors.muted,
-                      fontSize: 10,
-                    ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (kind == ChartKind.pie) {
+            return SizedBox(height: height, child: _pie());
+          }
+          final width = constraints.maxWidth;
+          final step = _step;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 34),
+                child: Text(
+                  data.unit,
+                  style: const TextStyle(
+                    color: CrubikColors.muted,
+                    fontSize: 10,
                   ),
                 ),
-                Expanded(
-                  child: kind == ChartKind.line ? _line(width) : _bars(width),
-                ),
-              ],
-            );
-            return width > constraints.maxWidth
-                ? SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(width: width, child: plot),
-                  )
-                : plot;
-          },
-        ),
+              ),
+              SizedBox(
+                height: height - 14,
+                child: kind == ChartKind.line
+                    ? _line(width, step)
+                    : _bars(width, step),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  FlTitlesData _titles(double width) {
+  FlTitlesData _titles(double width, double step) {
     final count = data.labels.length;
-    final every = kind == ChartKind.histogram
-        ? 1
-        : math.max(
-            1,
-            (count / math.max(2, ((width - 34) / 49).floor())).ceil(),
-          );
+    final labelWidth = kind == ChartKind.histogram ? 36.0 : 49.0;
+    final every = math.max(
+      1,
+      (count / math.max(1, ((width - 34) / labelWidth).floor())).ceil(),
+    );
     return CrubikChartStyle.titles(
-      step: _step,
-      left: (value) => _number(value, _step),
+      step: step,
+      left: (value) => _number(value, step),
       bottom: (value, meta) {
         final index = value.round();
         if ((value - index).abs() > .001 ||
@@ -138,20 +131,20 @@ class PreviewPlot extends StatelessWidget {
           meta,
           data.labels[index],
           size: 9,
-          width: kind == ChartKind.histogram ? 29 : 48,
+          width: labelWidth - 1,
         );
       },
     );
   }
 
-  Widget _line(double width) => LineChart(
+  Widget _line(double width, double step) => LineChart(
     LineChartData(
       minX: 0,
       maxX: math.max(1, data.labels.length - 1).toDouble(),
       minY: 0,
-      maxY: _step * 4,
-      gridData: CrubikChartStyle.grid(_step),
-      titlesData: _titles(width),
+      maxY: step * 4,
+      gridData: CrubikChartStyle.grid(step),
+      titlesData: _titles(width, step),
       borderData: CrubikChartStyle.border,
       clipData: const FlClipData.all(),
       lineBarsData: [
@@ -185,7 +178,7 @@ class PreviewPlot extends StatelessWidget {
     duration: Duration.zero,
   );
 
-  Widget _bars(double width) {
+  Widget _bars(double width, double step) {
     final count = data.labels.length;
     final stacked = kind == ChartKind.stacked;
     final rodWidth = math.min(
@@ -220,10 +213,10 @@ class PreviewPlot extends StatelessWidget {
     return BarChart(
       BarChartData(
         minY: 0,
-        maxY: _step * 4,
+        maxY: step * 4,
         alignment: BarChartAlignment.spaceAround,
-        gridData: CrubikChartStyle.grid(_step),
-        titlesData: _titles(width),
+        gridData: CrubikChartStyle.grid(step),
+        titlesData: _titles(width, step),
         borderData: CrubikChartStyle.border,
         barGroups: [
           for (var point = 0; point < count; point++)

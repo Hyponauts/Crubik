@@ -421,6 +421,15 @@ final class PracticeController extends ChangeNotifier {
     );
   }
 
+  /// Bulk chart evaluation should not retain recordings in the review cache
+  /// or notify every practice widget for each historical solve it reads.
+  Future<SolveAnalysis?> analysisForChart(SolveRecord solve) async {
+    final cached = _analyses[solve.id];
+    if (cached != null && !cached.isOutdated) return cached;
+    return _analysisRequests[solve.id] ??
+        _loadOrCreateAnalysis(solve, cache: false);
+  }
+
   /// Calculates per-stage means from the newest recorded analyses in a session.
   ///
   /// Skipped and unavailable stages do not contribute to their stage mean.
@@ -1352,30 +1361,37 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<SolveAnalysis?> _loadOrCreateAnalysis(SolveRecord solve) async {
+  Future<SolveAnalysis?> _loadOrCreateAnalysis(
+    SolveRecord solve, {
+    bool cache = true,
+  }) async {
     try {
       final stored = await _history.loadAnalysis(solve.id);
       if (stored != null && !stored.isOutdated) {
-        _analyses[solve.id] = stored;
-        if (!_disposed) notifyListeners();
+        if (cache) {
+          _analyses[solve.id] = stored;
+          if (!_disposed) notifyListeners();
+        }
         return stored;
       }
 
       final recording = await _history.loadRecording(solve.id);
       if (recording == null) {
-        if (stored != null) _analyses[solve.id] = stored;
-        if (!_disposed) notifyListeners();
+        if (cache) {
+          if (stored != null) _analyses[solve.id] = stored;
+          if (!_disposed) notifyListeners();
+        }
         return stored;
       }
 
       final analysis = _analyzer.analyze(solve: solve, recording: recording);
-      _analyses[solve.id] = analysis;
+      if (cache) _analyses[solve.id] = analysis;
       try {
         await _history.saveAnalysis(solve.id, analysis);
       } on Object {
         // Analysis remains usable in memory and can be regenerated later.
       }
-      if (!_disposed) notifyListeners();
+      if (cache && !_disposed) notifyListeners();
       return analysis;
     } on Object {
       return null;

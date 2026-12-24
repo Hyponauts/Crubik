@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:crubik/core/theme/app_theme.dart';
 import 'package:crubik/features/cube/application/cube_connection_controller.dart';
 import 'package:crubik/features/cube/domain/cube_model.dart';
+import 'package:crubik/features/practice/application/charts/chart_config.dart';
+import 'package:crubik/features/practice/application/charts/dashboard_settings.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/application/practice_input_coordinator.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
+import 'package:crubik/features/practice/presentation/charts/analyze_view.dart';
 import 'package:crubik/features/practice/presentation/practice_page.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_connection.dart';
 import 'package:crubik/features/practice/presentation/widgets/session_settings.dart';
@@ -48,6 +51,18 @@ class _CrubikPreviewState extends State<CrubikPreview> {
   late final CubeConnectionController _connection;
   late final PracticeInputCoordinator _input;
   late final Future<void> _ready;
+  late final _dashboardSettings = DashboardSettings(
+    switch (widget.chartsStory) {
+      final story? => WidgetbookDashboardStore(story),
+      null => null,
+    },
+  );
+  late final _initialChart = switch (widget.chartsStory) {
+    ChartsStory.explore => trendChart(ChartMetric.time),
+    ChartsStory.filtered => comparisonChart(),
+    ChartsStory.buckets => defaultCharts()[1],
+    _ => null,
+  };
   bool _openedDialog = false;
 
   @override
@@ -221,13 +236,15 @@ class _CrubikPreviewState extends State<CrubikPreview> {
           practiceController: _practice,
           inputCoordinator: _input,
           connectionController: _connection,
-          analyzeBuilder: widget.chartsStory == null
-              ? null
-              : (mobile) => ChartsPreview(
-                  practice: _practice,
-                  mobile: mobile,
-                  story: widget.chartsStory!,
-                ),
+          analyzeBuilder: (mobile) => AnalyzeView(
+            practice: _practice,
+            mobile: mobile,
+            settings: _dashboardSettings,
+            startsInHistory:
+                widget.chartsStory == null ||
+                widget.chartsStory == ChartsStory.history,
+            initialChart: _initialChart,
+          ),
           initialDestination: switch (widget.scenario) {
             PreviewScenario.history ||
             PreviewScenario.emptyHistory => PracticeDestination.analyze,

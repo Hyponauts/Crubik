@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_average.dart';
+import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 
 import 'chart_config.dart';
@@ -15,28 +16,32 @@ double? _mean(Iterable<double?> numbers) {
 double? _seconds(Duration? duration) =>
     duration == null ? null : duration.inMicroseconds / 1000000;
 
-class PreviewResult {
-  const PreviewResult(
+class ChartResult {
+  ChartResult(
     this.source,
     this.position,
-    this.anchor,
-    this.members,
-    this.retained, {
+    this.anchor, {
     this.average,
+    this.sourcePosition,
+    this.readWindow,
   });
 
   final ChartSource source;
   final int position;
   final SolveRecord anchor;
-  final List<SolveRecord> members;
-  final List<SolveRecord> retained;
   final SolveAverageRecord? average;
+  final int? sourcePosition;
+  final SolveAverageWindow? Function()? readWindow;
+  late final _window = readWindow?.call();
 
-  DateTime get date => anchor.createdAt.toLocal();
+  List<SolveRecord> get members => _window?.solves ?? [anchor];
+  List<SolveRecord> get retained => _window?.includedSolves ?? [anchor];
+
+  late final DateTime date = anchor.createdAt.toLocal();
   double? get time => average == null
       ? (anchor.hasVerifiedTime ? _seconds(anchor.elapsed) : null)
       : _seconds(average!.elapsed);
-  String get label => '${source.label} #$position';
+  String get label => '${source.label} #${sourcePosition ?? position}';
   String get resultLabel =>
       time?.toStringAsFixed(2) ??
       ((average?.status == SolveAverageStatus.dnf || anchor.outcome.isFailure)
@@ -49,7 +54,7 @@ class PlotSeries {
 
   final String label;
   final List<double?> values;
-  final List<List<PreviewResult>> contributors;
+  final List<List<ChartResult>> contributors;
   final int colorIndex;
 }
 
@@ -72,62 +77,89 @@ class PlotData {
       series.every((item) => item.values.every((value) => value == null));
 }
 
-typedef ResolvedPreviewRange = ({
+typedef ResolvedChartRange = ({
   DateTime start,
   DateTime end,
   int minPosition,
   int maxPosition,
 });
-typedef _Point = ({PreviewResult result, double value});
-typedef _Part = ({PreviewSeries series, String label, int color});
+typedef _Point = ({ChartResult result, double? value});
+typedef _Part = ({ChartSeries series, String label, int color});
+typedef _StageMetrics = ({
+  String name,
+  bool skipped,
+  double? recognition,
+  double? execution,
+  double? time,
+  int? regrips,
+  int turns,
+});
 
-// The preview uses the existing history and official Ao window calculation.
-// It is deliberately local to Widgetbook and does not change session storage.
-class PreviewChartData {
-  PreviewChartData(this.practice) {
-    solves = practice.solves.reversed.toList();
+class ChartData {
+  ChartData(this._practice, {DateTime? now})
+    : method = _practice.selectedSession.method,
+      referenceDate = (now ?? DateTime.now()).toLocal() {
+    solves = _practice.solves.reversed.toList();
     results = {for (final source in ChartSource.values) source: []};
+    final byId = <String, ChartResult>{};
+    final eligibleIndex = <String, int>{};
+    final eligible = <SolveRecord>[];
     for (final (index, solve) in solves.indexed) {
-      results[ChartSource.single]!.add(
-        PreviewResult(ChartSource.single, index + 1, solve, [solve], [solve]),
-      );
-      if (!solve.isAverageEligible) continue;
-      for (final (source, kind) in [
-        (ChartSource.ao5, SolveAverageKind.ao5),
-        (ChartSource.ao12, SolveAverageKind.ao12),
-        (ChartSource.ao100, SolveAverageKind.ao100),
-      ]) {
-        final window = SolveAverageWindow.calculate(
-          kind,
-          solves.take(index + 1).toList().reversed.toList(),
-        );
-        if (window == null) continue;
+      final result = ChartResult(ChartSource.single, index + 1, solve);
+      results[ChartSource.single]!.add(result);
+      byId[solve.id] = result;
+      if (solve.isAverageEligible) {
+        eligibleIndex[solve.id] = eligible.length;
+        eligible.add(solve);
+      }
+    }
+
+    for (final kind in SolveAverageKind.values) {
+      final source = ChartSource.values[kind.index + 1];
+      final averages = _practice.averagesFor(kind).reversed;
+      for (final (index, average) in averages.indexed) {
+        final anchor = byId[average.endSolveId];
+        final end = eligibleIndex[average.endSolveId];
+        if (anchor == null || end == null || end + 1 < kind.windowSize) {
+          continue;
+        }
         results[source]!.add(
-          PreviewResult(
+          ChartResult(
             source,
-            index + 1,
-            solve,
-            window.solves,
-            window.includedSolves,
-            average: window.record,
+            anchor.position,
+            anchor.anchor,
+            average: average,
+            sourcePosition: index + 1,
+            readWindow: () => SolveAverageWindow.calculate(
+              kind,
+              eligible
+                  .sublist(end + 1 - kind.windowSize, end + 1)
+                  .reversed
+                  .toList(),
+            ),
           ),
         );
       }
     }
   }
 
-  final PracticeController practice;
+  final PracticeController _practice;
+  final SolveMethodConfig method;
+  final DateTime referenceDate;
   late final List<SolveRecord> solves;
-  late final Map<ChartSource, List<PreviewResult>> results;
+  late final Map<ChartSource, List<ChartResult>> results;
+  final _measurements = <String, List<_StageMetrics>?>{};
+  final _pending = <String, Future<void>>{};
+  bool _disposed = false;
 
   DateTime get firstDate =>
       solves.isEmpty ? lastDate : solves.first.createdAt.toLocal();
   DateTime get lastDate =>
-      solves.isEmpty ? DateTime(2026, 12, 21) : solves.last.createdAt.toLocal();
+      solves.isEmpty ? referenceDate : solves.last.createdAt.toLocal();
 
   List<String> get methodSteps {
     final names = <String>[];
-    for (final kind in practice.selectedSession.method.stages) {
+    for (final kind in method.stages) {
       final name = kind.shortLabel;
       if (name.startsWith('F2L ')) {
         if (!names.contains('F2L')) names.add('F2L');
@@ -143,13 +175,10 @@ class PreviewChartData {
     'Inspection',
     'Method breakdown',
     if (methodSteps.contains('F2L')) 'All F2L pairs',
-    ...practice.selectedSession.method.stages.map((step) => step.shortLabel),
+    ...method.stages.map((step) => step.shortLabel),
   ];
 
-  DateTime get referenceDate =>
-      DateTime.now().isBefore(lastDate) ? lastDate : DateTime.now();
-
-  ResolvedPreviewRange resolveRange(PreviewRange range) {
+  ResolvedChartRange resolveRange(ChartRange range) {
     final today = _day(referenceDate);
     final first = _day(firstDate);
     int? position(RangeBound bound) => switch (bound.kind) {
@@ -187,27 +216,113 @@ class PreviewChartData {
     );
   }
 
-  List<SolveStageAnalysis>? _steps(SolveRecord solve, String segment) {
-    final analysis = practice.analysisForCached(solve.id);
-    if (analysis == null ||
-        !analysis.supportsStepAverages ||
-        !solve.hasVerifiedTime ||
-        !solve.method.matches(practice.selectedSession.method)) {
-      return null;
+  bool _isInRange(ChartResult result, ResolvedChartRange range) =>
+      result.position >= range.minPosition &&
+      result.position <= range.maxPosition &&
+      !result.date.isBefore(range.start) &&
+      result.date.isBefore(range.end);
+
+  bool needsStepData(ChartDefinition chart) {
+    bool needsSteps(ChartFilter filter) =>
+        filter.field == 'Regrips' || filter.field.endsWith(' skipped');
+    return chart.filters.any(needsSteps) ||
+        chart.series
+            .where((series) => series.visible)
+            .any(
+              (series) =>
+                  series.filters.any(needsSteps) ||
+                  (series.segment != 'Inspection' &&
+                      (series.segment != 'Entire solve' ||
+                          series.component != ChartComponent.full ||
+                          series.metric == ChartMetric.skipped ||
+                          series.metric == ChartMetric.regrips)),
+            );
+  }
+
+  /// Read evidence only for visible results and, for averages, the earlier
+  /// members of those windows. The dashboard never loads raw history in bulk.
+  Future<void> loadStepData(
+    ChartDefinition chart,
+    ChartRange dashboardRange,
+  ) async {
+    if (!needsStepData(chart)) return;
+    final range = resolveRange(
+      chart.range.inheritsDashboard ? dashboardRange : chart.range,
+    );
+    final eligible = <String, SolveRecord>{};
+    for (final source
+        in chart.series
+            .where((series) => series.visible)
+            .map((series) => series.source)
+            .toSet()) {
+      for (final result in results[source]!) {
+        if (!_isInRange(result, range)) continue;
+        for (final solve in result.members) {
+          if (solve.hasVerifiedTime &&
+              solve.method.matches(method) &&
+              (solve.hasRecording || solve.hasUsableStepAnalysis) &&
+              !_measurements.containsKey(solve.id)) {
+            eligible[solve.id] = solve;
+          }
+        }
+      }
     }
-    final steps = analysis.stages
+
+    final candidates = eligible.values.toList(growable: false);
+    for (var start = 0; start < candidates.length && !_disposed; start += 8) {
+      await Future.wait(candidates.skip(start).take(8).map(_loadMeasurement));
+    }
+  }
+
+  Future<void> _loadMeasurement(SolveRecord solve) async {
+    if (_measurements.containsKey(solve.id)) return;
+    await _pending.putIfAbsent(solve.id, () async {
+      try {
+        final analysis = await _practice.analysisForChart(solve);
+        if (!_disposed) _measurements[solve.id] = _stageMetrics(analysis);
+      } finally {
+        _pending.remove(solve.id);
+      }
+    });
+  }
+
+  void dispose() => _disposed = true;
+
+  List<_StageMetrics>? _stageMetrics(SolveAnalysis? analysis) =>
+      analysis == null || !analysis.supportsStepAverages
+      ? null
+      : [
+          for (final step in analysis.stages)
+            (
+              name: step.kind.shortLabel,
+              skipped: step.skipped,
+              recognition: _seconds(step.recognitionTime),
+              execution: _seconds(step.executionTime),
+              time: _seconds(step.stepTime),
+              regrips: step.regripCount,
+              turns: step.moves.length,
+            ),
+        ];
+
+  List<_StageMetrics>? _steps(SolveRecord solve, String segment) {
+    if (!solve.hasVerifiedTime || !solve.method.matches(method)) return null;
+    final analysis = _measurements.containsKey(solve.id)
+        ? _measurements[solve.id]
+        : _stageMetrics(_practice.analysisForCached(solve.id));
+    if (analysis == null) return null;
+    final steps = analysis
         .where(
           (step) => switch (segment) {
             'Entire solve' => true,
-            'All F2L pairs' || 'F2L' => step.kind.shortLabel.startsWith('F2L '),
-            _ => step.kind.shortLabel == segment,
+            'All F2L pairs' || 'F2L' => step.name.startsWith('F2L '),
+            _ => step.name == segment,
           },
         )
         .toList();
     return steps.isEmpty ? null : steps;
   }
 
-  double? _single(SolveRecord solve, PreviewSeries spec) {
+  double? _single(SolveRecord solve, ChartSeries spec) {
     if (spec.metric == ChartMetric.attempts) return 1;
     if (!solve.hasVerifiedTime) return null;
     if (spec.segment == 'Inspection') {
@@ -229,28 +344,25 @@ class PreviewChartData {
       return steps.where((step) => step.skipped).length.toDouble();
     }
     if (spec.metric == ChartMetric.regrips) {
-      if (steps.any((step) => step.regripCount == null && !step.skipped)) {
+      if (steps.any((step) => step.regrips == null && !step.skipped)) {
         return null;
       }
       return steps.fold<double>(
         0,
-        (total, step) => total + (step.regripCount ?? 0),
+        (total, step) => total + (step.regrips ?? 0),
       );
     }
-    final turns = steps.fold<int>(
-      0,
-      (total, step) => total + step.moves.length,
-    );
+    final turns = steps.fold<int>(0, (total, step) => total + step.turns);
     if (spec.metric == ChartMetric.turns) return turns.toDouble();
     final times = steps
         .map(
           (step) => step.skipped
               ? 0.0
-              : _seconds(switch (spec.component) {
-                  ChartComponent.full => step.stepTime,
-                  ChartComponent.recognition => step.recognitionTime,
-                  ChartComponent.execution => step.executionTime,
-                }),
+              : switch (spec.component) {
+                  ChartComponent.full => step.time,
+                  ChartComponent.recognition => step.recognition,
+                  ChartComponent.execution => step.execution,
+                },
         )
         .toList();
     if (times.any((value) => value == null)) return null;
@@ -260,24 +372,29 @@ class PreviewChartData {
         : duration;
   }
 
-  double? _measure(PreviewResult result, PreviewSeries spec) {
+  double? _measure(ChartResult result, ChartSeries spec) {
     if (spec.metric == ChartMetric.time &&
         spec.segment == 'Entire solve' &&
         spec.component == ChartComponent.full) {
       return result.time;
     }
+    final usesStepData =
+        spec.metric == ChartMetric.skipped ||
+        spec.metric == ChartMetric.regrips ||
+        spec.component != ChartComponent.full ||
+        (spec.segment != 'Entire solve' && spec.segment != 'Inspection');
     if (result.average != null &&
-        spec.segment != 'Entire solve' &&
-        !result.anchor.method.matches(practice.selectedSession.method)) {
+        usesStepData &&
+        !result.anchor.method.matches(method)) {
       return null;
     }
     return _mean(result.retained.map((solve) => _single(solve, spec)));
   }
 
-  bool _matches(PreviewResult result, List<PreviewFilter> filters, bool any) {
+  bool _matches(ChartResult result, List<ChartFilter> filters, bool any) {
     if (filters.isEmpty) return true;
-    bool matches(PreviewFilter filter) {
-      bool compare(PreviewResult value) {
+    bool matches(ChartFilter filter) {
+      bool compare(ChartResult value) {
         if (filter.field == 'Outcome') {
           final outcome = value.average == null
               ? value.anchor.outcome.name
@@ -297,7 +414,7 @@ class PreviewChartData {
           if (segment != 'Steps') {
             final metric = _measure(
               value,
-              PreviewSeries(metric: ChartMetric.skipped, segment: segment),
+              ChartSeries(metric: ChartMetric.skipped, segment: segment),
             );
             if (metric == null) return false;
             return (metric > 0) == (filter.value == 'true');
@@ -312,7 +429,7 @@ class PreviewChartData {
         };
         final number = _measure(
           value,
-          PreviewSeries(
+          ChartSeries(
             metric: metric,
             segment: filter.field == 'Inspection time'
                 ? 'Inspection'
@@ -335,9 +452,7 @@ class PreviewChartData {
 
       return filter.allMembers
           ? result.members.every(
-              (solve) => compare(
-                PreviewResult(ChartSource.single, 0, solve, [solve], [solve]),
-              ),
+              (solve) => compare(ChartResult(ChartSource.single, 0, solve)),
             )
           : compare(result);
     }
@@ -347,21 +462,17 @@ class PreviewChartData {
 
   List<_Point> _points(
     _Part part,
-    PreviewChart chart,
-    ResolvedPreviewRange range,
+    ChartDefinition chart,
+    ResolvedChartRange range,
   ) => [
     for (final result in results[part.series.source]!)
-      if (result.position >= range.minPosition &&
-          result.position <= range.maxPosition &&
-          !result.date.isBefore(range.start) &&
-          result.date.isBefore(range.end) &&
+      if (_isInRange(result, range) &&
           _matches(result, chart.filters, chart.matchAny) &&
           _matches(result, part.series.filters, part.series.matchAny))
-        if (_measure(result, part.series) case final double value)
-          (result: result, value: value),
+        (result: result, value: _measure(result, part.series)),
   ];
 
-  PlotData evaluate(PreviewChart chart, PreviewRange dashboardRange) {
+  PlotData evaluate(ChartDefinition chart, ChartRange dashboardRange) {
     if (solves.isEmpty) {
       return PlotData(
         labels: const [],
@@ -395,7 +506,20 @@ class PreviewChartData {
                   : index,
             ),
     ];
-    var points = [for (final part in parts) _points(part, chart, range)];
+    var points = [
+      for (final part in parts)
+        _points(part, chart, range)
+            .where(
+              (point) =>
+                  point.value != null ||
+                  (part.series.source != ChartSource.single &&
+                      chart.grouping != ChartGrouping.buckets &&
+                      chart.kind != ChartKind.stacked &&
+                      chart.kind != ChartKind.pie &&
+                      chart.statistic != ChartStatistic.count),
+            )
+            .toList(),
+    ];
     if ((chart.kind == ChartKind.stacked || chart.kind == ChartKind.pie) &&
         parts.length > 1) {
       // Only stack parts measured for the same attempt or window.
@@ -422,7 +546,7 @@ class PreviewChartData {
         final day = _day(point.result.date);
         counts[day] = (counts[day] ?? 0) + 1;
       }
-      final days = math.max(1, range.end.difference(range.start).inDays);
+      final days = math.max(1, _calendarDays(range.start, range.end));
       final active = counts.values.toList()..sort();
       final median = active.isEmpty ? 0 : active[active.length ~/ 2];
       grouping = days <= 7 || (active.length * 2 >= days && median >= 3)
@@ -430,7 +554,7 @@ class PreviewChartData {
           : ChartGrouping.week;
     }
     if (chart.kind == ChartKind.pie) grouping = ChartGrouping.period;
-    String key(PreviewResult result) => grouping == ChartGrouping.attempt
+    String key(ChartResult result) => grouping == ChartGrouping.attempt
         ? '${result.position}'
         : grouping == ChartGrouping.period
         ? 'Period'
@@ -496,17 +620,17 @@ class PreviewChartData {
     _Part part,
     List<_Point> points,
     List<String> keys,
-    String Function(PreviewResult) key,
+    String Function(ChartResult) key,
     ChartGrouping grouping,
-    PreviewChart chart,
-    ResolvedPreviewRange range,
+    ChartDefinition chart,
+    ResolvedChartRange range,
   ) {
     final groups = <String, List<_Point>>{};
     for (final point in points) {
       (groups[key(point.result)] ??= []).add(point);
     }
     final values = <double?>[];
-    final contributors = <List<PreviewResult>>[];
+    final contributors = <List<ChartResult>>[];
     for (final key in keys) {
       final items = groups[key] ?? <_Point>[];
       if (chart.statistic == ChartStatistic.perDay) {
@@ -518,7 +642,7 @@ class PreviewChartData {
             : _nextCalendar(start, grouping);
         final from = start.isBefore(range.start) ? range.start : start;
         final to = end.isAfter(range.end) ? range.end : end;
-        values.add(items.length / math.max(1, to.difference(from).inDays));
+        values.add(items.length / math.max(1, _calendarDays(from, to)));
       } else if (chart.statistic == ChartStatistic.count) {
         values.add(items.length.toDouble());
       } else if (items.isEmpty) {
@@ -529,12 +653,21 @@ class PreviewChartData {
         values.add(items.last.value);
       } else if (chart.statistic == ChartStatistic.sum) {
         values.add(
-          items.fold<double>(0, (total, point) => total + point.value),
+          items.fold<double>(0, (total, point) => total + point.value!),
         );
       } else {
         values.add(_mean(items.map((point) => point.value)));
       }
-      contributors.add([for (final point in items) point.result]);
+      contributors.add([
+        for (final point
+            in part.series.source == ChartSource.single ||
+                    chart.statistic == ChartStatistic.count
+                ? items
+                : items.isEmpty
+                ? items
+                : [items.last])
+          point.result,
+      ]);
     }
     return PlotSeries(part.label, values, contributors, part.color);
   }
@@ -545,7 +678,7 @@ class PreviewChartData {
     double? fixedWidth,
   ) {
     final values =
-        points.expand((list) => list.map((point) => point.value)).toList()
+        points.expand((list) => list.map((point) => point.value!)).toList()
           ..sort();
     if (values.isEmpty) {
       return const PlotData(
@@ -593,8 +726,8 @@ class PreviewChartData {
     double start = 0;
     double end = 0;
     if (fixedWidth != null) {
-      start = (values.first / fine).floor() * fine;
-      end = (values.last / fine).floor() * fine + fine;
+      start = ((values.first + 1e-9) / fine).floor() * fine;
+      end = (((values.last + 1e-9) / fine).floor() + 1) * fine;
     } else {
       var wide = coarse();
       final lower = median > 0
@@ -627,7 +760,7 @@ class PreviewChartData {
     }
     for (
       var index = 0;
-      index <= math.min(100, ((end - start) / fine).round());
+      index <= math.min(100.0, (end - start) / fine).round();
       index++
     ) {
       boundaries.add(start + index * fine);
@@ -641,14 +774,39 @@ class PreviewChartData {
       for (var index = 0; index < edges.length - 1; index++)
         (edges[index], edges[index + 1]),
     ];
-    bool contains(_Point point, (double, double) bucket) =>
-        point.value >= bucket.$1 - 1e-9 && point.value < bucket.$2 - 1e-9;
-    final used = buckets
-        .where((bucket) => values.last >= bucket.$1 && values.first < bucket.$2)
-        .toList();
+    int bucketIndex(double value) {
+      var left = 0;
+      var right = edges.length - 1;
+      while (left + 1 < right) {
+        final middle = (left + right) ~/ 2;
+        // Decimal widths are binary doubles; an exact decimal boundary can
+        // differ from the observed value by a fraction of a nanosecond.
+        if (value >= edges[middle] - 1e-9) {
+          left = middle;
+        } else {
+          right = middle;
+        }
+      }
+      return left;
+    }
+
+    final first = bucketIndex(values.first);
+    final last = bucketIndex(values.last);
+    final used = buckets.sublist(first, last + 1);
+    final contributors = List.generate(
+      points.length,
+      (_) => List.generate(used.length, (_) => <ChartResult>[]),
+    );
+    for (final (index, series) in points.indexed) {
+      for (final point in series) {
+        contributors[index][bucketIndex(point.value!) - first].add(
+          point.result,
+        );
+      }
+    }
     String number(double value) => value == value.roundToDouble()
         ? value.toStringAsFixed(0)
-        : value.toStringAsFixed(1);
+        : value.toStringAsFixed(6).replaceFirst(RegExp(r'0+$'), '');
     final ranges = [
       for (final bucket in used)
         bucket.$2.isInfinite
@@ -666,19 +824,10 @@ class PreviewChartData {
           PlotSeries(
             part.label,
             [
-              for (final bucket in used)
-                points[index]
-                    .where((point) => contains(point, bucket))
-                    .length
-                    .toDouble(),
+              for (final results in contributors[index])
+                results.length.toDouble(),
             ],
-            [
-              for (final bucket in used)
-                [
-                  for (final point in points[index])
-                    if (contains(point, bucket)) point.result,
-                ],
-            ],
+            contributors[index],
             part.color,
           ),
       ],
@@ -691,6 +840,12 @@ class PreviewChartData {
 }
 
 DateTime _day(DateTime date) => DateTime(date.year, date.month, date.day);
+int _calendarDays(DateTime start, DateTime end) => DateTime.utc(
+  end.year,
+  end.month,
+  end.day,
+).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
+
 DateTime _ago(DateTime date, int count, RelativeUnit unit) {
   if (unit == RelativeUnit.days || unit == RelativeUnit.weeks) {
     return DateTime(

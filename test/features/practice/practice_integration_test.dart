@@ -1038,6 +1038,8 @@ void main() {
     expect(find.byKey(const Key('export-solves-button')), findsOneWidget);
     expect(find.text('BEST'), findsNothing);
     expect(find.text('MEAN'), findsNothing);
+    await tester.tap(find.byKey(const Key('charts-section-HISTORY')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('analyze-history-tabs')), findsOneWidget);
     expect(find.byKey(const Key('recent-solves-list')), findsOneWidget);
     expect(find.byType(ListView), findsOneWidget);

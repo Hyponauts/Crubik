@@ -1,4 +1,4 @@
-// In-memory configuration for the design prototype, not a persistence format.
+// Chart definitions contain preferences, not solve data or computed results.
 enum ChartSource {
   single('Single'),
   ao5('Ao5'),
@@ -133,14 +133,14 @@ class RangeBound {
   };
 }
 
-class PreviewRange {
-  const PreviewRange({
+class ChartRange {
+  const ChartRange({
     this.from = const RangeBound.relative(12, RelativeUnit.months),
     this.to = const RangeBound.now(),
     this.inheritsDashboard = false,
   });
-  const PreviewRange.dashboard() : this(inheritsDashboard: true);
-  const PreviewRange.lastYear() : this();
+  const ChartRange.dashboard() : this(inheritsDashboard: true);
+  const ChartRange.lastYear() : this();
 
   final RangeBound from;
   final RangeBound to;
@@ -153,8 +153,8 @@ class PreviewRange {
 String shortDate(DateTime date) =>
     '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}';
 
-class PreviewFilter {
-  PreviewFilter({
+class ChartFilter {
+  ChartFilter({
     this.field = 'Solve time',
     this.operator = '<',
     this.value = '40',
@@ -166,7 +166,7 @@ class PreviewFilter {
   String value;
   bool allMembers;
 
-  PreviewFilter copy() => PreviewFilter(
+  ChartFilter copy() => ChartFilter(
     field: field,
     operator: operator,
     value: value,
@@ -174,8 +174,8 @@ class PreviewFilter {
   );
 }
 
-class PreviewSeries {
-  PreviewSeries({
+class ChartSeries {
+  ChartSeries({
     this.measurement = 0,
     this.metric = ChartMetric.time,
     this.source = ChartSource.single,
@@ -192,7 +192,7 @@ class PreviewSeries {
   String segment;
   ChartComponent component;
   bool visible;
-  List<PreviewFilter> filters;
+  List<ChartFilter> filters;
   bool matchAny;
 
   String get label {
@@ -206,7 +206,7 @@ class PreviewSeries {
     return parts.join(' · ');
   }
 
-  PreviewSeries copy() => PreviewSeries(
+  ChartSeries copy() => ChartSeries(
     measurement: measurement,
     metric: metric,
     source: source,
@@ -218,11 +218,11 @@ class PreviewSeries {
   );
 }
 
-class PreviewChart {
-  PreviewChart({
+class ChartDefinition {
+  ChartDefinition({
     required this.title,
     required this.series,
-    this.range = const PreviewRange.dashboard(),
+    this.range = const ChartRange.dashboard(),
     this.filters = const [],
     this.matchAny = false,
     this.grouping = ChartGrouping.attempt,
@@ -236,9 +236,9 @@ class PreviewChart {
   });
 
   String title;
-  List<PreviewSeries> series;
-  PreviewRange range;
-  List<PreviewFilter> filters;
+  List<ChartSeries> series;
+  ChartRange range;
+  List<ChartFilter> filters;
   bool matchAny;
   ChartGrouping grouping;
   ChartStatistic statistic;
@@ -265,7 +265,7 @@ class PreviewChart {
     }
     if (series.length == 1) return series.single.segment == 'Method breakdown';
     if (series.any((item) => item.segment == 'Method breakdown')) return false;
-    bool overlap(PreviewSeries a, PreviewSeries b) {
+    bool overlap(ChartSeries a, ChartSeries b) {
       final segmentsOverlap =
           a.segment == b.segment ||
           (a.segment == 'Entire solve' && b.segment != 'Inspection') ||
@@ -409,7 +409,7 @@ class PreviewChart {
     }
   }
 
-  PreviewChart copy() => PreviewChart(
+  ChartDefinition copy() => ChartDefinition(
     title: title,
     series: series.map((item) => item.copy()).toList(),
     range: range,
@@ -426,11 +426,11 @@ class PreviewChart {
   );
 }
 
-PreviewChart trendChart(ChartMetric metric) => PreviewChart(
+ChartDefinition trendChart(ChartMetric metric) => ChartDefinition(
   title: metric == ChartMetric.time ? 'Solve Time' : metric.label,
   series: [
     for (final source in ChartSource.values)
-      PreviewSeries(
+      ChartSeries(
         metric: metric,
         source: source,
         visible: source != ChartSource.ao5,
@@ -440,62 +440,40 @@ PreviewChart trendChart(ChartMetric metric) => PreviewChart(
   showDailySwitch: true,
 );
 
-List<PreviewChart> defaultCharts() => [
+List<ChartDefinition> defaultCharts() => [
   trendChart(ChartMetric.time),
-  PreviewChart(
+  ChartDefinition(
     title: 'Adaptive Solve Time Buckets',
-    series: [PreviewSeries()],
+    series: [ChartSeries()],
     grouping: ChartGrouping.buckets,
     statistic: ChartStatistic.count,
     kind: ChartKind.histogram,
   ),
-  PreviewChart(
+  ChartDefinition(
     title: 'Practice Volume',
-    range: const PreviewRange.dashboard(),
-    series: [PreviewSeries(metric: ChartMetric.attempts)],
+    range: const ChartRange.dashboard(),
+    series: [ChartSeries(metric: ChartMetric.attempts)],
     grouping: ChartGrouping.week,
     statistic: ChartStatistic.perDay,
     kind: ChartKind.columns,
   ),
   trendChart(ChartMetric.tps),
-  PreviewChart(
+  ChartDefinition(
     title: 'Step Time',
-    series: [PreviewSeries(segment: 'Method breakdown')],
+    series: [ChartSeries(segment: 'Method breakdown')],
     grouping: ChartGrouping.auto,
     statistic: ChartStatistic.mean,
     kind: ChartKind.stacked,
     quickControl: QuickControl.component,
   ),
-  PreviewChart(
+  ChartDefinition(
     title: 'Recognition & Execution',
     series: [
-      PreviewSeries(component: ChartComponent.recognition),
-      PreviewSeries(measurement: 1, component: ChartComponent.execution),
+      ChartSeries(component: ChartComponent.recognition),
+      ChartSeries(measurement: 1, component: ChartComponent.execution),
     ],
     grouping: ChartGrouping.auto,
     statistic: ChartStatistic.mean,
     kind: ChartKind.stacked,
   ),
 ];
-
-PreviewChart comparisonChart() => PreviewChart(
-  title: 'F2L recognition',
-  series: [
-    PreviewSeries(
-      segment: 'All F2L pairs',
-      component: ChartComponent.recognition,
-    ),
-    PreviewSeries(
-      measurement: 1,
-      segment: 'All F2L pairs',
-      component: ChartComponent.recognition,
-      filters: [
-        PreviewFilter(),
-        PreviewFilter(field: 'Steps skipped', operator: '=', value: '0'),
-      ],
-    ),
-  ],
-  grouping: ChartGrouping.week,
-  statistic: ChartStatistic.mean,
-  quickControl: QuickControl.compare,
-);

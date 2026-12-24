@@ -12,6 +12,7 @@ Crubik is an offline-first Flutter companion for Bluetooth smart cubes. The MVP 
 - A pure-Dart 54-sticker cube model, notation parser, and WCA-style random-state 3×3 scramble generator.
 - Touch and spacebar timing, move capture, automatic stop on a solved cube, best/mean/Ao5 statistics, and recent-solve deletion.
 - Durable local solve storage through SQLite on native platforms and Drift's IndexedDB-backed storage on the web.
+- Analyze offers session history and an offline Charts dashboard. Explore combines measurements, filters and chart types; quick controls and shared or session-specific dashboards are saved locally.
 - Versioned JSON solve-history export through the clipboard.
 - A hardware-free demo/manual-input path.
 
@@ -120,7 +121,9 @@ Choose a scenario on the left, then open **Addons → Viewport** on the right to
 - **Analyze:** expand a Single, Ao5, Ao12 or Ao100 row to open its detail tabs. Scroll past the sample DNF and unavailable attempts for a verified Single with a full breakdown. The Ao tabs include the member list and navigation back to Single.
 - **Dialogs:** discover or inspect the simulated cube, or open session settings. Create temporary sessions, try Custom step ordering, and test reset or deletion confirmations without affecting app data.
 
-- **Charts design (prototype branch):** inspect the six-chart dashboard, Explore for solve time, a filtered F2L comparison, and adaptive buckets, as well as History, no-telemetry and empty-session states. The fixture contains 240 synthetic attempts in SpeedSolving and another 48 in Training. Set independent From/To period boundaries. **Dashboard settings** controls layout, the shared profile, session overrides and resets. Chart quick settings and visible series are saved in browser-local catalog preferences, so they survive a reload; Explore's preview remains independent of saved choices until the chart is saved. Each measurement can select several History sources. Stacked columns and pie charts only combine non-overlapping additive parts. Dashboard and existing solve-detail charts use `fl_chart` and the same axis/grid style; the prototype does not change production solve storage.
+- **Charts design:** inspect the same dashboard and Explore editor used by the app. The catalog has 240 synthetic attempts in SpeedSolving and another 48 in Training, plus no-telemetry and empty-session states. It saves changes in browser-local catalog preferences instead of the app database.
+
+The dashboard defaults to the last 12 months and also has a last 1000 solves preset. Set either boundary independently. **Settings** below the charts controls layout, the shared profile, session overrides and resets. Explore's live preview does not rewrite saved choices until the chart is saved. Histograms show every bar without horizontal scrolling; on narrow screens some axis labels are omitted, and tapping a bar shows its exact interval and contributing results.
 
 For a static build, run the commands below and open [localhost:8080](http://127.0.0.1:8080/) in a browser. Serve it over HTTP rather than opening `index.html` directly. This build is separate from the production web bundle.
 
