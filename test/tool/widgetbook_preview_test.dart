@@ -120,6 +120,20 @@ void main() {
               find.byKey(const Key('analyze-history-tabs')),
               findsOneWidget,
             );
+            final total = find.text('${practice.solves.length} TOTAL');
+            expect(
+              tester.getRect(total).right,
+              closeTo(
+                tester
+                    .getRect(
+                      find
+                          .ancestor(of: total, matching: find.byType(Column))
+                          .first,
+                    )
+                    .right,
+                1,
+              ),
+            );
             expect(
               practice.solves.isEmpty,
               scenario == PreviewScenario.emptyHistory,
