@@ -241,8 +241,11 @@ final class PreviewCubeSession
   int _serial = 0;
 
   @override
-  CubeCapabilities get capabilities =>
-      const CubeCapabilities(initialState: true);
+  CubeCapabilities get capabilities => const CubeCapabilities(
+    initialState: true,
+    battery: true,
+    gyroscope: true,
+  );
 
   @override
   Stream<SmartCubeEvent> get events => _events.stream;

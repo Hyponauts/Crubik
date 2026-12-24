@@ -224,10 +224,11 @@ class _RecentAverages extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               PracticeSectionLabel(kind.label),
-              const Spacer(),
               Text(
                 '${averages.length} TOTAL',
                 style: Theme.of(context).textTheme.bodySmall,
@@ -509,10 +510,11 @@ class _RecentSolves extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               const PracticeSectionLabel('SOLVES'),
-              const Spacer(),
               Text(
                 '${solves.length} TOTAL',
                 style: Theme.of(context).textTheme.bodySmall,

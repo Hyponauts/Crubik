@@ -5,8 +5,52 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/widgetbook/preview.dart';
+import '../../tool/widgetbook/preview_data.dart';
 
 void main() {
+  test('preview advertises its battery and orientation streams', () async {
+    final session = PreviewCubeSession(PreviewClock(live: false));
+    addTearDown(session.close);
+    expect(session.capabilities.battery, isTrue);
+    expect(session.capabilities.gyroscope, isTrue);
+    expect(await session.batteryLevels.first, 84);
+  });
+
+  for (final (size, scale) in [
+    (const Size(320, 568), 1.0),
+    (const Size(320, 568), 2.0),
+    (const Size(390, 844), 2.0),
+    (const Size(844, 390), 2.0),
+    (const Size(932, 430), 2.0),
+    (const Size(1366, 900), 2.0),
+  ]) {
+    for (final scenario in [
+      PreviewScenario.discovery,
+      if (scale == 2 && [320, 932].contains(size.width)) ...[
+        PreviewScenario.history,
+        PreviewScenario.emptyHistory,
+        PreviewScenario.demo,
+        PreviewScenario.sessions,
+      ],
+    ]) {
+      testWidgets('accessible ${scenario.name} at $size × $scale', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(CrubikPreview(scenario: scenario));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        if (scenario == PreviewScenario.discovery) {
+          await _connectPreview(tester);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
   for (final size in [
     const Size(390, 844),
     const Size(844, 390),
@@ -81,7 +125,7 @@ void main() {
               scenario == PreviewScenario.emptyHistory,
             );
           case PreviewScenario.discovery:
-            expect(find.textContaining('GAN preview cube'), findsWidgets);
+            await _connectPreview(tester);
           case PreviewScenario.connected:
             expect(page.connectionController.isConnected, isTrue);
             expect(find.textContaining('GAN preview cube'), findsWidgets);
@@ -201,4 +245,25 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+}
+
+Future<void> _connectPreview(WidgetTester tester) async {
+  final connect = find.byKey(const Key('connect-device-widgetbook-cube'));
+  await tester.scrollUntilVisible(
+    connect,
+    70,
+    scrollable: find.descendant(
+      of: find.byKey(const Key('discovered-device-list')),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.ensureVisible(connect);
+  await tester.pump();
+  expect(find.text('GAN preview cube'), findsOneWidget);
+  await tester.tap(connect);
+  await tester.pumpAndSettle();
+  final page = tester.widget<PracticePage>(find.byType(PracticePage));
+  expect(page.connectionController.isConnected, isTrue);
+  expect(find.byKey(const Key('discovered-device-list')), findsNothing);
 }
