@@ -15,18 +15,22 @@ import 'widgets/practice_panel.dart';
 import 'widgets/session_settings.dart';
 import 'widgets/solve_controls.dart';
 
+enum PracticeDestination { practice, analyze }
+
 /// Coordinates practice/session navigation, input selection, and page chrome.
 class PracticePage extends StatefulWidget {
   const PracticePage({
     required this.practiceController,
     required this.inputCoordinator,
     required this.connectionController,
+    this.initialDestination = PracticeDestination.practice,
     super.key,
   });
 
   final PracticeController practiceController;
   final PracticeInputCoordinator inputCoordinator;
   final CubeConnectionController connectionController;
+  final PracticeDestination initialDestination;
 
   @override
   State<PracticePage> createState() => _PracticePageState();
@@ -35,7 +39,7 @@ class PracticePage extends StatefulWidget {
 class _PracticePageState extends State<PracticePage> {
   static const _historySaveBannerDelay = Duration(milliseconds: 500);
 
-  int _selectedIndex = 0;
+  late int _selectedIndex = widget.initialDestination.index;
   Timer? _historySaveDelay;
   bool _showHistorySaving = false;
 

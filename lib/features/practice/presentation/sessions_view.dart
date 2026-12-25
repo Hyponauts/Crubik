@@ -214,15 +214,20 @@ class _RecentAverages extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              PracticeSectionLabel(kind.label),
-              const Spacer(),
-              Text(
-                '${averages.length} TOTAL',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                PracticeSectionLabel(kind.label),
+                Text(
+                  '${averages.length} TOTAL',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           Expanded(
@@ -316,52 +321,51 @@ class _AnalyzeHeader extends StatelessWidget {
   final bool showSessionControl;
 
   @override
-  Widget build(BuildContext context) {
-    final title = Text(
-      'ANALYZE',
-      style: Theme.of(context).textTheme.headlineMedium,
-    );
-    final export = _SolveExportButton(
-      key: const Key('export-solves-button'),
-      practice: practice,
-      label: exportLabel,
-    );
-    if (!showSessionControl &&
-        MediaQuery.textScalerOf(context).scale(1) >=
-            CrubikLayout.largeTextScale) {
-      return Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [title, export],
-        ),
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Expanded(child: title),
-        export,
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              'ANALYZE',
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _SolveExportButton(
+          key: const Key('export-solves-button'),
+          practice: practice,
+          label: exportLabel,
+          iconOnly:
+              !showSessionControl &&
+              (constraints.maxWidth < 335 ||
+                  MediaQuery.textScalerOf(context).scale(1) >=
+                      CrubikLayout.largeTextScale),
+        ),
         if (showSessionControl) ...[
           const SizedBox(width: 12),
           PracticeSessionButton(practice: practice),
         ],
       ],
-    );
-  }
+    ),
+  );
 }
 
 class _SolveExportButton extends StatefulWidget {
   const _SolveExportButton({
     required this.practice,
     required this.label,
+    required this.iconOnly,
     super.key,
   });
 
   final PracticeController practice;
   final String label;
+  final bool iconOnly;
 
   @override
   State<_SolveExportButton> createState() => _SolveExportButtonState();
@@ -412,26 +416,34 @@ class _SolveExportButtonState extends State<_SolveExportButton> {
 
   @override
   Widget build(BuildContext context) {
+    final actionable = widget.practice.hasSolves && !_isExporting
+        ? _copyExport
+        : null;
+    final icon = _isExporting
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                ? Icons.file_download_outlined
+                : Icons.copy_all_outlined,
+            size: 18,
+          );
     return Semantics(
       liveRegion: _isExporting,
       label: _isExporting ? 'Exporting solve history' : null,
-      child: OutlinedButton.icon(
-        onPressed: widget.practice.hasSolves && !_isExporting
-            ? _copyExport
-            : null,
-        icon: _isExporting
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(
-                !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-                    ? Icons.file_download_outlined
-                    : Icons.copy_all_outlined,
-                size: 18,
-              ),
-        label: Text(_isExporting ? 'Exporting…' : widget.label),
-      ),
+      child: widget.iconOnly
+          ? IconButton.outlined(
+              onPressed: actionable,
+              tooltip: widget.label,
+              icon: icon,
+            )
+          : OutlinedButton.icon(
+              onPressed: actionable,
+              icon: icon,
+              label: Text(_isExporting ? 'Exporting…' : widget.label),
+            ),
     );
   }
 }
@@ -491,15 +503,20 @@ class _RecentSolves extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const PracticeSectionLabel('SOLVES'),
-              const Spacer(),
-              Text(
-                '${solves.length} TOTAL',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const PracticeSectionLabel('SOLVES'),
+                Text(
+                  '${solves.length} TOTAL',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           if (scrollable)
@@ -587,25 +604,32 @@ class _EmptySolves extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 26),
-      decoration: BoxDecoration(
-        color: CrubikColors.elevated,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          const Icon(Icons.timer_outlined, size: 28),
-          const SizedBox(height: 8),
-          Text(
-            'Your first solve starts here',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: CrubikColors.text,
-              fontWeight: FontWeight.w600,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) => Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: CrubikColors.elevated,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(
+            vertical: constraints.maxHeight < 105 ? 8 : 26,
           ),
-        ],
+          child: Column(
+            children: [
+              const Icon(Icons.timer_outlined, size: 28),
+              const SizedBox(height: 8),
+              Text(
+                'Your first solve starts here',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: CrubikColors.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
