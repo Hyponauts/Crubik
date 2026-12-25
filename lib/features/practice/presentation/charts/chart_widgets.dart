@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import '../../application/charts/chart_config.dart';
 import '../../application/charts/chart_data.dart';
 import '../widgets/chart_inspector.dart';
+import '../widgets/history_position.dart';
+import '../widgets/practice_formatters.dart';
 import 'chart_plot.dart';
 
-class ChartSelect<T> extends StatefulWidget {
+class ChartSelect<T> extends StatelessWidget {
   const ChartSelect({
     required this.label,
     required this.value,
@@ -24,48 +26,34 @@ class ChartSelect<T> extends StatefulWidget {
   final ValueChanged<T> onChanged;
 
   @override
-  State<ChartSelect<T>> createState() => _ChartSelectState<T>();
-}
-
-class _ChartSelectState<T> extends State<ChartSelect<T>> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) => Focus(
-    canRequestFocus: false,
-    onFocusChange: (focused) => setState(() => _focused = focused),
-    child: InputDecorator(
-      isFocused: _focused,
-      decoration: InputDecoration(
-        labelText: widget.label,
-        isDense: true,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          focusColor: Colors.transparent,
-          isExpanded: true,
-          value: widget.values.contains(widget.value) ? widget.value : null,
-          items: [
-            for (final item in widget.values)
-              DropdownMenuItem(
-                value: item,
-                child: Text(
-                  widget.display(item),
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ),
-          ],
-          onChanged: (item) {
-            if (item != null) widget.onChanged(item);
-          },
+  Widget build(BuildContext context) => DropdownButtonFormField<T>(
+    initialValue: values.contains(value) ? value : null,
+    isExpanded: true,
+    focusColor: Colors.transparent,
+    decoration: _chartField(label),
+    items: [
+      for (final item in values)
+        DropdownMenuItem(
+          value: item,
+          child: Text(display(item), overflow: TextOverflow.ellipsis),
         ),
-      ),
-    ),
+    ],
+    onChanged: (item) {
+      if (item != null) onChanged(item);
+    },
   );
 }
+
+InputDecoration _chartField(String label) => InputDecoration(
+  labelText: label,
+  isDense: true,
+  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+  border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+  focusedBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(9),
+    borderSide: const BorderSide(color: CrubikColors.primaryAccent, width: 1.5),
+  ),
+);
 
 class FieldPair extends StatelessWidget {
   const FieldPair(this.first, this.second, {super.key});
@@ -128,6 +116,20 @@ class _RangeDialogState extends State<_RangeDialog> {
     if (preset) _presetRevision++;
   });
 
+  bool _matchesPreset(ChartRange preset) {
+    final from = _draft.from;
+    if (_draft.to.kind != RangeBoundKind.now || from.kind != preset.from.kind) {
+      return false;
+    }
+    return switch (from.kind) {
+      RangeBoundKind.relative =>
+        from.count == preset.from.count && from.unit == preset.from.unit,
+      RangeBoundKind.recent => from.count == preset.from.count,
+      RangeBoundKind.first => true,
+      _ => false,
+    };
+  }
+
   bool _validBound(RangeBound bound) => switch (bound.kind) {
     RangeBoundKind.date => bound.date != null,
     RangeBoundKind.solve =>
@@ -172,31 +174,59 @@ class _RangeDialogState extends State<_RangeDialog> {
               if (!_draft.inheritsDashboard) ...[
                 const PracticeSectionLabel('PRESETS'),
                 const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    for (final (label, range) in [
-                      (
-                        '30 days',
-                        const ChartRange(
-                          from: RangeBound.relative(30, RelativeUnit.days),
-                        ),
-                      ),
-                      ('12 months', const ChartRange.lastYear()),
-                      (
-                        '1000 solves',
-                        const ChartRange(
-                          from: RangeBound(RangeBoundKind.recent, count: 1000),
-                        ),
-                      ),
-                      ('All time', const ChartRange(from: RangeBound.first())),
-                    ])
-                      ActionChip(
-                        label: Text(label),
-                        onPressed: () => _set(range, preset: true),
-                      ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width =
+                        constraints.maxWidth <
+                            MediaQuery.textScalerOf(context).scale(220)
+                        ? constraints.maxWidth
+                        : (constraints.maxWidth - 8) / 2;
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (label, range) in [
+                          (
+                            '30 days',
+                            const ChartRange(
+                              from: RangeBound.relative(30, RelativeUnit.days),
+                            ),
+                          ),
+                          ('12 months', const ChartRange.lastYear()),
+                          (
+                            '1000 solves',
+                            const ChartRange(
+                              from: RangeBound(
+                                RangeBoundKind.recent,
+                                count: 1000,
+                              ),
+                            ),
+                          ),
+                          (
+                            'All time',
+                            const ChartRange(from: RangeBound.first()),
+                          ),
+                        ])
+                          SizedBox(
+                            width: width,
+                            child: ChoiceChip(
+                              label: Text(label, textAlign: TextAlign.center),
+                              selected: _matchesPreset(range),
+                              selectedColor: CrubikColors.accentIconBackground,
+                              checkmarkColor: CrubikColors.primaryAccent,
+                              side: WidgetStateBorderSide.resolveWith(
+                                (states) => BorderSide(
+                                  color: states.contains(WidgetState.selected)
+                                      ? CrubikColors.primaryAccent
+                                      : CrubikColors.border,
+                                ),
+                              ),
+                              onSelected: (_) => _set(range, preset: true),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 12),
                 _RangeBoundEditor(
@@ -299,7 +329,7 @@ class _RangeBoundEditor extends StatelessWidget {
           ),
         ),
         if (bound.kind == RangeBoundKind.date) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 16),
           OutlinedButton.icon(
             icon: const Icon(Icons.calendar_today_outlined, size: 17),
             label: Text(bound.label),
@@ -324,7 +354,7 @@ class _RangeBoundEditor extends StatelessWidget {
           RangeBoundKind.recent,
           RangeBoundKind.relative,
         ].contains(bound.kind)) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 16),
           if (bound.kind == RangeBoundKind.relative)
             Row(
               children: [
@@ -336,14 +366,12 @@ class _RangeBoundEditor extends StatelessWidget {
                     label: 'Unit',
                     value: bound.unit,
                     values: RelativeUnit.values,
-                    display: (unit) => unit.name,
+                    display: (unit) => unit.ago(bound.count),
                     onChanged: (unit) => onChanged(
                       RangeBound(bound.kind, count: bound.count, unit: unit),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                const Text('ago'),
               ],
             )
           else
@@ -357,12 +385,10 @@ class _RangeBoundEditor extends StatelessWidget {
     key: ValueKey(bound.kind),
     initialValue: '${bound.count}',
     keyboardType: TextInputType.number,
-    decoration: InputDecoration(
-      labelText: bound.kind == RangeBoundKind.solve
+    decoration: _chartField(
+      bound.kind == RangeBoundKind.solve
           ? 'Solve # (1–${data.solves.length})'
           : 'Count',
-      isDense: true,
-      border: const OutlineInputBorder(),
     ),
     onChanged: (value) => onChanged(
       RangeBound(bound.kind, count: int.tryParse(value) ?? 0, unit: bound.unit),
@@ -380,6 +406,7 @@ class ChartPanel extends StatefulWidget {
     this.onRemove,
     this.onOpenResult,
     this.height = 250,
+    this.alignPlot = false,
     super.key,
   });
 
@@ -391,6 +418,7 @@ class ChartPanel extends StatefulWidget {
   final VoidCallback? onRemove;
   final ValueChanged<ChartResult>? onOpenResult;
   final double height;
+  final bool alignPlot;
 
   @override
   State<ChartPanel> createState() => _ChartPanelState();
@@ -451,19 +479,36 @@ class _ChartPanelState extends State<ChartPanel> {
         .quickValues(data.segments)
         .where((value) => chart.quickOptions?.contains(value) ?? true);
     return PracticePanel(
-      padding: const EdgeInsets.fromLTRB(13, 9, 13, 12),
+      padding: const EdgeInsets.fromLTRB(
+        PracticePanel.compactInset,
+        0,
+        PracticePanel.compactInset,
+        PracticePanel.compactInset,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: PracticeSectionLabel(chart.title.toUpperCase())),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    top: PracticePanel.compactInset,
+                    bottom: 10,
+                  ),
+                  child: PracticeSectionLabel(chart.title.toUpperCase()),
+                ),
+              ),
               if (quickValues.isNotEmpty || isTrend)
                 PopupMenuButton<String>(
                   key: ValueKey('quick-${chart.title}'),
                   tooltip: 'Quick chart settings',
-                  icon: const Icon(Icons.tune, size: 19),
+                  child: const SizedBox.square(
+                    dimension: 40,
+                    child: Icon(Icons.tune, size: 19),
+                  ),
                   itemBuilder: (_) => [
                     if (isTrend) ...[
                       CheckedPopupMenuItem(
@@ -503,7 +548,10 @@ class _ChartPanelState extends State<ChartPanel> {
               if (widget.onEdit != null || widget.onRemove != null)
                 PopupMenuButton<String>(
                   tooltip: 'Chart actions',
-                  icon: const Icon(Icons.more_vert, size: 20),
+                  child: const SizedBox.square(
+                    dimension: 40,
+                    child: Icon(Icons.more_vert, size: 20),
+                  ),
                   itemBuilder: (_) => [
                     if (widget.onEdit != null)
                       const PopupMenuItem(
@@ -578,6 +626,7 @@ class _ChartPanelState extends State<ChartPanel> {
                   ),
               ],
             ),
+          if (widget.alignPlot) const Spacer(),
           const SizedBox(height: 4),
           if (problem != null)
             SizedBox(
@@ -595,16 +644,20 @@ class _ChartPanelState extends State<ChartPanel> {
               child: const Center(child: Text('Loading step data…')),
             )
           else
-            ChartInspector(
-              builder: (show, hide) => ChartPlot(
-                key: ValueKey('plot-${chart.title}'),
-                data: plot,
-                kind: chart.kind,
-                height: widget.height,
-                onMiss: hide,
-                onPoint: (series, point) => show(
-                  chart.kind == ChartKind.pie ? series : point,
-                  _details(plot, series, point),
+            SizedBox(
+              height: widget.height,
+              child: ChartInspector(
+                builder: (show, hide, selected) => ChartPlot(
+                  selected: selected,
+                  key: ValueKey('plot-${chart.title}'),
+                  data: plot,
+                  kind: chart.kind,
+                  height: widget.height,
+                  onMiss: hide,
+                  onPoint: (series, point) => show(
+                    chart.kind == ChartKind.pie ? series : point,
+                    _details(plot, series, point),
+                  ),
                 ),
               ),
             ),
@@ -661,65 +714,61 @@ class _ChartPanelState extends State<ChartPanel> {
       return '${value.toStringAsFixed(precision)} ${plot.unit}';
     }
 
+    final stacked = chart.kind == ChartKind.stacked;
+    final total = parts.fold<double>(
+      0,
+      (sum, part) => sum + (part.values[point] ?? 0),
+    );
     return ChartDetails(
-      title: (plot.bucketRanges.isEmpty
-          ? plot.labels
-          : plot.bucketRanges)[point],
-      total: chart.kind == ChartKind.stacked
-          ? format(
-              parts.fold<double>(
-                0,
-                (sum, part) => sum + (part.values[point] ?? 0),
-              ),
-            )
-          : null,
+      title: plot.weekRanges.isNotEmpty
+          ? plot.weekRanges[point]
+          : (plot.bucketRanges.isEmpty
+                ? plot.labels
+                : plot.bucketRanges)[point],
+      total: stacked ? format(total) : null,
       rows: [
         for (final part in parts)
-          (
+          ChartReading(
             label: part.label.replaceAll(' · Single', ''),
             value: part.values[point] == null
                 ? part.contributors[point].lastOrNull?.resultLabel ?? '—'
                 : format(part.values[point]),
             color: plotColor(part.colorIndex),
+            share: stacked && total > 0 && part.values[point] != null
+                ? '${(100 * part.values[point]! / total).toStringAsFixed(1)}%'
+                : null,
           ),
       ],
-      footer: members.isEmpty
-          ? null
-          : ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(
-                '${members.length} contributing ${members.length == 1 ? 'result' : 'results'}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              children: [
-                SizedBox(
-                  height: (members.length * 60.0).clamp(60.0, 180.0),
-                  child: ListView.builder(
-                    primary: false,
-                    itemCount: members.length,
-                    itemBuilder: (context, index) {
-                      final member = members[index];
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: Text(member.label),
-                        subtitle: Text(
-                          '${shortDate(member.date)}.${member.date.year}',
-                        ),
-                        trailing: Text(member.resultLabel),
-                        onTap: widget.onOpenResult == null
-                            ? null
-                            : () {
-                                ChartInspector.dismiss(context);
-                                widget.onOpenResult!(member);
-                              },
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
+      breakdown:
+          stacked && parts.where((p) => (p.values[point] ?? 0) > 0).length > 1
+          ? BreakdownPie(
+              values: [for (final part in parts) part.values[point] ?? 0],
+              colors: [for (final part in parts) plotColor(part.colorIndex)],
+            )
+          : null,
+      memberCount: members.length,
+      memberBuilder: (context, index) {
+        final member = members[index];
+        return HistoryResultRow(
+          onTap: widget.onOpenResult == null
+              ? null
+              : () {
+                  ChartInspector.dismiss(context);
+                  widget.onOpenResult!(member);
+                },
+          position: Text(
+            member.label,
+            style: Theme.of(context).textTheme.labelMedium,
+          ),
+          date: Text(
+            formatSolveDateTime(member.date, includeYear: false),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+          result: member.resultLabel,
+        );
+      },
     );
   }
 }

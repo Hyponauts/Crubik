@@ -309,8 +309,8 @@ void main() {
         .first;
     final currentBar = overview.barRods.first;
     final averageBar = overview.barRods[1];
-    expect(currentBar.width, 18);
-    expect(averageBar.width, 6);
+    expect(currentBar.width, greaterThan(18));
+    expect(currentBar.width, closeTo(averageBar.width * 3, 0.01));
     expect(overview.barsSpace, 0);
     expect(currentBar.rodStackItems, isNotEmpty);
     expect(averageBar.rodStackItems, isNotEmpty);
@@ -339,13 +339,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tps-bar-CROSS')), findsOneWidget);
     expect(find.text('TPS Ao100'), findsOneWidget);
-    final tps = tester
+    final chart = tester
         .widget<BarChart>(find.byKey(const Key('tps-axis')))
-        .data
-        .barGroups
-        .first;
-    expect(tps.barRods.first.width, 18);
-    expect(tps.barRods[1].width, 6);
+        .data;
+    expect(chart.minY, greaterThan(0));
+    for (final group in chart.barGroups) {
+      for (final rod in group.barRods) {
+        expect(rod.fromY, chart.minY);
+        expect(rod.toY, inInclusiveRange(chart.minY, chart.maxY));
+      }
+    }
+    final tps = chart.barGroups.first;
+    expect(tps.barRods.first.width, currentBar.width);
+    expect(tps.barRods[1].width, averageBar.width);
     expect(tps.barsSpace, 0);
     expect(tps.barRods[1].color!.a, lessThan(1));
     expect(
@@ -406,6 +412,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
+        if (!practice.canConfigureSession) await practice.initialize();
         await tester.pumpWidget(
           MaterialApp(
             theme: CrubikTheme.dark,
@@ -417,12 +424,22 @@ void main() {
         await tester.pump();
         expect(find.text('Result unavailable'), findsOneWidget);
         expect(find.byTooltip('Excluded from averages'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('session-settings-button')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('export-solves-button')),
+        );
         await tester.tap(find.byKey(const Key('export-solves-button')));
         await tester.pumpAndSettle();
         expect(
           find.text('Session history copied as Crubik JSON'),
           findsOneWidget,
         );
+        await tester.tap(find.byTooltip('Close session settings'));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
       debugDefaultTargetPlatformOverride = null;

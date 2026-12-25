@@ -25,6 +25,7 @@ class ChartPlot extends StatelessWidget {
     required this.data,
     required this.kind,
     this.height = 250,
+    this.selected,
     this.onPoint,
     this.onMiss,
     super.key,
@@ -32,10 +33,11 @@ class ChartPlot extends StatelessWidget {
   final PlotData data;
   final ChartKind kind;
   final double height;
+  final int? selected;
   final void Function(int series, int point)? onPoint;
   final VoidCallback? onMiss;
 
-  ({double min, double max, double step}) get _axis {
+  ChartAxis get _axis {
     var low = double.infinity;
     var maxValue = 0.0;
     for (var index = 0; index < data.labels.length; index++) {
@@ -48,40 +50,7 @@ class ChartPlot extends StatelessWidget {
           : values.fold<double>(0, math.max);
       maxValue = math.max(maxValue, value);
     }
-    if (maxValue <= 0) return (min: 0.0, max: 4.0, step: 1.0);
-    final isLine = kind == ChartKind.line;
-    final padding = isLine
-        ? math.max((maxValue - low) * .06, maxValue * .01)
-        : 0.0;
-    final bottom = isLine ? math.max(0.0, low - padding) : 0.0;
-    final top = maxValue + padding;
-    final target = (top - bottom) / 5;
-    final magnitude = math
-        .pow(10, (math.log(target) / math.ln10).floor())
-        .toDouble();
-    final step =
-        [
-          1.0,
-          2.0,
-          2.5,
-          5.0,
-          10.0,
-        ].firstWhere((value) => magnitude * value >= target, orElse: () => 10) *
-        magnitude;
-    return (
-      min: (bottom / step).floor() * step,
-      max: (top / step).ceil() * step,
-      step: step,
-    );
-  }
-
-  String _number(double value, double step) {
-    var digits = 0;
-    while (digits < 6 && (step - step.round()).abs() > 1e-8) {
-      digits++;
-      step *= 10;
-    }
-    return value.toStringAsFixed(digits);
+    return CrubikChartStyle.axis(low, maxValue, fit: kind == ChartKind.line);
   }
 
   @override
@@ -121,7 +90,9 @@ class ChartPlot extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                height: height - 14,
+                height:
+                    height -
+                    math.max(14.0, MediaQuery.textScalerOf(context).scale(14)),
                 child: ChartZoomViewport(
                   key: ValueKey((
                     kind,
@@ -154,7 +125,7 @@ class ChartPlot extends StatelessWidget {
     );
     return CrubikChartStyle.titles(
       step: step,
-      left: (value) => _number(value, step),
+      left: (value) => CrubikChartStyle.tick(value, step),
       bottom: (value, meta) {
         final index = value.round();
         if ((value - index).abs() > .001 ||
@@ -175,7 +146,7 @@ class ChartPlot extends StatelessWidget {
 
   Widget _line(
     double width,
-    ({double min, double max, double step}) axis,
+    ChartAxis axis,
     FlTransformationConfig transformation,
   ) => LineChart(
     LineChartData(
@@ -190,6 +161,12 @@ class ChartPlot extends StatelessWidget {
       lineBarsData: [
         for (final series in data.series)
           LineChartBarData(
+            showingIndicators: [
+              if (selected != null &&
+                  selected! < series.values.length &&
+                  series.values[selected!] != null)
+                selected!,
+            ],
             spots: [
               for (final (index, value) in series.values.indexed)
                 value == null
@@ -206,6 +183,21 @@ class ChartPlot extends StatelessWidget {
       ],
       lineTouchData: LineTouchData(
         handleBuiltInTouches: false,
+        getTouchedSpotIndicator: (bar, indices) => [
+          for (final _ in indices)
+            TouchedSpotIndicatorData(
+              const FlLine(color: Colors.transparent, strokeWidth: 0),
+              FlDotData(
+                getDotPainter: (spot, percent, barData, index) =>
+                    FlDotCirclePainter(
+                      radius: 4,
+                      color: barData.color!.withValues(alpha: 1),
+                      strokeWidth: 1.6,
+                      strokeColor: Colors.white,
+                    ),
+              ),
+            ),
+        ],
         touchSpotThreshold: 24,
         distanceCalculator: (a, b) => (a - b).distance,
         touchCallback: (event, response) {
@@ -225,13 +217,13 @@ class ChartPlot extends StatelessWidget {
 
   Widget _bars(
     double width,
-    ({double min, double max, double step}) axis,
+    ChartAxis axis,
     FlTransformationConfig transformation,
   ) {
     final count = data.labels.length;
     final stacked = kind == ChartKind.stacked;
     final rodWidth = math.min(
-      30.0,
+      88.0 / (stacked ? 1 : data.series.length),
       math.max(
         1.0,
         (width - 36) / count * .76 / (stacked ? 1 : data.series.length),
@@ -269,20 +261,23 @@ class ChartPlot extends StatelessWidget {
         borderData: CrubikChartStyle.border,
         barGroups: [
           for (var point = 0; point < count; point++)
-            BarChartGroupData(
-              x: point,
-              barsSpace: 1,
-              barRods: stacked
-                  ? [stack(point)]
-                  : [
-                      for (final series in data.series)
-                        BarChartRodData(
-                          toY: series.values[point] ?? 0,
-                          width: rodWidth,
-                          borderRadius: radius,
-                          color: plotColor(series.colorIndex),
-                        ),
-                    ],
+            CrubikChartStyle.highlightGroup(
+              BarChartGroupData(
+                x: point,
+                barsSpace: 1,
+                barRods: stacked
+                    ? [stack(point)]
+                    : [
+                        for (final series in data.series)
+                          BarChartRodData(
+                            toY: series.values[point] ?? 0,
+                            width: rodWidth,
+                            borderRadius: radius,
+                            color: plotColor(series.colorIndex),
+                          ),
+                      ],
+              ),
+              selected,
             ),
         ],
         barTouchData: BarTouchData(
@@ -305,39 +300,153 @@ class ChartPlot extends StatelessWidget {
     );
   }
 
-  Widget _pie() {
-    final values = data.series
-        .map((series) => series.values.firstOrNull ?? 0)
-        .toList();
-    if (values.every((value) => value == 0)) {
+  Widget _pie() => BreakdownPie(
+    values: [for (final series in data.series) series.values.firstOrNull ?? 0],
+    colors: [for (final series in data.series) plotColor(series.colorIndex)],
+    selected: selected,
+    onSelect: (index) => onPoint?.call(index, 0),
+    onMiss: onMiss,
+  );
+}
+
+class BreakdownPie extends StatelessWidget {
+  const BreakdownPie({
+    required this.values,
+    required this.colors,
+    this.onSelect,
+    this.selected,
+    this.onMiss,
+    super.key,
+  });
+  final List<double> values;
+  final List<Color> colors;
+  final int? selected;
+  final ValueChanged<int>? onSelect;
+  final VoidCallback? onMiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = values.fold<double>(0, (sum, v) => sum + v);
+    if (total <= 0) {
       return const Center(child: Text('No non-zero measurements'));
     }
-    return PieChart(
-      PieChartData(
-        centerSpaceRadius: 0,
-        sectionsSpace: 1,
-        sections: [
-          for (final (index, value) in values.indexed)
-            PieChartSectionData(
-              value: value,
-              radius: height / 2 - 6,
-              color: plotColor(data.series[index].colorIndex),
-              showTitle: false,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final showLabels = onSelect != null;
+        final diameter = math
+            .min(box.maxHeight - 4, box.maxWidth * (showLabels ? 0.49 : 1))
+            .clamp(0.0, box.maxWidth);
+        final radius = diameter / 2;
+        final pie = PieChart(
+          PieChartData(
+            centerSpaceRadius: 0,
+            sectionsSpace: 1,
+            sections: [
+              for (final (i, value) in values.indexed)
+                PieChartSectionData(
+                  value: value,
+                  radius: selected == null || selected == i
+                      ? radius
+                      : radius * .94,
+                  color: selected == null || selected == i
+                      ? colors[i]
+                      : colors[i].withValues(alpha: .5),
+                  showTitle: false,
+                ),
+            ],
+            pieTouchData: PieTouchData(
+              enabled: showLabels,
+              touchCallback: (event, response) {
+                if (event is! FlTapUpEvent) return;
+                final index = response?.touchedSection?.touchedSectionIndex;
+                if (index != null && index >= 0 && index < values.length) {
+                  onSelect?.call(index);
+                } else {
+                  onMiss?.call();
+                }
+              },
             ),
-        ],
-        pieTouchData: PieTouchData(
-          touchCallback: (event, response) {
-            final section = response?.touchedSection?.touchedSectionIndex;
-            if (event is! FlTapUpEvent) return;
-            if (section != null && section >= 0) {
-              onPoint?.call(section, 0);
-            } else {
-              onMiss?.call();
-            }
-          },
-        ),
-      ),
-      duration: Duration.zero,
+          ),
+          duration: Duration.zero,
+        );
+        if (!showLabels) return IgnorePointer(child: pie);
+        final middle = box.maxWidth / 2;
+        final sideWidth = middle - radius - 3;
+        final labels = <Widget>[];
+        var start = 0.0;
+        final sides = [
+          <({int index, double y})>[],
+          <({int index, double y})>[],
+        ];
+        for (final (index, value) in values.indexed) {
+          if (value <= 0) continue;
+          final angle = (start + value / 2) * 2 * math.pi / total;
+          start += value;
+          sides[math.cos(angle) < 0 ? 0 : 1].add((
+            index: index,
+            y: box.maxHeight / 2 + radius * math.sin(angle),
+          ));
+        }
+        for (final (side, items) in sides.indexed) {
+          if (items.isEmpty) continue;
+          items.sort((a, b) => a.y.compareTo(b.y));
+          // Keep labels in angular order even when several small slices touch.
+          final line = math.min(
+            MediaQuery.textScalerOf(context).scale(22),
+            box.maxHeight / items.length,
+          );
+          var next = 0.0;
+          for (final (i, item) in items.indexed) {
+            final top = (item.y - line / 2)
+                .clamp(
+                  next,
+                  math.max(next, box.maxHeight - (items.length - i) * line),
+                )
+                .toDouble();
+            next = top + line;
+            final value = values[item.index];
+            final number = value.toStringAsFixed(
+              value == value.roundToDouble() ? 0 : 2,
+            );
+            final percent = 100 * value / total;
+            final fraction = percent.toStringAsFixed(
+              percent == percent.roundToDouble() ? 0 : 1,
+            );
+            labels.add(
+              Positioned(
+                left: side == 0 ? 0 : middle + radius + 3,
+                top: top,
+                width: sideWidth,
+                height: line,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onSelect!(item.index),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: side == 0
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: Text(
+                      '$number ($fraction%)',
+                      style: TextStyle(
+                        color: colors[item.index],
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+        return Stack(
+          children: [
+            Positioned.fill(child: pie),
+            ...labels,
+          ],
+        );
+      },
     );
   }
 }

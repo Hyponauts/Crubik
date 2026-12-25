@@ -12,7 +12,7 @@ Crubik is an offline-first Flutter companion for Bluetooth smart cubes. The MVP 
 - A pure-Dart 54-sticker cube model, notation parser, and WCA-style random-state 3×3 scramble generator.
 - Touch and spacebar timing, move capture, automatic stop on a solved cube, best/mean/Ao5 statistics, and recent-solve deletion.
 - Durable local solve storage through SQLite on native platforms and Drift's IndexedDB-backed storage on the web.
-- Analyze offers session history and an offline Charts dashboard. Explore combines measurements, filters and chart types; quick controls and shared or session-specific dashboards are saved locally.
+- Analyze offers session history and an offline Charts dashboard. Explore combines measurements, filters and chart types; quick controls and profile or session-specific dashboards are saved locally.
 - Versioned JSON solve-history export through the clipboard.
 - A hardware-free demo/manual-input path.
 
@@ -123,7 +123,9 @@ Choose a scenario on the left, then open **Addons → Viewport** on the right to
 
 - **Charts design:** inspect the same dashboard and Explore editor used by the app. The catalog has 240 synthetic attempts in SpeedSolving and another 48 in Training, plus no-telemetry and empty-session states. It saves changes in browser-local catalog preferences instead of the app database.
 
-The dashboard defaults to the last 12 months and also has a last 1000 solves preset. Set either boundary independently. **Settings** below the charts controls layout, the shared profile, session overrides and resets. Explore's live preview does not rewrite saved choices until the chart is saved. Histograms fit all bars on screen at the default zoom; on narrow screens, some axis labels are omitted. On a phone, spread two fingers to zoom along the horizontal axis, then swipe left or right to explore. Pinch inward or use **Reset chart zoom** to fit the chart again. Tap a bar to see its exact interval and contributing results.
+**Explore → Filters** offers three independent shortcuts at chart and series level. **With verified time** follows the History stopwatch: a confirmed DNF is still eligible. **Exclude DNF** removes DNF results. **With telemetry** requires usable step data. For an average, **Result** checks the recorded outcome or the availability of retained step data; **All window members** checks every underlying solve, including trimmed ones. Filters never rebuild official windows. Practice Volume counts all attempts by default. Missing times are not zeros.
+
+The dashboard defaults to the last 12 months and also has a last 1000 solves preset. Set either boundary independently. **Settings** below the charts controls layout, the profile dashboard, session overrides and resets. A session dashboard is independent: resetting it to the profile dashboard copies the current configuration, while removing it restores inheritance. DNF attempts are excluded from grouped metrics, including volume. By-solve charts preserve their positions; official rolling averages are not recalculated. Explore's live preview does not rewrite saved choices until the chart is saved. Histograms fit all bars on screen at the default zoom; on narrow screens, some axis labels are omitted. On a phone, spread two fingers to zoom along the horizontal axis, then swipe left or right to explore. Pinch inward or use **Reset chart zoom** to fit the chart again. Tap a bar to see its exact interval and contributing results.
 
 Line charts fit the selected series' range. Bars retain a zero baseline. Tap a point or column for all visible measurements at that position, including the total for a stack. Expand the contributing results to open a history entry. The same pop-up in Overview and TPS stays open until you select another column, tap outside or press the close button.
 

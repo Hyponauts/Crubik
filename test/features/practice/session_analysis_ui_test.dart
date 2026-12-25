@@ -9,6 +9,7 @@ import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
+import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
@@ -28,6 +29,45 @@ Future<void> _openHistory(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('rotation keeps History, the selected average and its tab', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    const portrait = Size(430, 932);
+    tester.view.physicalSize = portrait;
+    addTearDown(tester.view.reset);
+    final repository = await _repositoryWithAnalysedSolves(count: 12);
+    final practice = createTestPracticeController(repository: repository)
+      ..activateDemoInput();
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+    await _openHistory(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AO5').last);
+    await tester.pumpAndSettle();
+    final average = practice.averagesFor(SolveAverageKind.ao5).first;
+    await tester.tap(find.byKey(Key('average-row-${average.id}')));
+    await tester.pumpAndSettle();
+    final detail = find.byKey(Key('average-detail-${average.id}'));
+    await tester.tap(
+      find.descendant(of: detail, matching: find.text('SOLVES')),
+    );
+    await tester.pumpAndSettle();
+    for (final size in [const Size(932, 430), portrait]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('analyze-history-tabs')), findsOneWidget);
+      expect(detail, findsOneWidget);
+      expect(find.byKey(const Key('average-member-solves')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   Finder liveAnnouncementFor(Finder message) => find.ancestor(
     of: message,
     matching: find.byWidgetPredicate(

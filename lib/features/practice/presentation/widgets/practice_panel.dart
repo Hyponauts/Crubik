@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_theme.dart';
 
 class PracticePanel extends StatelessWidget {
+  static const compactInset = 12.0;
+
   const PracticePanel({
     required this.child,
     this.padding = const EdgeInsets.all(18),

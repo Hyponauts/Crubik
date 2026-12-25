@@ -1,6 +1,7 @@
 import 'package:crubik/features/practice/presentation/practice_page.dart';
 import 'package:crubik/features/practice/presentation/charts/analyze_view.dart';
 import 'package:crubik/features/practice/presentation/charts/chart_plot.dart';
+import 'package:crubik/features/practice/presentation/charts/chart_widgets.dart';
 import 'package:crubik/features/practice/presentation/widgets/chart_inspector.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,144 @@ import 'package:crubik/features/practice/application/charts/dashboard_preference
 import '../../tool/widgetbook/preview.dart';
 
 void main() {
+  testWidgets(
+    'Explore shortcuts are independent and update the underlying conditions',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.explore,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder chip(String label) => find.widgetWithText(FilterChip, label);
+      bool active(String label) =>
+          tester.widget<FilterChip>(chip(label)).selected;
+      Future<void> tapFilter(String label) async {
+        await tester.ensureVisible(chip(label));
+        await tester.pumpAndSettle();
+        await tester.tap(chip(label));
+        await tester.pumpAndSettle();
+      }
+
+      expect(active('With verified time'), isTrue);
+      expect(active('Exclude DNF'), isFalse);
+      await tapFilter('Exclude DNF');
+      expect(active('Exclude DNF'), isTrue);
+      expect(find.text('CONDITION 2'), findsOneWidget);
+      await tapFilter('With verified time');
+      expect(active('With verified time'), isFalse);
+      expect(active('Exclude DNF'), isTrue);
+      await tapFilter('With telemetry');
+      expect(active('With telemetry'), isTrue);
+      expect(find.text('CONDITION 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'starter charts expose their evidence rules and preserve them when saved',
+    () {
+      final defaults = DashboardPreferences.decode(
+        DashboardPreferences().encode(),
+      ).shared.charts;
+      final flags = [
+        for (final chart in defaults)
+          [
+            for (final quick in QuickFilter.values)
+              if (chart.filters.any(quick.matches)) quick,
+          ],
+      ];
+      const verified = QuickFilter.verifiedTime;
+      expect(flags, [
+        [verified],
+        [QuickFilter.excludeDnf, verified],
+        <QuickFilter>[],
+        [verified],
+        QuickFilter.values,
+        QuickFilter.values,
+      ]);
+    },
+  );
+
+  testWidgets(
+    'dashboard actions match session scope and enabled reset targets',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1024, 1800);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.dashboard,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final layout = find.byKey(const Key('dashboard-layout'));
+      await tester.ensureVisible(layout);
+      await tester.tap(layout);
+      await tester.pumpAndSettle();
+      bool enabled(String label) =>
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, label),
+              )
+              .onPressed !=
+          null;
+      Future<void> tapAction(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Editing the profile dashboard'), findsOneWidget);
+      expect(find.textContaining('shared dashboard'), findsNothing);
+      expect(enabled('RESET TO DEFAULTS'), isFalse);
+      await tapAction('CUSTOMIZE FOR THIS SESSION');
+      expect(find.text('EDIT SHARED DASHBOARD'), findsNothing);
+      expect(enabled('REMOVE SESSION DASHBOARD'), isTrue);
+      expect(enabled('RESET TO PROFILE DASHBOARD'), isFalse);
+      expect(enabled('RESET TO DEFAULTS'), isFalse);
+      await tapAction('Single column');
+      expect(enabled('RESET TO PROFILE DASHBOARD'), isTrue);
+      expect(enabled('RESET TO DEFAULTS'), isTrue);
+      await tapAction('RESET TO PROFILE DASHBOARD');
+      await tapAction('CONFIRM');
+      expect(enabled('RESET TO PROFILE DASHBOARD'), isFalse);
+      expect(enabled('REMOVE SESSION DASHBOARD'), isTrue);
+      await tapAction('REMOVE SESSION DASHBOARD');
+      await tapAction('CONFIRM');
+      expect(enabled('CUSTOMIZE FOR THIS SESSION'), isTrue);
+      expect(enabled('RESET TO DEFAULTS'), isFalse);
+    },
+  );
+
+  test(
+    'resetting an override copies the source and only removal restores inheritance',
+    () {
+      final prefs = DashboardPreferences();
+      expect(prefs.differsFromDefaults('a'), isFalse);
+      prefs.shared.singleColumn = true;
+      prefs.customize('a');
+      expect(prefs.differsFromShared('a'), isFalse);
+      prefs.profile('a').charts.first.series.first.visible = false;
+      expect(prefs.differsFromShared('a'), isTrue);
+      prefs.resetToShared('a');
+      expect(prefs.differsFromShared('a'), isFalse);
+      prefs.resetToDefaults('a');
+      expect(prefs.differsFromDefaults('a'), isFalse);
+      expect(prefs.differsFromDefaults('b'), isTrue);
+      prefs.resetToShared('a');
+      prefs.shared.charts.removeLast();
+      expect(prefs.differsFromShared('a'), isTrue);
+      prefs.useShared('a');
+      expect(prefs.profile('a'), same(prefs.shared));
+    },
+  );
+
   for (final size in [
     const Size(320, 568),
     const Size(390, 844),
@@ -52,6 +191,105 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'landscape aligns panels and opens contributors in regular history',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 460);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.dashboard,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ANALYZE'), findsNothing);
+      expect(find.byKey(const Key('export-solves-button')), findsNothing);
+      expect(
+        tester.getRect(find.byKey(const Key('dashboard-period'))).center.dy,
+        closeTo(tester.getRect(find.text('CHARTS')).center.dy, 2),
+      );
+      final panels = find.byType(ChartPanel);
+      expect(
+        tester.getSize(panels.first).height,
+        tester.getSize(panels.at(1)).height,
+      );
+      final navBefore = tester.getRect(
+        find.byKey(const Key('charts-section-CHARTS')),
+      );
+      final periodBounds = tester.getRect(
+        find.byKey(const Key('dashboard-period')),
+      );
+      final panel = tester.widget<ChartPanel>(panels.first);
+      for (final source in [ChartSource.ao5, ChartSource.single]) {
+        final result = panel.data.results[source]!.first;
+        panel.onOpenResult!(result);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('analyze-history-tabs')), findsOneWidget);
+        expect(
+          tester.getRect(find.byKey(const Key('charts-section-CHARTS'))),
+          navBefore,
+        );
+        expect(
+          tester.getRect(find.byKey(const Key('analyze-history-tabs'))).center,
+          periodBounds.center,
+        );
+        final target = result.average == null
+            ? 'solve-row-${result.anchor.id}'
+            : 'average-detail-${result.average!.id}';
+        expect(find.byKey(Key(target)), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        final sections = tester.widget<TabBar>(
+          find.ancestor(of: find.text('CHARTS'), matching: find.byType(TabBar)),
+        );
+        final history = tester.widget<TabBar>(
+          find.descendant(
+            of: find.byKey(const Key('analyze-history-tabs')),
+            matching: find.byType(TabBar),
+          ),
+        );
+        expect(sections.labelStyle?.fontSize, 13);
+        expect(history.labelStyle, sections.labelStyle);
+        expect(sections.controller!.index, 1);
+        await tester.tap(find.text('CHARTS'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(sections.controller!.animation!.value, inExclusiveRange(0, 1));
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
+  testWidgets('portrait phone fits two full chart panels including captions', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(864, 1920);
+    tester.view.devicePixelRatio = 2;
+    tester.view.padding = const FakeViewPadding(top: 90, bottom: 56);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.dashboard,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final list = tester.getRect(
+      find.byKey(const PageStorageKey('charts-dashboard-scroll')),
+    );
+    final panels = find.byType(ChartPanel);
+    expect(
+      tester.getBottomLeft(panels.at(1)).dy,
+      lessThanOrEqualTo(list.bottom),
+    );
+    expect(
+      tester.getSize(find.byType(LineChart).first).height,
+      greaterThan(150),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('dashboard uses real preview history and official windows', (
     tester,
@@ -260,6 +498,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('dashboard-period')));
     await tester.pumpAndSettle();
+    final selected = find.widgetWithText(ChoiceChip, '12 months');
+    expect(tester.widget<ChoiceChip>(selected).selected, isTrue);
+    final count = find.byType(TextFormField).first;
+    final unit = find.widgetWithText(InputDecorator, 'Unit');
+    expect(
+      tester.getRect(count).center.dy,
+      closeTo(tester.getRect(unit).center.dy, 1),
+    );
+    expect(
+      tester.getSize(count).height,
+      closeTo(tester.getSize(unit).height, 1),
+    );
+    await tester.enterText(count, '3');
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(selected).selected, isFalse);
     expect(find.text('FROM'), findsOneWidget);
     expect(find.text('TO'), findsOneWidget);
     expect(tester.takeException(), isNull);

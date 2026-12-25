@@ -136,7 +136,11 @@ class PracticeScramblePanel extends StatelessWidget {
     return PracticePanel(
       key: const Key('scramble-panel'),
       padding: EdgeInsets.all(
-        density.layoutSize(dense: 9, compact: 12, full: 18),
+        density.layoutSize(
+          dense: 9,
+          compact: PracticePanel.compactInset,
+          full: 18,
+        ),
       ),
       child: bounded
           ? SingleChildScrollView(

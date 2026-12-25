@@ -16,6 +16,9 @@ class DashboardProfile {
   ChartRange range;
   bool singleColumn;
 
+  bool hasSameSettings(DashboardProfile other) =>
+      jsonEncode(toJson()) == jsonEncode(other.toJson());
+
   DashboardProfile copy() => DashboardProfile(
     charts: charts.map((chart) => chart.copy()).toList(),
     range: range,
@@ -46,8 +49,23 @@ class DashboardPreferences {
   DashboardProfile shared;
   final Map<String, DashboardProfile> overrides;
 
-  DashboardProfile profile(String session, {bool editShared = false}) =>
-      editShared ? shared : overrides[session] ?? shared;
+  DashboardProfile profile(String session) => overrides[session] ?? shared;
+  bool differsFromDefaults(String session) =>
+      !profile(session).hasSameSettings(DashboardProfile.defaults());
+  bool differsFromShared(String session) =>
+      !profile(session).hasSameSettings(shared);
+  void resetToShared(String session) {
+    if (overrides.containsKey(session)) overrides[session] = shared.copy();
+  }
+
+  void resetToDefaults(String session) {
+    if (overrides.containsKey(session)) {
+      overrides[session] = DashboardProfile.defaults();
+    } else {
+      resetShared();
+    }
+  }
+
   void customize(String session) => overrides.putIfAbsent(session, shared.copy);
   void useShared(String session) => overrides.remove(session);
   void resetShared() => shared = DashboardProfile.defaults();

@@ -103,7 +103,15 @@ enum RangeBoundKind {
   final String label;
 }
 
-enum RelativeUnit { days, weeks, months, years }
+enum RelativeUnit {
+  days,
+  weeks,
+  months,
+  years;
+
+  String ago(int count) =>
+      "${count == 1 ? name.substring(0, name.length - 1) : name} ago";
+}
 
 class RangeBound {
   const RangeBound(
@@ -126,8 +134,7 @@ class RangeBound {
     RangeBoundKind.date =>
       date == null ? 'Select date' : '${shortDate(date!)}.${date!.year}',
     RangeBoundKind.solve => 'Solve #$count',
-    RangeBoundKind.relative =>
-      '$count ${count == 1 ? unit.name.substring(0, unit.name.length - 1) : unit.name} ago',
+    RangeBoundKind.relative => '$count ${unit.ago(count)}',
     RangeBoundKind.recent => 'Last $count solves',
     _ => kind.label,
   };
@@ -152,6 +159,23 @@ class ChartRange {
 
 String shortDate(DateTime date) =>
     '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}';
+
+enum QuickFilter {
+  excludeDnf('Exclude DNF', 'Outcome', '≠', 'dnf'),
+  telemetry('With telemetry', 'Telemetry', '=', 'true'),
+  verifiedTime('With verified time', 'Verified time', '=', 'true');
+
+  const QuickFilter(this.label, this.field, this.operator, this.value);
+  final String label;
+  final String field;
+  final String operator;
+  final String value;
+
+  ChartFilter rule() =>
+      ChartFilter(field: field, operator: operator, value: value);
+  bool matches(ChartFilter rule) =>
+      rule.field == field && rule.operator == operator && rule.value == value;
+}
 
 class ChartFilter {
   ChartFilter({
@@ -428,6 +452,7 @@ class ChartDefinition {
 
 ChartDefinition trendChart(ChartMetric metric) => ChartDefinition(
   title: metric == ChartMetric.time ? 'Solve Time' : metric.label,
+  filters: [QuickFilter.verifiedTime.rule()],
   series: [
     for (final source in ChartSource.values)
       ChartSeries(
@@ -444,6 +469,7 @@ List<ChartDefinition> defaultCharts() => [
   trendChart(ChartMetric.time),
   ChartDefinition(
     title: 'Adaptive Solve Time Buckets',
+    filters: [QuickFilter.verifiedTime.rule(), QuickFilter.excludeDnf.rule()],
     series: [ChartSeries()],
     grouping: ChartGrouping.buckets,
     statistic: ChartStatistic.count,
@@ -460,6 +486,7 @@ List<ChartDefinition> defaultCharts() => [
   trendChart(ChartMetric.tps),
   ChartDefinition(
     title: 'Step Time',
+    filters: [for (final preset in QuickFilter.values) preset.rule()],
     series: [ChartSeries(segment: 'Method breakdown')],
     grouping: ChartGrouping.auto,
     statistic: ChartStatistic.mean,
@@ -468,6 +495,7 @@ List<ChartDefinition> defaultCharts() => [
   ),
   ChartDefinition(
     title: 'Recognition & Execution',
+    filters: [for (final preset in QuickFilter.values) preset.rule()],
     series: [
       ChartSeries(component: ChartComponent.recognition),
       ChartSeries(measurement: 1, component: ChartComponent.execution),

@@ -9,7 +9,7 @@ import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/presentation/sessions_view.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_panel.dart';
-import 'package:crubik/features/practice/presentation/widgets/solve_analysis_panel.dart';
+import '../widgets/session_settings.dart';
 import 'package:flutter/material.dart';
 
 import 'chart_editor.dart';
@@ -35,10 +35,16 @@ class AnalyzeView extends StatefulWidget {
   State<AnalyzeView> createState() => _AnalyzeViewState();
 }
 
-class _AnalyzeViewState extends State<AnalyzeView> {
+class _AnalyzeViewState extends State<AnalyzeView>
+    with TickerProviderStateMixin {
+  late final _sections = TabController(
+    length: 2,
+    vsync: this,
+    initialIndex: widget.startsInHistory ? 1 : 0,
+  );
+  late final _historyTabs = TabController(length: 4, vsync: this);
   late final _settingsLoad = widget.settings.load();
   DashboardPreferences get _preferences => widget.settings.preferences;
-  bool _editingShared = false;
   final _dashboardScroll = ScrollController();
   ChartData? _data;
   String? _dataSession;
@@ -46,13 +52,12 @@ class _AnalyzeViewState extends State<AnalyzeView> {
   SolveMethodConfig? _dataMethod;
   ChartDefinition? _editor;
   int? _editIndex;
-  ChartResult? _focusedResult;
-  late bool _history = widget.startsInHistory;
+  GlobalKey<SessionsViewState> _sessions = GlobalKey();
+  bool get _history => _sections.index == 1;
   late bool _visitedCharts = !_history;
   late bool _visitedHistory = _history;
   String get _session => widget.practice.selectedSession.id;
-  DashboardProfile get _profile =>
-      _preferences.profile(_session, editShared: _editingShared);
+  DashboardProfile get _profile => _preferences.profile(_session);
   bool get _hasOverride => _preferences.overrides.containsKey(_session);
   List<ChartDefinition> get _charts => _profile.charts;
   ChartRange get _range => _profile.range;
@@ -86,6 +91,8 @@ class _AnalyzeViewState extends State<AnalyzeView> {
   void dispose() {
     _data?.dispose();
     _dashboardScroll.dispose();
+    _sections.dispose();
+    _historyTabs.dispose();
     super.dispose();
   }
 
@@ -108,8 +115,8 @@ class _AnalyzeViewState extends State<AnalyzeView> {
         _dataRevision != widget.practice.historyRevision ||
         _dataMethod?.matches(method) != true) {
       if (_dataSession != _session) {
-        _editingShared = false;
-        _focusedResult = null;
+        _historyTabs.index = 0;
+        _sessions = GlobalKey();
         if (_dataSession != null) {
           _editor = null;
           _editIndex = null;
@@ -161,16 +168,42 @@ class _AnalyzeViewState extends State<AnalyzeView> {
                   )
                 : Column(
                     children: [
-                      AnalyzeHeader(
-                        practice: widget.practice,
-                        exportLabel: widget.mobile
-                            ? 'EXPORT SESSION'
-                            : 'COPY SESSION JSON',
-                        showSessionControl: !widget.mobile,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 40),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: _inlinePeriod ? 48 : 40,
+                                child: _navigation(),
+                              ),
+                            ),
+                            if (_inlinePeriod) ...[
+                              const SizedBox(width: 12),
+                              SizedBox(
+                                width: 280,
+                                height: 48,
+                                child: _history
+                                    ? HistoryTabs(
+                                        controller: _historyTabs,
+                                        onTap: (index) => _sessions.currentState
+                                            ?.selectTab(index),
+                                      )
+                                    : _periodButton(data),
+                              ),
+                            ],
+                            if (!widget.mobile) ...[
+                              const SizedBox(width: 12),
+                              PracticeSessionButton(
+                                practice: widget.practice,
+                                compact: true,
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 5),
-                      _navigation(),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 4),
                       Expanded(
                         child: IndexedStack(
                           index: _history ? 1 : 0,
@@ -180,7 +213,14 @@ class _AnalyzeViewState extends State<AnalyzeView> {
                             else
                               const SizedBox.shrink(),
                             if (_visitedHistory)
-                              _historyContent(data)
+                              SessionsView(
+                                key: _sessions,
+                                practice: widget.practice,
+                                mobile: widget.mobile,
+                                showHeader: false,
+                                tabs: _historyTabs,
+                                showTabs: !_inlinePeriod,
+                              )
                             else
                               const SizedBox.shrink(),
                           ],
@@ -194,121 +234,80 @@ class _AnalyzeViewState extends State<AnalyzeView> {
     );
   }
 
-  Widget _navigation() => Row(
-    children: [
-      for (final (label, history, icon) in [
-        ('CHARTS', false, Icons.bar_chart_rounded),
-        ('HISTORY', true, Icons.history),
+  Widget _navigation() => AnalyzeTabs(
+    controller: _sections,
+    onTap: (index) => setState(() {
+      if (index == 1) {
+        _visitedHistory = true;
+      } else {
+        _visitedCharts = true;
+      }
+    }),
+    tabs: [
+      for (final (label, icon) in [
+        ('CHARTS', Icons.bar_chart_rounded),
+        ('HISTORY', Icons.history),
       ])
-        Expanded(
-          child: InkWell(
-            key: Key('charts-section-$label'),
-            onTap: () => setState(() {
-              _history = history;
-              if (history) {
-                _visitedHistory = true;
-              } else {
-                _visitedCharts = true;
-              }
-            }),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: _history == history
-                        ? CrubikColors.primaryAccent
-                        : CrubikColors.border,
-                    width: _history == history ? 3 : 1,
-                  ),
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 17,
-                    color: _history == history
-                        ? CrubikColors.primaryAccent
-                        : CrubikColors.muted,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          color: _history == history
-                              ? CrubikColors.primaryAccent
-                              : CrubikColors.muted,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+        Tab(
+          key: Key('charts-section-$label'),
+          height: 36,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 17),
+                const SizedBox(width: 6),
+                Text(label),
+              ],
             ),
           ),
         ),
     ],
   );
 
+  bool get _inlinePeriod =>
+      MediaQuery.sizeOf(context).width >= 660 &&
+      MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+  Widget _periodButton(ChartData data) => OutlinedButton.icon(
+    key: const Key('dashboard-period'),
+    onPressed: () async {
+      final next = await pickChartRange(
+        context,
+        _range,
+        allowDashboard: false,
+        data: data,
+      );
+      if (mounted && next != null) _save(() => _profile.range = next);
+    },
+    icon: const Icon(Icons.date_range_outlined, size: 18),
+    label: Row(
+      children: [
+        Expanded(
+          child: Text(
+            _range.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.left,
+          ),
+        ),
+        const Icon(Icons.expand_more, size: 18),
+      ],
+    ),
+  );
   Widget _dashboard(ChartData data) => Column(
     children: [
-      if (_editingShared || _hasOverride)
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                _editingShared
-                    ? 'EDITING SHARED DASHBOARD'
-                    : 'SESSION DASHBOARD · ${widget.practice.selectedSession.name}',
-                style: const TextStyle(
-                  color: CrubikColors.muted,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (_editingShared)
-              TextButton(
-                onPressed: () => setState(() => _editingShared = false),
-                child: const Text('DONE'),
-              ),
-          ],
-        ),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const Key('dashboard-period'),
-              onPressed: () async {
-                final next = await pickChartRange(
-                  context,
-                  _range,
-                  allowDashboard: false,
-                  data: data,
-                );
-                if (mounted && next != null) _save(() => _profile.range = next);
-              },
-              icon: const Icon(Icons.date_range_outlined, size: 18),
-              label: Row(
-                children: [
-                  Expanded(
-                    child: Text(_range.label, textAlign: TextAlign.left),
-                  ),
-                  const Icon(Icons.expand_more, size: 18),
-                ],
-              ),
-            ),
+      if (_hasOverride)
+        Text(
+          'SESSION DASHBOARD · ${widget.practice.selectedSession.name}',
+          style: const TextStyle(
+            color: CrubikColors.muted,
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
           ),
-        ],
-      ),
-      const SizedBox(height: 6),
+        ),
+      if (!_inlinePeriod) _periodButton(data),
+      if (!_inlinePeriod) const SizedBox(height: 4),
       Expanded(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -316,6 +315,10 @@ class _AnalyzeViewState extends State<AnalyzeView> {
                 !_profile.singleColumn && constraints.maxWidth >= 700 ? 2 : 1;
             final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
             final rowCount = (_charts.length / columns).ceil();
+            // Reserve room for the title, a legend row, the caption and card insets.
+            final plotHeight = columns == 2
+                ? 270.0
+                : (constraints.maxHeight / 2 - 110).clamp(174.0, 250.0);
             return ListView.builder(
               key: const PageStorageKey('charts-dashboard-scroll'),
               controller: _dashboardScroll,
@@ -334,33 +337,40 @@ class _AnalyzeViewState extends State<AnalyzeView> {
                 }
                 if (row < rowCount) {
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Wrap(
-                      spacing: 12,
-                      children: [
-                        for (
-                          var index = row * columns;
-                          index < (row + 1) * columns && index < _charts.length;
-                          index++
-                        )
-                          SizedBox(
-                            width: width,
-                            child: ChartPanel(
-                              key: ObjectKey(_charts[index]),
-                              chart: _charts[index],
-                              data: data,
-                              range: _range,
-                              height: columns == 2 ? 270 : 250,
-                              onChanged: () => _save(() {}),
-                              onEdit: () => setState(() {
-                                _editIndex = index;
-                                _editor = _charts[index];
-                              }),
-                              onRemove: () => _confirmRemove(_charts[index]),
-                              onOpenResult: _openResult,
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (
+                            var index = row * columns;
+                            index < (row + 1) * columns &&
+                                index < _charts.length;
+                            index++
+                          ) ...[
+                            if (index > row * columns)
+                              const SizedBox(width: 12),
+                            SizedBox(
+                              width: width,
+                              child: ChartPanel(
+                                key: ObjectKey(_charts[index]),
+                                chart: _charts[index],
+                                data: data,
+                                range: _range,
+                                height: plotHeight,
+                                alignPlot: true,
+                                onChanged: () => _save(() {}),
+                                onEdit: () => setState(() {
+                                  _editIndex = index;
+                                  _editor = _charts[index];
+                                }),
+                                onRemove: () => _confirmRemove(_charts[index]),
+                                onOpenResult: _openResult,
+                              ),
                             ),
-                          ),
-                      ],
+                          ],
+                        ],
+                      ),
                     ),
                   );
                 }
@@ -405,69 +415,20 @@ class _AnalyzeViewState extends State<AnalyzeView> {
     ],
   );
 
-  void _openResult(ChartResult result) => setState(() {
-    _focusedResult = result;
-    _history = true;
-    _visitedHistory = true;
-  });
-
-  Widget _historyContent(ChartData data) {
-    final result = _focusedResult;
-    if (result == null) {
-      return SessionsView(
-        practice: widget.practice,
-        mobile: widget.mobile,
-        showHeader: false,
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            IconButton(
-              tooltip: 'All history',
-              icon: const Icon(Icons.arrow_back),
-              onPressed: () => setState(() => _focusedResult = null),
-            ),
-            Expanded(
-              child: Text(
-                '${result.label} · ${shortDate(result.date)}',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            Text(
-              result.resultLabel,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ],
-        ),
-        Expanded(
-          child: PracticePanel(
-            padding: const EdgeInsets.all(12),
-            child: result.average == null
-                ? SolveAnalysisPanel(
-                    key: ValueKey(result.anchor.id),
-                    practice: widget.practice,
-                    solve: result.anchor,
-                    historical: true,
-                    embedded: true,
-                  )
-                : AverageAnalysisPanel(
-                    key: ValueKey(result.average!.id),
-                    practice: widget.practice,
-                    average: result.average!,
-                    onOpenSolve: (id) {
-                      final match = data.results[ChartSource.single]!
-                          .where((item) => item.anchor.id == id)
-                          .firstOrNull;
-                      if (match != null) _openResult(match);
-                    },
-                  ),
-          ),
-        ),
-      ],
-    );
+  void _openResult(ChartResult result) {
+    final sessions = _sessions;
+    setState(() {
+      _sections.animateTo(1);
+      _visitedHistory = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _history) {
+        sessions.currentState?.openResult(
+          result.average?.id ?? result.anchor.id,
+          kind: result.average?.kind,
+        );
+      }
+    });
   }
 
   Future<void> _confirmRemove(ChartDefinition chart) async {
@@ -494,6 +455,20 @@ class _AnalyzeViewState extends State<AnalyzeView> {
     if (remove == true && mounted) _save(() => _charts.remove(chart));
   }
 
+  Future<void> _resetDashboard(
+    BuildContext context,
+    StateSetter update,
+    String title,
+    String message,
+    ValueChanged<String> reset,
+  ) async {
+    final session = _session;
+    if (!await _confirmSettingsReset(context, title, message)) return;
+    if (!mounted || !context.mounted || session != _session) return;
+    _save(() => reset(session));
+    update(() {});
+  }
+
   Future<void> _editLayout() async {
     await showDialog<void>(
       context: context,
@@ -511,80 +486,72 @@ class _AnalyzeViewState extends State<AnalyzeView> {
                   const PracticeSectionLabel('DASHBOARD SCOPE'),
                   const SizedBox(height: 8),
                   Text(
-                    _editingShared || !_hasOverride
-                        ? 'Editing the shared dashboard'
+                    !_hasOverride
+                        ? 'Editing the profile dashboard'
                         : 'Editing ${widget.practice.selectedSession.name} only',
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'The shared profile is used by every session without an override. Each override has its own period, chart order and choices.',
+                    'The profile dashboard is used by every session without an override. Each override has its own period, chart order and choices.',
                     style: TextStyle(color: CrubikColors.muted, fontSize: 12),
                   ),
                   if (!_hasOverride)
                     OutlinedButton(
                       onPressed: () {
-                        _save(() {
-                          _preferences.customize(_session);
-                          _editingShared = false;
-                        });
+                        _save(() => _preferences.customize(_session));
                         update(() {});
                       },
                       child: const Text(
                         'CUSTOMIZE FOR THIS SESSION',
                         textAlign: TextAlign.center,
                       ),
-                    ),
-                  if (_hasOverride && !_editingShared)
+                    )
+                  else ...[
                     OutlinedButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        setState(() => _editingShared = true);
-                      },
-                      child: const Text('EDIT SHARED DASHBOARD'),
-                    ),
-                  if (_hasOverride && _editingShared)
-                    OutlinedButton(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        setState(() => _editingShared = false);
-                      },
-                      child: const Text('RETURN TO SESSION DASHBOARD'),
-                    ),
-                  if (_hasOverride)
-                    TextButton(
-                      onPressed: () async {
-                        if (!await _confirmSettingsReset(
-                          context,
-                          'Use shared dashboard?',
-                          'Discard only the dashboard override for this session? Its solves and the shared dashboard remain unchanged.',
-                        )) {
-                          return;
-                        }
-                        if (mounted && context.mounted) {
-                          _save(() {
-                            _preferences.useShared(_session);
-                            _editingShared = false;
-                          });
-                          update(() {});
-                        }
-                      },
-                      child: const Text('USE SHARED DASHBOARD'),
-                    ),
-                  TextButton(
-                    onPressed: () async {
-                      if (!await _confirmSettingsReset(
+                      onPressed: () => _resetDashboard(
                         context,
-                        'Reset shared dashboard?',
-                        'Restore the default charts, period, layout and quick settings. Session overrides and solve history are unchanged.',
-                      )) {
-                        return;
-                      }
-                      if (mounted && context.mounted) {
-                        _save(_preferences.resetShared);
-                        update(() {});
-                      }
-                    },
-                    child: const Text('RESET SHARED TO DEFAULTS'),
+                        update,
+                        'Remove session dashboard?',
+                        'This session will follow the profile dashboard, including future changes. Solve history is not affected.',
+                        _preferences.useShared,
+                      ),
+                      child: const Text(
+                        'REMOVE SESSION DASHBOARD',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    OutlinedButton(
+                      onPressed: _preferences.differsFromShared(_session)
+                          ? () => _resetDashboard(
+                              context,
+                              update,
+                              'Reset to profile dashboard?',
+                              'Copy the current profile dashboard into this session. Future changes to the profile dashboard will not affect this session.',
+                              _preferences.resetToShared,
+                            )
+                          : null,
+                      child: const Text(
+                        'RESET TO PROFILE DASHBOARD',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
+                  OutlinedButton(
+                    onPressed: _preferences.differsFromDefaults(_session)
+                        ? () => _resetDashboard(
+                            context,
+                            update,
+                            'Reset to defaults?',
+                            _hasOverride
+                                ? 'Restore the default charts, layout and period for this session only. The session dashboard stays independent.'
+                                : 'Restore the default charts, layout and period for every session using the profile dashboard. Custom session dashboards are unchanged.',
+                            _preferences.resetToDefaults,
+                          )
+                        : null,
+                    child: const Text(
+                      'RESET TO DEFAULTS',
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                   const Divider(),
                   SwitchListTile(

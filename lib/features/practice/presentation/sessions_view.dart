@@ -1,17 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../application/practice_controller.dart';
 import '../domain/solve_analysis.dart';
 import '../domain/solve_average.dart';
 import '../domain/solve_record.dart';
-import 'solve_export_file_stub.dart'
-    if (dart.library.io) 'solve_export_file_io.dart'
-    as export_file;
 import 'widgets/history_position.dart';
 import 'widgets/practice_formatters.dart';
 import 'widgets/practice_panel.dart';
@@ -19,11 +14,52 @@ import 'widgets/session_settings.dart';
 import 'widgets/solve_analysis_panel.dart';
 import 'widgets/solve_evidence_icon.dart';
 
+class AnalyzeTabs extends StatelessWidget {
+  const AnalyzeTabs({
+    required this.controller,
+    required this.onTap,
+    required this.tabs,
+    super.key,
+  });
+  final TabController controller;
+  final ValueChanged<int> onTap;
+  final List<Widget> tabs;
+
+  @override
+  Widget build(BuildContext context) => TabBar(
+    controller: controller,
+    labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+    labelStyle: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 13),
+    onTap: onTap,
+    tabs: tabs,
+  );
+}
+
+class HistoryTabs extends StatelessWidget {
+  const HistoryTabs({required this.controller, required this.onTap, super.key});
+  final TabController controller;
+  final ValueChanged<int> onTap;
+  @override
+  Widget build(BuildContext context) => AnalyzeTabs(
+    key: const Key('analyze-history-tabs'),
+    controller: controller,
+    onTap: onTap,
+    tabs: const [
+      Tab(text: 'SINGLE'),
+      Tab(text: 'AO5'),
+      Tab(text: 'AO12'),
+      Tab(text: 'AO100'),
+    ],
+  );
+}
+
 class SessionsView extends StatefulWidget {
   const SessionsView({
     required this.practice,
     this.mobile = false,
     this.showHeader = true,
+    this.tabs,
+    this.showTabs = true,
     super.key,
   });
 
@@ -31,11 +67,16 @@ class SessionsView extends StatefulWidget {
   final bool mobile;
   final bool showHeader;
 
+  final bool showTabs;
+
+  /// Keeps the active history window when the tabs move between layouts.
+  final TabController? tabs;
+
   @override
-  State<SessionsView> createState() => _SessionsViewState();
+  State<SessionsView> createState() => SessionsViewState();
 }
 
-class _SessionsViewState extends State<SessionsView>
+class SessionsViewState extends State<SessionsView>
     with SingleTickerProviderStateMixin {
   String? _selectedSolveId;
   final Map<SolveAverageKind, String> _selectedAverageIds = {};
@@ -44,54 +85,96 @@ class _SessionsViewState extends State<SessionsView>
   final GlobalKey _firstSolveKey = GlobalKey();
   final GlobalKey _focusedSolveKey = GlobalKey();
   final ScrollController _solvesScrollController = ScrollController();
-  late final TabController _historyTabs;
+  TabController? _localTabs;
+  TabController get _historyTabs =>
+      widget.tabs ?? (_localTabs ??= TabController(length: 4, vsync: this));
 
   PracticeController get practice => widget.practice;
 
-  @override
-  void initState() {
-    super.initState();
-    _historyTabs = TabController(length: 4, vsync: this);
-  }
+  void selectTab(int index) => setState(() {
+    _selectedKind = index == 0 ? null : SolveAverageKind.values[index - 1];
+    _selectedSolveId = null;
+    _focusedSolveId = null;
+  });
 
   @override
   void dispose() {
-    _historyTabs.dispose();
+    _localTabs?.dispose();
     _solvesScrollController.dispose();
+    for (final controller in _averageControllers.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
-  void _openSolveFromAverage(String solveId) {
+  final _averageControllers = {
+    for (final kind in SolveAverageKind.values) kind: ScrollController(),
+  };
+  final _firstAverageKeys = {
+    for (final kind in SolveAverageKind.values) kind: GlobalKey(),
+  };
+  final _focusedAverageKeys = {
+    for (final kind in SolveAverageKind.values) kind: GlobalKey(),
+  };
+  String? _focusedAverageId;
+
+  void openResult(String id, {SolveAverageKind? kind}) {
+    if (kind != null) {
+      final index = practice
+          .averagesFor(kind)
+          .indexWhere((item) => item.id == id);
+      if (index < 0) return;
+      _historyTabs.index = kind.index + 1;
+      setState(() {
+        _selectedKind = kind;
+        _selectedAverageIds[kind] = id;
+        _focusedAverageId = id;
+      });
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _focusResult(index, kind: kind),
+      );
+      return;
+    }
+    final solveId = id;
     final index = practice.solves.indexWhere((solve) => solve.id == solveId);
     if (index < 0) return;
-    _historyTabs.animateTo(0);
+    _historyTabs.index = 0;
     setState(() {
       _selectedKind = null;
       _selectedSolveId = solveId;
       _focusedSolveId = solveId;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focusSolve(index));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusResult(index));
   }
 
-  void _focusSolve(int index, {bool canResetScroll = true}) {
-    if (!mounted || !_solvesScrollController.hasClients) return;
-    final firstRow = _firstSolveKey.currentContext?.findRenderObject();
+  void _focusResult(
+    int index, {
+    SolveAverageKind? kind,
+    bool canResetScroll = true,
+  }) {
+    if (_selectedKind != kind) return;
+    final controller = kind == null
+        ? _solvesScrollController
+        : _averageControllers[kind]!;
+    final first = kind == null ? _firstSolveKey : _firstAverageKeys[kind]!;
+    final focused = kind == null
+        ? _focusedSolveKey
+        : _focusedAverageKeys[kind]!;
+    if (!mounted || !controller.hasClients) return;
+    final firstRow = first.currentContext?.findRenderObject();
     if (index > 0 && firstRow == null && canResetScroll) {
-      _solvesScrollController.jumpTo(0);
+      controller.jumpTo(0);
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _focusSolve(index, canResetScroll: false),
+        (_) => _focusResult(index, kind: kind, canResetScroll: false),
       );
       return;
     }
     final rowHeight = firstRow is RenderBox ? firstRow.size.height + 1 : 71.0;
-    _solvesScrollController.jumpTo(
-      (index * rowHeight).clamp(
-        0.0,
-        _solvesScrollController.position.maxScrollExtent,
-      ),
+    controller.jumpTo(
+      (index * rowHeight).clamp(0.0, controller.position.maxScrollExtent),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = _focusedSolveKey.currentContext;
+      final target = focused.currentContext;
       if (mounted && target != null) {
         Scrollable.ensureVisible(
           target,
@@ -130,34 +213,21 @@ class _SessionsViewState extends State<SessionsView>
             child: Column(
               children: [
                 if (widget.showHeader)
-                  AnalyzeHeader(
-                    practice: practice,
-                    showSessionControl: !widget.mobile,
-                    exportLabel: widget.mobile
-                        ? 'EXPORT SESSION'
-                        : 'COPY SESSION JSON',
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      height: 48,
+                      child: PracticeSessionButton(
+                        practice: practice,
+                        compact: true,
+                      ),
+                    ),
                   ),
                 if (widget.showHeader)
                   SizedBox(height: widget.mobile ? 10 : 16),
-                TabBar(
-                  key: const Key('analyze-history-tabs'),
-                  controller: _historyTabs,
-                  isScrollable: false,
-                  onTap: (index) => setState(() {
-                    _selectedKind = index == 0
-                        ? null
-                        : SolveAverageKind.values[index - 1];
-                    _selectedSolveId = null;
-                    _focusedSolveId = null;
-                  }),
-                  tabs: const [
-                    Tab(text: 'SINGLE'),
-                    Tab(text: 'AO5'),
-                    Tab(text: 'AO12'),
-                    Tab(text: 'AO100'),
-                  ],
-                ),
-                const SizedBox(height: 8),
+                if (widget.showTabs)
+                  HistoryTabs(controller: _historyTabs, onTap: selectTab),
+                if (widget.showTabs) const SizedBox(height: 8),
                 Expanded(
                   child: IndexedStack(
                     index: _selectedKind == null ? 0 : _selectedKind!.index + 1,
@@ -187,7 +257,11 @@ class _SessionsViewState extends State<SessionsView>
                               _selectedAverageIds[kind] = id;
                             }
                           }),
-                          onOpenSolve: _openSolveFromAverage,
+                          onOpenSolve: openResult,
+                          controller: _averageControllers[kind]!,
+                          firstKey: _firstAverageKeys[kind],
+                          focusKey: _focusedAverageKeys[kind],
+                          focusId: _focusedAverageId,
                         ),
                     ],
                   ),
@@ -208,10 +282,18 @@ class _RecentAverages extends StatelessWidget {
     required this.selectedAverageId,
     required this.onSelected,
     required this.onOpenSolve,
+    required this.controller,
+    this.firstKey,
+    this.focusKey,
+    this.focusId,
   });
 
   final PracticeController practice;
   final SolveAverageKind kind;
+  final ScrollController controller;
+  final GlobalKey? firstKey;
+  final GlobalKey? focusKey;
+  final String? focusId;
   final String? selectedAverageId;
   final ValueChanged<String?> onSelected;
   final ValueChanged<String> onOpenSolve;
@@ -249,6 +331,7 @@ class _RecentAverages extends StatelessWidget {
                     ),
                   )
                 : ListView.separated(
+                    controller: controller,
                     key: Key('average-history-${kind.name}'),
                     itemCount: averages.length,
                     separatorBuilder: (_, _) => const Divider(height: 1),
@@ -256,6 +339,11 @@ class _RecentAverages extends StatelessWidget {
                       final average = averages[index];
                       final expanded = selectedAverageId == average.id;
                       return Column(
+                        key: average.id == focusId
+                            ? focusKey
+                            : index == 0
+                            ? firstKey
+                            : null,
                         children: [
                           InkWell(
                             key: Key('average-row-${average.id}'),
@@ -315,146 +403,6 @@ class _RecentAverages extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class AnalyzeHeader extends StatelessWidget {
-  const AnalyzeHeader({
-    required this.practice,
-    required this.exportLabel,
-    required this.showSessionControl,
-    super.key,
-  });
-
-  final PracticeController practice;
-  final String exportLabel;
-  final bool showSessionControl;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              'ANALYZE',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        _SolveExportButton(
-          key: const Key('export-solves-button'),
-          practice: practice,
-          label: exportLabel,
-          iconOnly:
-              !showSessionControl &&
-              (constraints.maxWidth < 335 ||
-                  MediaQuery.textScalerOf(context).scale(1) >=
-                      CrubikLayout.largeTextScale),
-        ),
-        if (showSessionControl) ...[
-          const SizedBox(width: 12),
-          PracticeSessionButton(practice: practice),
-        ],
-      ],
-    ),
-  );
-}
-
-class _SolveExportButton extends StatefulWidget {
-  const _SolveExportButton({
-    required this.practice,
-    required this.label,
-    required this.iconOnly,
-    super.key,
-  });
-
-  final PracticeController practice;
-  final String label;
-  final bool iconOnly;
-
-  @override
-  State<_SolveExportButton> createState() => _SolveExportButtonState();
-}
-
-class _SolveExportButtonState extends State<_SolveExportButton> {
-  bool _isExporting = false;
-
-  Future<void> _copyExport() async {
-    if (_isExporting || !widget.practice.hasSolves) return;
-    setState(() => _isExporting = true);
-    try {
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        final saved = await export_file.saveSolveExportFile(widget.practice);
-        if (!mounted || !saved) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Session history saved as Crubik JSON')),
-        );
-        return;
-      }
-
-      final export = await widget.practice.exportJson();
-      await Clipboard.setData(ClipboardData(text: export));
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Session history copied as Crubik JSON')),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      final reason = switch (error) {
-        PlatformException(code: 'export_interrupted') =>
-          'Export was interrupted. Please try again.',
-        PlatformException(code: 'export_picker_failed') =>
-          'Could not open the Android file picker.',
-        PlatformException(code: 'export_destination_failed') =>
-          'Could not write to that location. Try saving to Downloads.',
-        PlatformException(code: 'export_prepare_failed') =>
-          'Could not prepare the export file. Check available storage.',
-        _ => 'Could not export the session.',
-      };
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$reason Your local history was not changed.')),
-      );
-    } finally {
-      if (mounted) setState(() => _isExporting = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final actionable = widget.practice.hasSolves && !_isExporting
-        ? _copyExport
-        : null;
-    final icon = _isExporting
-        ? const SizedBox.square(
-            dimension: 18,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        : Icon(
-            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-                ? Icons.file_download_outlined
-                : Icons.copy_all_outlined,
-            size: 18,
-          );
-    return Semantics(
-      liveRegion: _isExporting,
-      label: _isExporting ? 'Exporting solve history' : null,
-      child: widget.iconOnly
-          ? IconButton.outlined(
-              onPressed: actionable,
-              tooltip: widget.label,
-              icon: icon,
-            )
-          : OutlinedButton.icon(
-              onPressed: actionable,
-              icon: icon,
-              label: Text(_isExporting ? 'Exporting…' : widget.label),
-            ),
     );
   }
 }

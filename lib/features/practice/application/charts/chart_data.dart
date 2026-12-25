@@ -38,15 +38,17 @@ class ChartResult {
   List<SolveRecord> get retained => _window?.includedSolves ?? [anchor];
 
   late final DateTime date = anchor.createdAt.toLocal();
+  // A valid trimmed average may end on a DNF, so use the window's outcome.
+  bool get isDnf => average == null
+      ? anchor.outcome.isFailure
+      : average!.status == SolveAverageStatus.dnf;
+
   double? get time => average == null
       ? (anchor.hasVerifiedTime ? _seconds(anchor.elapsed) : null)
       : _seconds(average!.elapsed);
   String get label => '${source.label} #${sourcePosition ?? position}';
   String get resultLabel =>
-      time?.toStringAsFixed(2) ??
-      ((average?.status == SolveAverageStatus.dnf || anchor.outcome.isFailure)
-          ? 'DNF'
-          : 'Result unavailable');
+      time?.toStringAsFixed(2) ?? (isDnf ? 'DNF' : 'Result unavailable');
 }
 
 class PlotSeries {
@@ -65,6 +67,7 @@ class PlotData {
     required this.unit,
     required this.grouping,
     this.bucketRanges = const [],
+    this.weekRanges = const [],
   });
 
   final List<String> labels;
@@ -72,6 +75,7 @@ class PlotData {
   final String unit;
   final String grouping;
   final List<String> bucketRanges;
+  final List<String> weekRanges;
 
   bool get isEmpty =>
       series.every((item) => item.values.every((value) => value == null));
@@ -395,6 +399,20 @@ class ChartData {
     if (filters.isEmpty) return true;
     bool matches(ChartFilter filter) {
       bool compare(ChartResult value) {
+        if (filter.field == 'Verified time' || filter.field == 'Telemetry') {
+          final present = filter.field == 'Verified time'
+              ? value.average == null
+                    ? value.anchor.isAverageEligible
+                    : value.average!.status != SolveAverageStatus.unavailable
+              : value.retained.any(
+                  (solve) => solve.canContributeStepData(
+                    _practice.analysisForCached(solve.id),
+                  ),
+                );
+          return filter.operator == '≠'
+              ? present != (filter.value == 'true')
+              : present == (filter.value == 'true');
+        }
         if (filter.field == 'Outcome') {
           final outcome = value.average == null
               ? value.anchor.outcome.name
@@ -512,7 +530,10 @@ class ChartData {
             .where(
               (point) =>
                   point.value != null ||
-                  (part.series.source != ChartSource.single &&
+                  // Preserve the DNF label for by-solve details, not a numeric zero.
+                  ((part.series.source != ChartSource.single ||
+                          (chart.grouping == ChartGrouping.attempt &&
+                              point.result.isDnf)) &&
                       chart.grouping != ChartGrouping.buckets &&
                       chart.kind != ChartKind.stacked &&
                       chart.kind != ChartKind.pie &&
@@ -598,6 +619,12 @@ class ChartData {
         ),
     ];
     return PlotData(
+      weekRanges: grouping == ChartGrouping.week
+          ? [
+              for (final key in orderedKeys)
+                _weekTitle(DateTime.parse(key), range),
+            ]
+          : const [],
       labels: [
         for (final label in orderedKeys)
           grouping == ChartGrouping.attempt
@@ -877,6 +904,14 @@ DateTime _calendar(DateTime value, ChartGrouping grouping) {
     ChartGrouping.month => DateTime(date.year, date.month),
     _ => date,
   };
+}
+
+String _weekTitle(DateTime monday, ResolvedChartRange range) {
+  final next = _nextCalendar(monday, ChartGrouping.week);
+  final first = monday.isBefore(range.start) ? range.start : monday;
+  final end = next.isAfter(range.end) ? range.end : next;
+  final last = end.subtract(const Duration(microseconds: 1));
+  return '${shortDate(first)}.${first.year} – ${shortDate(last)}.${last.year}';
 }
 
 DateTime _nextCalendar(DateTime date, ChartGrouping grouping) =>

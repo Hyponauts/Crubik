@@ -1,3 +1,8 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import '../solve_export_file_stub.dart'
+    if (dart.library.io) '../solve_export_file_io.dart'
+    as export_file;
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
@@ -175,6 +180,11 @@ class _PracticeSessionDialogState extends State<_PracticeSessionDialog> {
                   ],
                 ),
                 const SizedBox(height: 16),
+                _SolveExportButton(
+                  key: const Key('export-solves-button'),
+                  practice: practice,
+                ),
+                const SizedBox(height: 12),
                 const _FieldLabel('NAME'),
                 const SizedBox(height: 7),
                 TextField(
@@ -396,6 +406,92 @@ class _CustomStagesEditor extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SolveExportButton extends StatefulWidget {
+  const _SolveExportButton({required this.practice, super.key});
+
+  final PracticeController practice;
+
+  @override
+  State<_SolveExportButton> createState() => _SolveExportButtonState();
+}
+
+class _SolveExportButtonState extends State<_SolveExportButton> {
+  bool _isExporting = false;
+
+  Future<void> _copyExport() async {
+    if (_isExporting || !widget.practice.hasSolves) return;
+    setState(() => _isExporting = true);
+    try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final saved = await export_file.saveSolveExportFile(widget.practice);
+        if (!mounted || !saved) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Session history saved as Crubik JSON')),
+        );
+        return;
+      }
+
+      final export = await widget.practice.exportJson();
+      await Clipboard.setData(ClipboardData(text: export));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Session history copied as Crubik JSON')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final reason = switch (error) {
+        PlatformException(code: 'export_interrupted') =>
+          'Export was interrupted. Please try again.',
+        PlatformException(code: 'export_picker_failed') =>
+          'Could not open the Android file picker.',
+        PlatformException(code: 'export_destination_failed') =>
+          'Could not write to that location. Try saving to Downloads.',
+        PlatformException(code: 'export_prepare_failed') =>
+          'Could not prepare the export file. Check available storage.',
+        _ => 'Could not export the session.',
+      };
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$reason Your local history was not changed.')),
+      );
+    } finally {
+      if (mounted) setState(() => _isExporting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actionable = widget.practice.hasSolves && !_isExporting
+        ? _copyExport
+        : null;
+    final icon = _isExporting
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                ? Icons.file_download_outlined
+                : Icons.copy_all_outlined,
+            size: 18,
+          );
+    return Semantics(
+      liveRegion: _isExporting,
+      label: _isExporting ? 'Exporting solve history' : null,
+      child: OutlinedButton.icon(
+        onPressed: actionable,
+        icon: icon,
+        label: Text(
+          _isExporting
+              ? 'Exporting…'
+              : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+              ? 'EXPORT SESSION'
+              : 'COPY SESSION JSON',
+        ),
+      ),
     );
   }
 }

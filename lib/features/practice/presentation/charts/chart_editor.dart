@@ -347,6 +347,7 @@ class _ChartEditorState extends State<ChartEditor> {
       ),
       const PracticeSectionLabel('MEASUREMENTS'),
       Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 5,
         runSpacing: 4,
         children: [
@@ -361,6 +362,7 @@ class _ChartEditorState extends State<ChartEditor> {
             ),
           ActionChip(
             avatar: const Icon(Icons.add, size: 16),
+            visualDensity: VisualDensity.compact,
             label: const Text('Add comparison'),
             onPressed: () => _change(() {
               final nextId =
@@ -526,6 +528,29 @@ class _ChartEditorState extends State<ChartEditor> {
           }),
         ),
       ),
+      const PracticeSectionLabel('QUICK FILTERS'),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final preset in QuickFilter.values)
+            FilterChip(
+              label: Text(preset.label),
+              selected: filters.any(preset.matches),
+              onSelected: (enabled) => _change(() {
+                if (enabled) {
+                  filters.add(preset.rule());
+                } else {
+                  filters.removeWhere(preset.matches);
+                }
+              }),
+            ),
+        ],
+      ),
+      const Text(
+        'Verified time follows the History stopwatch, including confirmed DNF. Telemetry requires usable step data. Shortcuts use the scope and match mode above.',
+        style: TextStyle(color: CrubikColors.muted, fontSize: 11),
+      ),
       if (filters.isEmpty)
         const Text(
           'No filters. All available results are included.',
@@ -551,7 +576,8 @@ class _ChartEditorState extends State<ChartEditor> {
 
   Widget _filterRule(int index, ChartFilter filter, VoidCallback remove) {
     final boolean =
-        filter.field.endsWith(' skipped') && filter.field != 'Steps skipped';
+        ['Telemetry', 'Verified time'].contains(filter.field) ||
+        (filter.field.endsWith(' skipped') && filter.field != 'Steps skipped');
     final categorical =
         ['Outcome', 'Recorded method'].contains(filter.field) || boolean;
     final operators = categorical
@@ -612,6 +638,8 @@ class _ChartEditorState extends State<ChartEditor> {
               'Regrips',
               'Steps skipped',
               'Outcome',
+              'Telemetry',
+              'Verified time',
               'Recorded method',
               ...widget.data.methodSteps.map((step) => '$step skipped'),
             ],
@@ -619,7 +647,12 @@ class _ChartEditorState extends State<ChartEditor> {
             onChanged: (value) => _change(() {
               filter.field = value;
               final isCategory =
-                  ['Outcome', 'Recorded method'].contains(value) ||
+                  [
+                    'Outcome',
+                    'Recorded method',
+                    'Telemetry',
+                    'Verified time',
+                  ].contains(value) ||
                   (value.endsWith(' skipped') && value != 'Steps skipped');
               filter.operator = isCategory ? '=' : '<';
               filter.value = value == 'Outcome'
