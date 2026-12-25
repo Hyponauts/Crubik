@@ -107,10 +107,28 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      void checkSpacing() {
+        final buttons = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(OutlinedButton),
+        );
+        final description = find.textContaining(
+          'The profile dashboard is used',
+        );
+        var bottom = tester.getBottomLeft(description).dy;
+        for (var index = 0; index < buttons.evaluate().length; index++) {
+          final rect = tester.getRect(buttons.at(index));
+          expect(rect.top - bottom, greaterThanOrEqualTo(index == 0 ? 16 : 10));
+          bottom = rect.bottom;
+        }
+      }
+
       expect(find.text('Editing the profile dashboard'), findsOneWidget);
+      checkSpacing();
       expect(find.textContaining('shared dashboard'), findsNothing);
       expect(enabled('RESET TO DEFAULTS'), isFalse);
       await tapAction('CUSTOMIZE FOR THIS SESSION');
+      checkSpacing();
       expect(find.text('EDIT SHARED DASHBOARD'), findsNothing);
       expect(enabled('REMOVE SESSION DASHBOARD'), isTrue);
       expect(enabled('RESET TO PROFILE DASHBOARD'), isFalse);

@@ -495,6 +495,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                     'The profile dashboard is used by every session without an override. Each override has its own period, chart order and choices.',
                     style: TextStyle(color: CrubikColors.muted, fontSize: 12),
                   ),
+                  const SizedBox(height: 16),
                   if (!_hasOverride)
                     OutlinedButton(
                       onPressed: () {
@@ -520,6 +521,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                         textAlign: TextAlign.center,
                       ),
                     ),
+                    const SizedBox(height: 10),
                     OutlinedButton(
                       onPressed: _preferences.differsFromShared(_session)
                           ? () => _resetDashboard(
@@ -536,6 +538,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                       ),
                     ),
                   ],
+                  const SizedBox(height: 10),
                   OutlinedButton(
                     onPressed: _preferences.differsFromDefaults(_session)
                         ? () => _resetDashboard(
@@ -553,7 +556,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                       textAlign: TextAlign.center,
                     ),
                   ),
-                  const Divider(),
+                  const Divider(height: 28),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Single column'),
