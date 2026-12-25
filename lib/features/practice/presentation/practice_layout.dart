@@ -546,7 +546,10 @@ class _DesktopPracticeHero extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Flexible(
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight / 2,
+                        ),
                         child: SingleChildScrollView(
                           child: PracticeAccessoryPanel(
                             practice: practice,

@@ -1099,6 +1099,46 @@ void main() {
     practice.abortAttempt();
   });
 
+  testWidgets(
+    'narrow desktop keeps ready controls at the bottom of the cube panel',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final practice = createTestPracticeController()..activateDemoInput();
+      final connection = CubeConnectionController(
+        gateway: _SilentCubeConnectionGateway(),
+      );
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      for (final size in [
+        const Size(900, 700),
+        const Size(900, 500),
+        const Size(932, 430),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          CrubikApp(
+            practiceController: practice,
+            connectionController: connection,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final bottom = tester
+            .getBottomLeft(find.byKey(const Key('cube-panel')))
+            .dy;
+        final controls = tester.getRect(
+          find.text('Spacebar also starts timing'),
+        );
+        expect(bottom - controls.bottom, closeTo(19, 1), reason: '$size');
+        expect(tester.takeException(), isNull);
+      }
+      await tester.tap(find.byKey(const Key('timer-toggle')));
+      await tester.pump();
+      expect(find.text('START SOLVE'), findsNothing);
+      practice.abortAttempt();
+    },
+  );
+
   testWidgets('desktop layout puts scramble and summary left of the cube', (
     tester,
   ) async {
