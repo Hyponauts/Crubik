@@ -25,9 +25,11 @@ The six charts appear in the following order. The first three work without step 
 
 TPS needs a verified time and reliable turn count. Step Time and Recognition & Execution need usable step analysis. Solves without the required evidence are not treated as zeros. If a session has no suitable telemetry, the first three charts still work; the affected telemetry charts have no data.
 
-Tap a point or bar to see its value, units and contributing count. An individual solve or official Ao result opens its entry in History. For an aggregated value, show the list of results contributing to it; for example, tap a daily mean of solve times to see the solves included in that mean. Returning to Charts preserves the current view.
+Tap a point, bar or slice to see its values, units and contributing results. Select a result to open its entry in History. Returning to Charts preserves the current view.
 
-**Explore** and **Edit layout** sit below the charts. On a phone the charts stack in one column. Edit layout changes their order; each chart can also be edited or removed. Sessions share the same charts and layout but display their own data. **Customize for this session** makes a separate copy of the dashboard settings, not the solves. **Use shared dashboard** discards that override. Every default chart must be reproducible in Explore.
+**Explore** and **Settings** sit below the charts. On a phone the charts stack in one column. Settings controls layout and chart order. Each chart can be edited or removed. Every default chart must be reproducible in Explore.
+
+Sessions use the **profile dashboard** by default and always display their own data. **Customize for this session** creates an independent copy. **Reset to profile dashboard** copies the current profile settings once. **Remove session dashboard** restores inheritance, including future profile changes. **Reset to defaults** restores the defaults for the dashboard being edited.
 
 ## Explore: customize charts
 
@@ -52,6 +54,8 @@ For example, to answer **“Is my F2L recognition improving on solves under 40 s
 
 #### 2. Filters
 
+**Exclude DNF**, **With telemetry** and **With verified time** are independent shortcuts for ordinary filter rules. Verified time follows the History stopwatch: a confirmed DNF is eligible but has no numeric solve time. Telemetry requires usable step data.
+
 | Field | Choices |
 | --- | --- |
 | Applies to | Whole chart or this series. The series can narrow the chart's selection. |
@@ -75,7 +79,7 @@ Add, edit or remove any number of rules. Missing values do not pass numeric comp
 
 | Field | Choices |
 | --- | --- |
-| Chart type | Line, columns, stacked columns, pie or histogram. A pie represents one breakdown over the period; a histogram requires Value buckets. |
+| Chart type | Line, columns, stacked columns, pie or histogram. Stacked columns and pies require non-overlapping parts of the same measurement that can be added together. A pie shows one breakdown over the period; a histogram requires Value buckets. |
 | Axis | Solve number, calendar period or value ranges, depending on grouping. Simultaneously visible series share compatible axes and units. |
 | Quick controls | Optional Compare series or Switch one setting. Configure the affected series, available choices and starting selection. |
 
@@ -111,7 +115,7 @@ For every stacked column, use one sample measured for all displayed parts and ca
 
 ### Practice Volume
 
-Count saved attempts, including DNF, unless the chart filters them out. Divide by the calendar days in the visible part of each week, not the number of days the solver practiced. For a full week, 42 attempts on three training days is 6 attempts per day; the chart also shows the weekly count in its details. For the current week, count through today. A partial boundary week uses only days inside the selected range. For an attempt-count range, use the dates spanned by the selection and indicate when the first day is partial. Do not show earlier days with no recorded session history as known inactivity.
+Count saved attempts, including DNF, unless the chart filters them out. Divide by the calendar days in the visible part of each week, not the number of days the solver practiced. For a full week, 42 attempts on three training days is 6 attempts per day; the chart also shows the weekly count in its details. For the current week, count through today. A partial boundary week uses only days inside the selected range. For an attempt-count range, count only the selected attempts and use the calendar days they span. Do not show earlier days with no recorded session history as known inactivity.
 
 ### Automatic calendar grouping
 
@@ -158,5 +162,5 @@ Before calling the design implemented, verify that:
 - The F2L comparison example works. Verify both kinds of Ao filter, including trimmed members, and that neither changes the original window or value. Cover an Ao crossing a range boundary, a measured skip versus missing telemetry, and summing the four F2L pairs within each solve before calculating the mean.
 - Adaptive buckets handle fast and slow solves, sparse or equal values (including an all-zero skipped-step count), extreme outliers, changing ranges and exact boundaries. Every numeric observation belongs to exactly one bucket, and both widths come from the eligible list.
 - Auto grouping chooses days for dense practice and weeks for sparse practice; an explicit choice remains fixed.
-- The shared dashboard applies to a new session unless it has an override. Short and long histories, a method change and a partial week are readable without inventing results.
+- New sessions use the profile dashboard by default. Short and long histories, a method change and a partial week are readable without inventing results.
 - The dashboard and editor work on a compact phone and in a desktop browser. Opening a contributor in History and returning does not discard the current chart view.
