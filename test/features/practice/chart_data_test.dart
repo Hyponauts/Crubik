@@ -10,6 +10,43 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/practice_controller_factory.dart';
 
 void main() {
+  test('Auto uses the median solve count across active days only', () async {
+    Future<String> group(List<int> counts) async {
+      final repository = MemorySolveHistoryRepository();
+      final start = DateTime(2026, 12, 7);
+      for (final (day, count) in counts.indexed) {
+        for (var i = 0; i < count; i++) {
+          await repository.add(
+            SolveRecord(
+              id: '$day-$i',
+              scramble: 'R',
+              elapsed: const Duration(seconds: 20),
+              moveCount: 30,
+              createdAt: start.add(Duration(days: day, minutes: i)),
+            ),
+          );
+        }
+      }
+      final practice = createTestPracticeController(repository: repository);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      final data = ChartData(practice, now: DateTime(2026, 12, 14));
+      addTearDown(data.dispose);
+      final chart = ChartDefinition(
+        title: 'Time',
+        series: [ChartSeries()],
+        grouping: ChartGrouping.auto,
+        statistic: ChartStatistic.mean,
+      );
+      return data.evaluate(chart, const ChartRange.lastYear()).grouping;
+    }
+
+    expect(await group([1, 2, 3, 4]), 'Auto (Week)');
+    expect(await group([1, 2, 4, 5]), 'Auto (Day)');
+    expect(await group([1, 2, 3, 4, 5]), 'Auto (Day)');
+    expect(await group([4, 5, 6]), 'Auto (Week)');
+  });
+
   test(
     'week details use inclusive dates across New Year and respect the selected period',
     () async {

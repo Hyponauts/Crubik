@@ -13,6 +13,9 @@ double? _mean(Iterable<double?> numbers) {
   return values.isEmpty ? null : values.reduce((a, b) => a + b) / values.length;
 }
 
+double _medianOfSorted(List<num> values) =>
+    (values[(values.length - 1) ~/ 2] + values[values.length ~/ 2]) / 2;
+
 double? _seconds(Duration? duration) =>
     duration == null ? null : duration.inMicroseconds / 1000000;
 
@@ -569,8 +572,9 @@ class ChartData {
       }
       final days = math.max(1, _calendarDays(range.start, range.end));
       final active = counts.values.toList()..sort();
-      final median = active.isEmpty ? 0 : active[active.length ~/ 2];
-      grouping = days <= 7 || (active.length * 2 >= days && median >= 3)
+      grouping =
+          days <= 7 ||
+              (active.length * 2 >= days && _medianOfSorted(active) >= 3)
           ? ChartGrouping.day
           : ChartGrouping.week;
     }
@@ -736,8 +740,7 @@ class ChartData {
       60,
       120,
     ];
-    final median =
-        (values[(values.length - 1) ~/ 2] + values[values.length ~/ 2]) / 2;
+    final median = _medianOfSorted(values);
     final low = values[(values.length * .05).ceil() - 1];
     final high = values[(values.length * .95).ceil() - 1];
     double fine =
