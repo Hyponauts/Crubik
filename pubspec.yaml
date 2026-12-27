@@ -45,6 +45,7 @@ dependencies:
   web: 1.1.1
 
 dev_dependencies:
+  widgetbook: 3.25.0
   flutter_test:
     sdk: flutter
 

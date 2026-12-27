@@ -39,6 +39,7 @@ Future<void> requestSolveAbort(
   );
   final choice = await showDialog<_AbortChoice>(
     context: context,
+    useRootNavigator: false,
     builder: (context) => ListenableBuilder(
       listenable: practice,
       builder: (context, _) {

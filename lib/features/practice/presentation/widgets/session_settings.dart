@@ -47,6 +47,7 @@ Future<void> showPracticeSessionDialog(
   required PracticeController practice,
 }) => showDialog<void>(
   context: context,
+  useRootNavigator: false,
   builder: (context) => _PracticeSessionDialog(practice: practice),
 );
 
@@ -246,6 +247,7 @@ class _PracticeSessionDialogState extends State<_PracticeSessionDialog> {
     var inputName = 'New session';
     final name = await showDialog<String>(
       context: context,
+      useRootNavigator: false,
       builder: (context) => AlertDialog(
         title: const Text('CREATE SESSION'),
         content: TextFormField(
@@ -283,6 +285,7 @@ class _PracticeSessionDialogState extends State<_PracticeSessionDialog> {
     final session = practice.selectedSession;
     final delete = await showDialog<bool>(
       context: context,
+      useRootNavigator: false,
       builder: (context) => AlertDialog(
         title: const Text('DELETE SESSION?'),
         content: Text('This removes “${session.name}” and all of its solves.'),

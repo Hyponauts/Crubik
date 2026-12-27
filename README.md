@@ -103,3 +103,26 @@ See [`.github/workflows/README.md`](.github/workflows/README.md) for complete CI
 - [Architecture overview](docs/architecture.md)
 
 Third-party protocol attribution is documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## UI preview with Widgetbook
+
+From the repository root, using the Flutter version pinned in `.fvmrc`:
+
+```sh
+flutter pub get
+dart run build_runner build
+flutter run -d chrome -t tool/widgetbook/main.dart
+```
+
+Choose a scenario on the left, then open **Addons → Viewport** on the right to switch between phone portrait, compact portrait, phone landscape (including a wide handset), and desktop web. The **Text scale** addon lets you check larger text. The preview runs the app's actual widgets with demo data and a simulated connection. It does not connect to hardware or read your local solve history.
+
+- **Practice:** input selection, demo, scramble progress, wrong-turn recovery, unsolved cube, inspection, timed solve, and solve review. In **Solve complete**, the app analyzes a timed CFOP replay showing Cross, all four F2L pairs, OLL, and PLL. Open **Steps**, **Solution**, **Stats**, **TPS**, or **Info** to inspect the same solve. On short screens, use **Expand chart** to open the chart. Open **Abort** from the timed solve to see the production confirmation.
+- **Analyze:** expand a Single, Ao5, Ao12 or Ao100 row to open its detail tabs. Scroll past the sample DNF and unavailable attempts for a verified Single with a full breakdown. The Ao tabs include the member list and navigation back to Single.
+- **Dialogs:** discover or inspect the simulated cube, or open session settings. Create temporary sessions, try Custom step ordering, and test reset or deletion confirmations without affecting app data.
+
+For a static build, run the commands below and open [localhost:8080](http://127.0.0.1:8080/) in a browser. Serve it over HTTP rather than opening `index.html` directly. This build is separate from the production web bundle.
+
+```sh
+flutter build web --target tool/widgetbook/main.dart --no-web-resources-cdn --output output/widgetbook
+python3 -m http.server 8080 --bind 127.0.0.1 --directory output/widgetbook
+```

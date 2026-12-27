@@ -18,6 +18,7 @@ Future<void> showPracticeConnectionDialog(
 }) {
   return showDialog<void>(
     context: context,
+    useRootNavigator: false,
     builder: (context) => _PracticeConnectionDialog(
       practice: practice,
       connection: connection,
@@ -101,6 +102,37 @@ class _PracticeConnectionDialog extends StatelessWidget {
       animation: Listenable.merge([practice, connection]),
       builder: (context, _) {
         final scanning = connection.status == CubeConnectionStatus.scanning;
+        final scrollDialog =
+            MediaQuery.textScalerOf(context).scale(1) > 1.2 ||
+            MediaQuery.sizeOf(context).height < 600 ||
+            MediaQuery.sizeOf(context).width < 360;
+        final content = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _ConnectionDialogHeader(connection: connection),
+            const SizedBox(height: 20),
+            if (practice.inputMode == PracticeInputMode.demo)
+              _DemoInputCard(onExitDemo: onExitDemo)
+            else if (connection.isConnected)
+              _ConnectedCubeCard(
+                connection: connection,
+                practice: practice,
+                onResetCubeState: onResetCubeState,
+              )
+            else
+              Flexible(
+                child: _DisconnectedCubeContent(
+                  scrollDialog: scrollDialog,
+                  connection: connection,
+                  scanning: scanning,
+                  onUseDemoCube: onUseDemoCube,
+                  onConnect: onConnect,
+                  onStopDiscovery: onStopDiscovery,
+                ),
+              ),
+          ],
+        );
         return Dialog(
           insetPadding: const EdgeInsets.all(18),
           backgroundColor: CrubikColors.surface,
@@ -115,32 +147,10 @@ class _PracticeConnectionDialog extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _ConnectionDialogHeader(connection: connection),
-                  const SizedBox(height: 20),
-                  if (practice.inputMode == PracticeInputMode.demo)
-                    _DemoInputCard(onExitDemo: onExitDemo)
-                  else if (connection.isConnected)
-                    _ConnectedCubeCard(
-                      connection: connection,
-                      practice: practice,
-                      onResetCubeState: onResetCubeState,
-                    )
-                  else
-                    Flexible(
-                      child: _DisconnectedCubeContent(
-                        connection: connection,
-                        scanning: scanning,
-                        onUseDemoCube: onUseDemoCube,
-                        onConnect: onConnect,
-                        onStopDiscovery: onStopDiscovery,
-                      ),
-                    ),
-                ],
-              ),
+              // Keep the reset card mounted across viewport changes, including while its confirmation is open.
+              child: scrollDialog || connection.isConnected
+                  ? SingleChildScrollView(child: content)
+                  : content,
             ),
           ),
         );
@@ -198,6 +208,7 @@ class _ConnectionDialogHeader extends StatelessWidget {
 
 class _DisconnectedCubeContent extends StatelessWidget {
   const _DisconnectedCubeContent({
+    required this.scrollDialog,
     required this.connection,
     required this.scanning,
     required this.onUseDemoCube,
@@ -206,6 +217,7 @@ class _DisconnectedCubeContent extends StatelessWidget {
   });
 
   final CubeConnectionController connection;
+  final bool scrollDialog;
   final bool scanning;
   final Future<void> Function() onUseDemoCube;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
@@ -235,6 +247,7 @@ class _DisconnectedCubeContent extends StatelessWidget {
           child: connection.discoveredDevices.isEmpty
               ? _EmptyDeviceSearch(scanning: scanning)
               : _DiscoveredDeviceList(
+                  scrollDialog: scrollDialog,
                   connection: connection,
                   onConnect: onConnect,
                 ),
@@ -266,25 +279,34 @@ class _DiscoveryControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final stack =
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(1) > 1.2;
+    final scan = FilledButton.icon(
+      onPressed: scanning ? onStopDiscovery : connection.startScan,
+      icon: Icon(scanning ? Icons.stop : Icons.bluetooth_searching),
+      label: Text(scanning ? 'Stop scan' : 'Scan nearby'),
+    );
+    final demo = OutlinedButton.icon(
+      key: const Key('use-demo-cube-dialog'),
+      onPressed: () async {
+        await onUseDemoCube();
+        if (context.mounted) Navigator.of(context).pop();
+      },
+      icon: const Icon(Icons.science_outlined),
+      label: const Text('Use demo'),
+    );
+    if (stack) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [scan, const SizedBox(height: 8), demo],
+      );
+    }
     return Row(
       children: [
-        Expanded(
-          child: FilledButton.icon(
-            onPressed: scanning ? onStopDiscovery : connection.startScan,
-            icon: Icon(scanning ? Icons.stop : Icons.bluetooth_searching),
-            label: Text(scanning ? 'Stop scan' : 'Scan nearby'),
-          ),
-        ),
+        Expanded(child: scan),
         const SizedBox(width: 10),
-        OutlinedButton.icon(
-          key: const Key('use-demo-cube-dialog'),
-          onPressed: () async {
-            await onUseDemoCube();
-            if (context.mounted) Navigator.of(context).pop();
-          },
-          icon: const Icon(Icons.science_outlined),
-          label: const Text('Use demo'),
-        ),
+        demo,
       ],
     );
   }
@@ -358,6 +380,7 @@ class _ConnectedCubeCardState extends State<_ConnectedCubeCard> {
   Future<void> _resetState() async {
     final confirmed = await showDialog<bool>(
       context: context,
+      useRootNavigator: false,
       builder: (context) => AlertDialog(
         title: const Text('Reset cube state?'),
         content: const Text(
@@ -417,36 +440,31 @@ class _ConnectedCubeCardState extends State<_ConnectedCubeCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.bluetooth_connected,
-                color: CrubikColors.primaryAccent,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      device.name,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      connectionStatus,
-                      semanticsLabel: batteryLevel == null
-                          ? connectionStatus
-                          : 'BLE link active, battery $batteryLevel percent',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+          _DeviceRow(
+            icon: const Icon(
+              Icons.bluetooth_connected,
+              color: CrubikColors.primaryAccent,
+            ),
+            details: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  device.name,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-              ),
-              TextButton(
-                onPressed: connection.disconnect,
-                child: const Text('Disconnect'),
-              ),
-            ],
+                Text(
+                  connectionStatus,
+                  semanticsLabel: batteryLevel == null
+                      ? connectionStatus
+                      : 'BLE link active, battery $batteryLevel percent',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            action: TextButton(
+              onPressed: connection.disconnect,
+              child: const Text('Disconnect'),
+            ),
           ),
           if (connection.canResetCubeState) ...[
             const SizedBox(height: 12),
@@ -566,11 +584,13 @@ class _EmptyDeviceSearch extends StatelessWidget {
 
 class _DiscoveredDeviceList extends StatelessWidget {
   const _DiscoveredDeviceList({
+    required this.scrollDialog,
     required this.connection,
     required this.onConnect,
   });
 
   final CubeConnectionController connection;
+  final bool scrollDialog;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
 
   @override
@@ -581,6 +601,7 @@ class _DiscoveredDeviceList extends StatelessWidget {
 
     return ListView(
       key: const Key('discovered-device-list'),
+      physics: scrollDialog ? const NeverScrollableScrollPhysics() : null,
       shrinkWrap: true,
       children: [
         _DeviceGroupHeader(title: 'Cubes', count: cubes.length),
@@ -697,65 +718,94 @@ class _DeviceResult extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: CrubikColors.border),
       ),
-      child: Row(
-        children: [
-          Icon(isOtherDevice ? Icons.bluetooth : Icons.view_in_ar_outlined),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  device.name,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: CrubikColors.text,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (isOtherDevice)
-                  Text(
-                    '${device.rssi ?? '—'} dBm · Not identified as a smart cube',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  )
-                else if (device.isSupported)
-                  Text(
-                    '${device.vendor.name.toUpperCase()} · ${device.rssi ?? '—'} dBm',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  )
-                else ...[
-                  Text(
-                    '${device.vendor.name.toUpperCase()} · Detected, not supported yet',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: CrubikColors.warning,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    device.supportMessage ??
-                        'This smart-cube protocol is not supported yet.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (device.canConnect)
-            FilledButton(
-              key: Key('connect-device-${device.id}'),
-              onPressed: connectionBusy ? null : onConnect,
-              child: Text(connecting ? 'Connecting…' : 'Connect'),
-            )
-          else if (device.isIdentifiedCube)
-            const Padding(
-              padding: EdgeInsets.only(left: 8),
-              child: Icon(
-                Icons.info_outline,
-                semanticLabel: 'Protocol not supported',
+      child: _DeviceRow(
+        icon: Icon(isOtherDevice ? Icons.bluetooth : Icons.view_in_ar_outlined),
+        details: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              device.name,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: CrubikColors.text,
+                fontWeight: FontWeight.w600,
               ),
             ),
-        ],
+            if (isOtherDevice)
+              Text(
+                '${device.rssi ?? '—'} dBm · Not identified as a smart cube',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else if (device.isSupported)
+              Text(
+                '${device.vendor.name.toUpperCase()} · ${device.rssi ?? '—'} dBm',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else ...[
+              Text(
+                '${device.vendor.name.toUpperCase()} · Detected, not supported yet',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: CrubikColors.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                device.supportMessage ??
+                    'This smart-cube protocol is not supported yet.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
+        ),
+        action: device.canConnect
+            ? FilledButton(
+                key: Key('connect-device-${device.id}'),
+                onPressed: connectionBusy ? null : onConnect,
+                child: Text(connecting ? 'Connecting…' : 'Connect'),
+              )
+            : device.isIdentifiedCube
+            ? const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Icon(
+                  Icons.info_outline,
+                  semanticLabel: 'Protocol not supported',
+                ),
+              )
+            : null,
       ),
     );
   }
+}
+
+class _DeviceRow extends StatelessWidget {
+  const _DeviceRow({
+    required this.icon,
+    required this.details,
+    required this.action,
+  });
+  final Widget icon;
+  final Widget details;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final stack =
+          constraints.maxWidth < MediaQuery.textScalerOf(context).scale(270);
+      final row = Row(
+        children: [
+          icon,
+          const SizedBox(width: 12),
+          Expanded(child: details),
+          if (!stack && action != null) ...[const SizedBox(width: 12), action!],
+        ],
+      );
+      if (!stack || action == null) return row;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [row, const SizedBox(height: 8), action!],
+      );
+    },
+  );
 }

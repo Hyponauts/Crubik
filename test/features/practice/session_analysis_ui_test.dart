@@ -1207,65 +1207,146 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('GAN state reset requires physical-solve confirmation', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
-    addTearDown(tester.view.reset);
-    final practice = createTestPracticeController();
-    final gateway = _SelectableGateway();
-    final connection = CubeConnectionController(gateway: gateway);
-    addTearDown(practice.dispose);
-    addTearDown(connection.dispose);
-    addTearDown(gateway.close);
+  testWidgets(
+    'a drag inside the device list reaches later cubes on a short phone',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(844, 390);
+      addTearDown(tester.view.reset);
+      final practice = createTestPracticeController();
+      final gateway = _SelectableGateway();
+      final connection = CubeConnectionController(gateway: gateway);
+      addTearDown(practice.dispose);
+      addTearDown(connection.dispose);
+      addTearDown(gateway.close);
+      await tester.pumpWidget(
+        CrubikApp(
+          practiceController: practice,
+          connectionController: connection,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('connect-smart-cube-choice')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scan nearby'));
+      await tester.pump();
+      for (var i = 0; i < 12; i++) {
+        final id = 'cube-${i.toString().padLeft(2, '0')}';
+        gateway.discover(
+          CubeDeviceCandidate(
+            id: id,
+            name: id,
+            vendor: CubeVendor.gan,
+            protocolFamily: CubeProtocolFamily.gan,
+            supportStatus: CubeSupportStatus.supported,
+            adapterId: 'test',
+          ),
+        );
+      }
+      await tester.pump();
+      final list = find.byKey(const Key('discovered-device-list'));
+      final visible = tester
+          .getRect(list)
+          .intersect(Offset.zero & tester.view.physicalSize);
+      final initial = tester.getTopLeft(list).dy;
+      await tester.dragFrom(visible.center, const Offset(0, -120));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.getTopLeft(list).dy, lessThan(initial - 30));
+      final last = find.byKey(const Key('connect-device-cube-11'));
+      for (var i = 0; i < 15 && last.hitTestable().evaluate().isEmpty; i++) {
+        await tester.dragFrom(visible.center, const Offset(0, -155));
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      await tester.tap(last.hitTestable());
+      await tester.pumpAndSettle();
+      expect(connection.isConnected, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-    await tester.pumpWidget(
-      CrubikApp(practiceController: practice, connectionController: connection),
+  for (final rotate in [false, true]) {
+    testWidgets(
+      'GAN state reset requires physical-solve confirmation (rotate: $rotate)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        final practice = createTestPracticeController();
+        final gateway = _SelectableGateway();
+        final connection = CubeConnectionController(gateway: gateway);
+        addTearDown(practice.dispose);
+        addTearDown(connection.dispose);
+        addTearDown(gateway.close);
+
+        await tester.pumpWidget(
+          CrubikApp(
+            practiceController: practice,
+            connectionController: connection,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('connect-smart-cube-choice')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Scan nearby'));
+        await tester.pump();
+        gateway.discover();
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('connect-device-test-cube')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('connect-cube-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('reset-cube-state-button')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Reset cube state?'), findsOneWidget);
+        expect(gateway.session.resetCount, 0);
+        await tester.tap(find.text('CANCEL'));
+        await tester.pumpAndSettle();
+        expect(gateway.session.resetCount, 0);
+
+        await tester.tap(find.byKey(const Key('reset-cube-state-button')));
+        await tester.pumpAndSettle();
+        if (rotate) {
+          tester.view.physicalSize = const Size(844, 390);
+          await tester.pumpAndSettle();
+          gateway.session.resetGate = Completer<void>();
+        }
+        await tester.tap(find.text('RESET'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(gateway.session.resetCount, 1);
+        if (rotate) {
+          tester.view.physicalSize = const Size(390, 844);
+          await tester.pump();
+          expect(find.byType(CircularProgressIndicator), findsWidgets);
+          gateway.session.resetGate!.complete();
+          await tester.pump();
+        }
+        expect(connection.latestStateEvent?.serial, 1);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pump();
+        expect(
+          connection.diagnosticReport,
+          contains('protocol.reset.confirmed'),
+        );
+        expect(
+          find.byKey(const Key('reset-cube-state-button')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.byKey(const Key('reset-cube-state-button')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        expect(find.text('Cube confirmed its solved state.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('connect-smart-cube-choice')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Scan nearby'));
-    await tester.pump();
-    gateway.discover();
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('connect-device-test-cube')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('connect-cube-button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('reset-cube-state-button')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Reset cube state?'), findsOneWidget);
-    expect(gateway.session.resetCount, 0);
-    await tester.tap(find.text('CANCEL'));
-    await tester.pumpAndSettle();
-    expect(gateway.session.resetCount, 0);
-
-    await tester.tap(find.byKey(const Key('reset-cube-state-button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('RESET'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(gateway.session.resetCount, 1);
-    expect(connection.latestStateEvent?.serial, 1);
-    await tester.runAsync(pumpEventQueue);
-    await tester.pump();
-    expect(connection.diagnosticReport, contains('protocol.reset.confirmed'));
-    expect(find.byKey(const Key('reset-cube-state-button')), findsOneWidget);
-    expect(
-      tester
-          .widget<OutlinedButton>(
-            find.byKey(const Key('reset-cube-state-button')),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    expect(find.text('Cube confirmed its solved state.'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  }
 
   for (final viewport in const [Size(390, 844), Size(1200, 800)]) {
     testWidgets('Ao stage tabs fit $viewport', (tester) async {
@@ -2205,7 +2286,8 @@ final class _SelectableGateway implements CubeConnectionGateway {
     adapterId: 'test',
   );
 
-  void discover() => _results.add(device);
+  void discover([CubeDeviceCandidate candidate = device]) =>
+      _results.add(candidate);
 
   @override
   Stream<CubeDeviceCandidate> get scanResults => _results.stream;
@@ -2242,6 +2324,7 @@ final class _ImmediateStateSession
     implements SmartCubeSession, ResettableSmartCubeSession {
   final _events = StreamController<SmartCubeEvent>.broadcast();
   int resetCount = 0;
+  Completer<void>? resetGate;
 
   @override
   CubeCapabilities get capabilities =>
@@ -2274,6 +2357,7 @@ final class _ImmediateStateSession
   @override
   Future<void> resetStateToSolved() async {
     resetCount++;
+    if (resetGate != null) await resetGate!.future;
     _events.add(
       SmartCubeStateEvent(
         state: CubeState.solved(),

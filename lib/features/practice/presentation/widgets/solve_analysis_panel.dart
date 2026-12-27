@@ -943,6 +943,7 @@ Future<bool> confirmSolveDeletion(
 ) async {
   final confirmed = await showDialog<bool>(
     context: context,
+    useRootNavigator: false,
     builder: (context) => AlertDialog(
       title: const Text('Delete solve?'),
       content: Text(
@@ -1191,7 +1192,10 @@ class _StageColumnChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      if (constraints.maxHeight >= 120) return _plot(context);
+      final textScale = MediaQuery.textScalerOf(context).scale(9) / 9;
+      // Reserve space for the legend and tick labels before drawing the plot.
+      // Short viewports already have an expanded-chart dialog.
+      if (constraints.maxHeight >= 144 * textScale) return _plot(context);
       return Semantics(
         button: true,
         label: 'Expand chart',
@@ -1199,6 +1203,7 @@ class _StageColumnChart extends StatelessWidget {
           key: const Key('expand-compact-chart'),
           onTap: () => showDialog<void>(
             context: context,
+            useRootNavigator: false,
             builder: (context) => Dialog(
               insetPadding: const EdgeInsets.all(16),
               child: SizedBox(
