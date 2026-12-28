@@ -123,6 +123,7 @@ class _PracticeConnectionDialog extends StatelessWidget {
             else
               Flexible(
                 child: _DisconnectedCubeContent(
+                  scrollDialog: scrollDialog,
                   connection: connection,
                   scanning: scanning,
                   onUseDemoCube: onUseDemoCube,
@@ -134,6 +135,11 @@ class _PracticeConnectionDialog extends StatelessWidget {
         );
         return Dialog(
           insetPadding: const EdgeInsets.all(18),
+          backgroundColor: CrubikColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: const BorderSide(color: CrubikColors.border),
+          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: CrubikLayout.connectionDialogMaxWidth,
@@ -141,7 +147,8 @@ class _PracticeConnectionDialog extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(22),
-              child: scrollDialog
+              // Keep the reset card mounted across viewport changes, including while its confirmation is open.
+              child: scrollDialog || connection.isConnected
                   ? SingleChildScrollView(child: content)
                   : content,
             ),
@@ -201,6 +208,7 @@ class _ConnectionDialogHeader extends StatelessWidget {
 
 class _DisconnectedCubeContent extends StatelessWidget {
   const _DisconnectedCubeContent({
+    required this.scrollDialog,
     required this.connection,
     required this.scanning,
     required this.onUseDemoCube,
@@ -209,6 +217,7 @@ class _DisconnectedCubeContent extends StatelessWidget {
   });
 
   final CubeConnectionController connection;
+  final bool scrollDialog;
   final bool scanning;
   final Future<void> Function() onUseDemoCube;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
@@ -238,6 +247,7 @@ class _DisconnectedCubeContent extends StatelessWidget {
           child: connection.discoveredDevices.isEmpty
               ? _EmptyDeviceSearch(scanning: scanning)
               : _DiscoveredDeviceList(
+                  scrollDialog: scrollDialog,
                   connection: connection,
                   onConnect: onConnect,
                 ),
@@ -574,11 +584,13 @@ class _EmptyDeviceSearch extends StatelessWidget {
 
 class _DiscoveredDeviceList extends StatelessWidget {
   const _DiscoveredDeviceList({
+    required this.scrollDialog,
     required this.connection,
     required this.onConnect,
   });
 
   final CubeConnectionController connection;
+  final bool scrollDialog;
   final Future<void> Function(CubeDeviceCandidate) onConnect;
 
   @override
@@ -589,6 +601,7 @@ class _DiscoveredDeviceList extends StatelessWidget {
 
     return ListView(
       key: const Key('discovered-device-list'),
+      physics: scrollDialog ? const NeverScrollableScrollPhysics() : null,
       shrinkWrap: true,
       children: [
         _DeviceGroupHeader(title: 'Cubes', count: cubes.length),
