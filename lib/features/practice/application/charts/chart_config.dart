@@ -293,16 +293,17 @@ class ChartSeries {
   List<ChartFilter> filters;
   bool matchAny;
 
-  String get label {
+  String get filterLabel {
     final parts = <String>[
       if (segment != 'Entire solve') segment,
       if (component != ChartComponent.full) component.label,
       if (metric != ChartMetric.time) metric.label,
       source.label,
     ];
-    if (filters.isNotEmpty) parts.add('filtered');
     return parts.join(' · ');
   }
+
+  String get label => filters.isEmpty ? filterLabel : '$filterLabel · filtered';
 
   ChartSeries copy() => ChartSeries(
     measurement: measurement,
@@ -360,6 +361,18 @@ class ChartDefinition {
       return item.source.index;
     }
     return index;
+  }
+
+  String seriesName(int index) {
+    final item = series[index];
+    final name = item.filterLabel;
+    if (series.where((entry) => entry.filterLabel == name).length == 1) {
+      return name;
+    }
+    final ordinal =
+        series.take(index).where((entry) => entry.filterLabel == name).length +
+        1;
+    return '$name · #$ordinal';
   }
 
   bool get compatibleUnits =>

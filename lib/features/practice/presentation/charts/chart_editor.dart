@@ -684,7 +684,7 @@ class _ChartEditorState extends State<ChartEditor> {
         'All series · No common filters',
       for (final (i, series) in _draft.series.indexed)
         if (series.filters.isNotEmpty)
-          'Series ${i + 1}: ${_summary(series.filters, series.matchAny)}',
+          '${_draft.seriesName(i)}: ${_summary(series.filters, series.matchAny)}',
     ].join(' · '),
     [if (_expandedSection == '2') ..._builder()],
   );
@@ -720,7 +720,7 @@ class _ChartEditorState extends State<ChartEditor> {
                 ChoiceChip(
                   showCheckmark: false,
                   selected: i == _scope,
-                  label: Text(i < 0 ? 'All series' : 'Series ${i + 1}'),
+                  label: Text(i < 0 ? 'All series' : draft.seriesName(i)),
                   onSelected: !valid
                       ? null
                       : (_) => setState(() {
@@ -739,7 +739,7 @@ class _ChartEditorState extends State<ChartEditor> {
       Text(
         _local == null
             ? 'Applies to all series. Ao uses the final result.'
-            : 'Series ${_scope + 1} · ${_local!.metric.label} · ${_local!.segment} · ${_local!.component.label} · ${_local!.source.label}. Also requires the common filters.',
+            : '${_local!.metric.label} · ${_local!.segment} · ${_local!.component.label} · ${_local!.source.label}. Also requires the common filters.',
         style: Theme.of(context).textTheme.bodySmall,
       ),
       const PracticeSectionLabel('QUICK FILTERS'),

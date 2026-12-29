@@ -129,28 +129,39 @@ void main() {
           .selected;
       expect(find.text('All series'), findsNothing);
       await choose('Filter per series');
-      await choose('Series 1');
+      await choose(ChartSource.single.label);
       expect(
         tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Series 1'))
+            .widget<ChoiceChip>(
+              find.widgetWithText(ChoiceChip, ChartSource.single.label),
+            )
             .showCheckmark,
         isFalse,
       );
       await choose('No skipped steps');
       expect(noSkips(), isTrue);
-      await choose('Series 2');
+      await choose(ChartSource.ao5.label);
       expect(noSkips(), isFalse);
       await choose('All series');
       expect(noSkips(), isFalse);
-      await choose('Series 1');
+      await choose(ChartSource.single.label);
       expect(noSkips(), isTrue);
       await choose('APPLY');
-      expect(find.textContaining('Series 1: No skipped steps'), findsOneWidget);
+      expect(
+        find.textContaining('${ChartSource.single.label}: No skipped steps'),
+        findsOneWidget,
+      );
       await choose('Filters');
       await choose('Filter per series');
-      expect(find.text('Series 1'), findsNothing);
+      expect(
+        find.widgetWithText(ChoiceChip, ChartSource.single.label),
+        findsNothing,
+      );
       await choose('CANCEL');
-      expect(find.textContaining('Series 1: No skipped steps'), findsOneWidget);
+      expect(
+        find.textContaining('${ChartSource.single.label}: No skipped steps'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );
