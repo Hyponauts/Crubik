@@ -504,7 +504,7 @@ class _ChartPanelState extends State<ChartPanel> {
     final volume = chart.series.every(
       (item) => item.metric == ChartMetric.attempts,
     );
-    final isTrend = chart.showDailySwitch;
+    final isTrend = chart.supportsDailySwitch && chart.showDailySwitch;
     final quickValues = chart
         .quickValues(data.segments)
         .where((value) => chart.quickOptions?.contains(value) ?? true);
@@ -569,18 +569,26 @@ class _ChartPanelState extends State<ChartPanel> {
                       ),
                   ],
                   onSelected: (value) {
-                    if (value.startsWith('axis:')) {
-                      chart.grouping = value == 'axis:solve'
-                          ? ChartGrouping.attempt
-                          : ChartGrouping.day;
-                      chart.statistic = chart.grouping == ChartGrouping.attempt
-                          ? ChartStatistic.observed
-                          : volume
-                          ? ChartStatistic.count
-                          : ChartStatistic.mean;
-                    } else {
-                      chart.selectQuickValue(value.substring(6));
+                    void apply(ChartDefinition chart) {
+                      if (value.startsWith('axis:')) {
+                        chart.grouping = value == 'axis:solve'
+                            ? ChartGrouping.attempt
+                            : ChartGrouping.day;
+                        chart.statistic =
+                            chart.grouping == ChartGrouping.attempt
+                            ? ChartStatistic.observed
+                            : volume
+                            ? ChartStatistic.count
+                            : ChartStatistic.mean;
+                      } else {
+                        chart.selectQuickValue(value.substring(6));
+                      }
                     }
+
+                    final candidate = chart.copy();
+                    apply(candidate);
+                    if (!candidate.isValidConfiguration) return;
+                    apply(chart);
                     widget.onChanged();
                   },
                 ),
@@ -634,18 +642,15 @@ class _ChartPanelState extends State<ChartPanel> {
           if (chart.quickControl == QuickControl.compare)
             ChartLegend(
               items: [
-                for (final (index, series) in chart.series.indexed)
+                for (var index = 0; index < chart.series.length; index++)
                   (
-                    label:
-                        series.segment == 'Entire solve' &&
-                            series.filters.isEmpty
-                        ? series.source.label
-                        : series.label,
+                    label: chart.seriesName(index),
                     color: plotColor(chart.colorIndexFor(index)),
                   ),
               ],
               isVisible: (index) => chart.series[index].visible,
               onToggle: (index) {
+                if (!chart.isValidConfiguration) return;
                 final series = chart.series[index];
                 series.visible = !series.visible;
                 widget.onChanged();
@@ -655,10 +660,7 @@ class _ChartPanelState extends State<ChartPanel> {
             ChartLegend(
               items: [
                 for (final series in plot.series)
-                  (
-                    label: series.label.replaceAll(' · Single', ''),
-                    color: plotColor(series.colorIndex),
-                  ),
+                  (label: series.label, color: plotColor(series.colorIndex)),
               ],
             ),
           if (widget.alignPlot) const Spacer(),
@@ -765,7 +767,7 @@ class _ChartPanelState extends State<ChartPanel> {
       rows: [
         for (final part in parts)
           ChartReading(
-            label: part.label.replaceAll(' · Single', ''),
+            label: part.label,
             value: part.values[point] == null
                 ? part.contributors[point].lastOrNull?.time == null
                       ? part.contributors[point].lastOrNull?.resultLabel ?? '—'

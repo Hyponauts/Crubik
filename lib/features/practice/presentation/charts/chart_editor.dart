@@ -8,10 +8,21 @@ import '../../application/charts/dashboard_preferences.dart';
 import '../../domain/solve_method.dart';
 import 'chart_widgets.dart';
 
+class ChartFilterDraft {
+  final quick = <QuickFilter>{};
+  ChartFilter? pending;
+  ChartDefinition? filterDraft;
+  bool perSeries = false;
+  int scope = -1;
+  ChartFilter? editingRule;
+  bool filtersChanged = false;
+}
+
 class ChartEditor extends StatefulWidget {
   const ChartEditor({
     this.original,
     this.onDraftChanged,
+    this.filterDraft,
     required this.initial,
     required this.data,
     required this.range,
@@ -22,6 +33,7 @@ class ChartEditor extends StatefulWidget {
   });
 
   final ValueChanged<ChartDefinition>? onDraftChanged;
+  final ChartFilterDraft? filterDraft;
   final ChartDefinition? original;
   final ChartDefinition initial;
   final ChartData data;
@@ -35,6 +47,7 @@ class ChartEditor extends StatefulWidget {
 }
 
 class _ChartEditorState extends State<ChartEditor> {
+  late final _filterState = widget.filterDraft ?? ChartFilterDraft();
   late final ChartDefinition _draft = widget.initial.copy();
   late ChartDefinition _preview = _draft.copy();
   var _seriesIndex = 0;
@@ -133,6 +146,7 @@ class _ChartEditorState extends State<ChartEditor> {
     if (!_statistics.contains(_draft.statistic)) {
       _draft.statistic = _statistics.first;
     }
+    if (!_draft.supportsDailySwitch) _draft.showDailySwitch = false;
     final choices = _draft.quickValues(widget.data.segments);
     _draft.quickOptions?.retainAll(choices);
     if (_draft.quickOptions?.isEmpty == true) _draft.quickOptions = null;
@@ -550,12 +564,9 @@ class _ChartEditorState extends State<ChartEditor> {
       if (item.measurement == _series.measurement) item.source,
   };
 
-  final _quick = <QuickFilter>{};
-  ChartFilter? _pending;
-  ChartDefinition? _filterDraft;
-  bool _perSeries = false;
-  int _scope = -1;
-  ChartSeries? get _local => _scope < 0 ? null : _filterDraft!.series[_scope];
+  ChartSeries? get _local => _filterState.scope < 0
+      ? null
+      : _filterState.filterDraft!.series[_filterState.scope];
 
   void _mergeSingle(ChartDefinition chart) {
     final item = chart.series.single;
@@ -572,43 +583,43 @@ class _ChartEditorState extends State<ChartEditor> {
     item.matchAny = false;
   }
 
-  ChartFilter? _editingRule;
-
-  bool _filtersChanged = false;
-  bool get _editingFilters => _pending != null && _filtersChanged;
+  bool get _editingFilters =>
+      _filterState.pending != null && _filterState.filtersChanged;
 
   void _updateFilter(VoidCallback action) => setState(() {
     action();
-    _filtersChanged = true;
+    _filterState.filtersChanged = true;
   });
 
   @override
   void initState() {
     super.initState();
-    if (_expandedSection == '2') {
+    if (_filterState.pending != null) {
+      _expandedSection = '2';
+    } else if (_expandedSection == '2') {
       _openFilters();
     }
   }
 
   void _openFilters() {
-    _filtersChanged = false;
-    final draft = _filterDraft = _draft.copy();
+    _filterState.filtersChanged = false;
+    final draft = _filterState.filterDraft = _draft.copy();
     if (draft.series.length == 1 && draft.series.single.filters.isNotEmpty) {
       _mergeSingle(draft);
     }
-    _perSeries =
+    _filterState.perSeries =
         draft.series.length > 1 &&
         draft.series.any((item) => item.filters.isNotEmpty);
     _selectScope(-1);
   }
 
   void _selectScope(int index) {
-    _scope = index;
+    _filterState.scope = index;
     final series = _local;
-    _quick.clear();
-    _editingRule = null;
-    final rules = series?.filters ?? _filterDraft!.filters;
-    final any = series?.matchAny ?? _filterDraft!.matchAny;
+    _filterState.quick.clear();
+    _filterState.editingRule = null;
+    final rules = series?.filters ?? _filterState.filterDraft!.filters;
+    final any = series?.matchAny ?? _filterState.filterDraft!.matchAny;
     final children = <ChartFilter>[];
     for (final rule in rules) {
       final preset = QuickFilter.values
@@ -616,7 +627,7 @@ class _ChartEditorState extends State<ChartEditor> {
           .firstOrNull;
       // Never turn legacy (preset OR condition) into (preset AND condition).
       if (!any && !rule.allMembers && rule.children == null && preset != null) {
-        _quick.add(preset);
+        _filterState.quick.add(preset);
       } else {
         children.add(rule.copy());
       }
@@ -625,32 +636,32 @@ class _ChartEditorState extends State<ChartEditor> {
         children.length == 1 &&
         children.first.children != null &&
         children.first.any) {
-      _pending = children.first;
+      _filterState.pending = children.first;
     } else {
-      _pending = ChartFilter(children: children, any: any);
+      _filterState.pending = ChartFilter(children: children, any: any);
     }
   }
 
   void _closeFilters() {
-    _filtersChanged = false;
-    _pending = null;
-    _filterDraft = null;
-    _scope = -1;
-    _perSeries = false;
-    _editingRule = null;
-    _quick.clear();
+    _filterState.filtersChanged = false;
+    _filterState.pending = null;
+    _filterState.filterDraft = null;
+    _filterState.scope = -1;
+    _filterState.perSeries = false;
+    _filterState.editingRule = null;
+    _filterState.quick.clear();
   }
 
   void _stageFilters() {
-    final root = _pending!;
+    final root = _filterState.pending!;
     final rules = <ChartFilter>[
-      for (final preset in _quick) preset.rule(),
+      for (final preset in _filterState.quick) preset.rule(),
       if (root.any && root.children!.length > 1) root else ...root.children!,
     ];
     final local = _local;
     if (local == null) {
-      _filterDraft!.filters = rules;
-      _filterDraft!.matchAny = false;
+      _filterState.filterDraft!.filters = rules;
+      _filterState.filterDraft!.matchAny = false;
     } else {
       local.filters = rules;
       local.matchAny = false;
@@ -659,12 +670,15 @@ class _ChartEditorState extends State<ChartEditor> {
 
   void _applyFilters() => _change(() {
     _stageFilters();
-    final pending = _filterDraft!;
+    final pending = _filterState.filterDraft!;
     _draft.filters = pending.filters;
     _draft.matchAny = pending.matchAny;
     for (final (index, series) in _draft.series.indexed) {
-      series.filters = _perSeries ? pending.series[index].filters : [];
-      series.matchAny = _perSeries && pending.series[index].matchAny;
+      series.filters = _filterState.perSeries
+          ? pending.series[index].filters
+          : [];
+      series.matchAny =
+          _filterState.perSeries && pending.series[index].matchAny;
     }
     _expandedSection = null;
     _closeFilters();
@@ -690,8 +704,8 @@ class _ChartEditorState extends State<ChartEditor> {
   );
 
   List<Widget> _builder() {
-    final root = _pending!;
-    final draft = _filterDraft!;
+    final root = _filterState.pending!;
+    final draft = _filterState.filterDraft!;
     final valid = root.children!.every((r) => r.valid);
     return [
       if (draft.series.length > 1) ...[
@@ -701,17 +715,17 @@ class _ChartEditorState extends State<ChartEditor> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('Filter per series'),
-            value: _perSeries,
+            value: _filterState.perSeries,
             onChanged: !valid
                 ? null
                 : (enabled) => _updateFilter(() {
                     _stageFilters();
-                    _perSeries = enabled == true;
+                    _filterState.perSeries = enabled == true;
                     _selectScope(-1);
                   }),
           ),
         ),
-        if (_perSeries) ...[
+        if (_filterState.perSeries) ...[
           Wrap(
             spacing: 6,
             runSpacing: 5,
@@ -719,7 +733,7 @@ class _ChartEditorState extends State<ChartEditor> {
               for (var i = -1; i < draft.series.length; i++)
                 ChoiceChip(
                   showCheckmark: false,
-                  selected: i == _scope,
+                  selected: i == _filterState.scope,
                   label: Text(i < 0 ? 'All series' : draft.seriesName(i)),
                   onSelected: !valid
                       ? null
@@ -750,12 +764,12 @@ class _ChartEditorState extends State<ChartEditor> {
           for (final preset in QuickFilter.values)
             FilterChip(
               label: Text(preset.label),
-              selected: _quick.contains(preset),
+              selected: _filterState.quick.contains(preset),
               onSelected: (enabled) => _updateFilter(() {
                 if (enabled) {
-                  _quick.add(preset);
+                  _filterState.quick.add(preset);
                 } else {
-                  _quick.remove(preset);
+                  _filterState.quick.remove(preset);
                 }
               }),
             ),
@@ -765,7 +779,7 @@ class _ChartEditorState extends State<ChartEditor> {
         'All selected shortcuts are required. Verified time includes confirmed DNF.',
         style: TextStyle(color: CrubikColors.muted, fontSize: 12),
       ),
-      if (_quick.isNotEmpty && root.children!.isNotEmpty)
+      if (_filterState.quick.isNotEmpty && root.children!.isNotEmpty)
         const Center(
           child: Text(
             'AND',
@@ -797,7 +811,7 @@ class _ChartEditorState extends State<ChartEditor> {
     ];
   }
 
-  Widget _conditions(ChartFilter node, int depth) {
+  Widget _conditions(ChartFilter node, int depth, {VoidCallback? onRemove}) {
     final rules = node.children!;
     final color = depth == 0
         ? CrubikColors.primaryAccent
@@ -805,7 +819,7 @@ class _ChartEditorState extends State<ChartEditor> {
     void add(bool group) => _updateFilter(() {
       final next = ChartFilter();
       rules.add(group ? ChartFilter(children: [next], any: true) : next);
-      _editingRule = next;
+      _filterState.editingRule = next;
     });
     return Container(
       key: ObjectKey(node),
@@ -832,8 +846,7 @@ class _ChartEditorState extends State<ChartEditor> {
                 if (depth > 0)
                   IconButton(
                     tooltip: 'Remove group',
-                    onPressed: () =>
-                        _updateFilter(() => _pending!.children!.remove(node)),
+                    onPressed: onRemove,
                     icon: const Icon(Icons.close, size: 17),
                   ),
               ],
@@ -880,9 +893,13 @@ class _ChartEditorState extends State<ChartEditor> {
             if (filter.children != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: _conditions(filter, depth + 1),
+                child: _conditions(
+                  filter,
+                  depth + 1,
+                  onRemove: () => _updateFilter(() => rules.remove(filter)),
+                ),
               )
-            else if (identical(filter, _editingRule))
+            else if (identical(filter, _filterState.editingRule))
               KeyedSubtree(
                 key: ObjectKey(filter),
                 child: _filterRule(
@@ -901,7 +918,7 @@ class _ChartEditorState extends State<ChartEditor> {
                         foregroundColor: CrubikColors.text,
                       ),
                       onPressed: () =>
-                          _updateFilter(() => _editingRule = filter),
+                          setState(() => _filterState.editingRule = filter),
                       child: Text(filter.summary),
                     ),
                   ),
@@ -966,7 +983,7 @@ class _ChartEditorState extends State<ChartEditor> {
               IconButton(
                 tooltip: 'Done',
                 onPressed: filter.valid
-                    ? () => _updateFilter(() => _editingRule = null)
+                    ? () => setState(() => _filterState.editingRule = null)
                     : null,
                 icon: const Icon(Icons.check, size: 18),
               ),
@@ -1239,7 +1256,7 @@ class _ChartEditorState extends State<ChartEditor> {
           onChanged: (value) => _change(() => _draft.selectQuickValue(value)),
         ),
       ],
-      if (_draft.kind == ChartKind.line)
+      if (_draft.supportsDailySwitch)
         Material(
           color: Colors.transparent,
           child: SwitchListTile(

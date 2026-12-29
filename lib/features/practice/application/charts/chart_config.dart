@@ -347,20 +347,53 @@ class ChartDefinition {
   ChartComponent get componentSwitch => series.first.component;
   Set<String>? quickOptions;
 
-  // Negative identifiers are reserved for semantic colours. Comparisons and
-  // method breakdowns still need distinct colours for each series.
+  bool get supportsDailySwitch =>
+      kind == ChartKind.line &&
+      (grouping == ChartGrouping.attempt || grouping == ChartGrouping.day);
+
+  bool get isValidConfiguration {
+    final width = bucketWidth;
+    return series.isNotEmpty &&
+        validFilters &&
+        title.trim().isNotEmpty &&
+        compatibilityIssue == null &&
+        statistics.contains(statistic) &&
+        (!showDailySwitch || supportsDailySwitch) &&
+        (width == null || (width.isFinite && width >= 0.000001));
+  }
+
   int colorIndexFor(int index) {
-    final item = series[index];
-    if (item.component != ChartComponent.full &&
-        series.where((other) => other.component == item.component).length ==
-            1) {
-      return item.component == ChartComponent.recognition ? -1 : -2;
+    if (series.every((item) => item.measurement == series.first.measurement) &&
+        series.map((item) => item.source).toSet().length == series.length &&
+        series.length > 1) {
+      return series[index].source.index;
     }
-    if (series.every((other) => other.measurement == item.measurement) &&
-        series.where((other) => other.source == item.source).length == 1) {
-      return item.source.index;
+
+    // Reserve the execution and recognition palette slots before assigning
+    // comparison colours, even when a series is temporarily hidden.
+    final reserved = <int, int>{};
+    for (final component in [
+      ChartComponent.execution,
+      ChartComponent.recognition,
+    ]) {
+      final matches = series.indexed.where(
+        (entry) => entry.$2.component == component,
+      );
+      if (matches.length == 1) {
+        reserved[matches.single.$1] = component == ChartComponent.execution
+            ? 1
+            : 2;
+      }
     }
-    return index;
+    if (reserved.containsKey(index)) return reserved[index]!;
+    var next = 0;
+    for (var i = 0; i < index; i++) {
+      if (!reserved.containsKey(i)) next++;
+    }
+    for (final slot in reserved.values.toList()..sort()) {
+      if (next >= slot) next++;
+    }
+    return next;
   }
 
   String seriesName(int index) {
@@ -372,7 +405,7 @@ class ChartDefinition {
     final ordinal =
         series.take(index).where((entry) => entry.filterLabel == name).length +
         1;
-    return '$name · #$ordinal';
+    return '#$ordinal · $name';
   }
 
   bool get compatibleUnits =>
@@ -516,7 +549,7 @@ class ChartDefinition {
 
   void selectQuickValue(String value) {
     final candidate = copy().._applyQuickValue(value);
-    if (candidate.compatibilityIssue != null) return;
+    if (!candidate.isValidConfiguration) return;
     _applyQuickValue(value);
   }
 

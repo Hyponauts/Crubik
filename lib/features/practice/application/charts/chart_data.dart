@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_average.dart';
@@ -163,6 +165,21 @@ class ChartData {
       }
     }
   }
+
+  /// Transfers reusable rolling metrics before releasing the old snapshot.
+  factory ChartData.refresh(
+    PracticeController practice, {
+    ChartData? previous,
+    DateTime? now,
+  }) {
+    final next = ChartData(practice, now: now, previous: previous);
+    previous?.dispose();
+    return next;
+  }
+
+  @visibleForTesting
+  int get cachedMetricCount =>
+      _metrics.values.fold<int>(0, (total, entries) => total + entries.length);
 
   final PracticeController _practice;
   final SolveMethodConfig method;
@@ -581,7 +598,9 @@ class ChartData {
           else
             (
               series: spec,
-              label: chart.series.length == 1 ? spec.metric.label : spec.label,
+              label: chart.series.length == 1
+                  ? spec.metric.label
+                  : chart.seriesName(index),
               color: chart.colorIndexFor(index),
             ),
     ];

@@ -27,7 +27,11 @@ void main() {
           ),
         );
       }
-      final practice = createTestPracticeController(repository: repository);
+      final practice = createTestPracticeController(
+        repository: repository,
+        preInspectionDelay: Duration.zero,
+        inspectionDuration: Duration.zero,
+      );
       addTearDown(practice.dispose);
       await practice.initialize();
       final data = ChartData(practice, now: start);
@@ -53,6 +57,17 @@ void main() {
       chart.series = [ChartSeries(metric: ChartMetric.turns)];
       chart.statistic = ChartStatistic.mean;
       expect(data.evaluate(chart, range).series.single.values, [50]);
+
+      final cached = data.cachedMetricCount;
+      expect(cached, greaterThan(0));
+      practice.activateDemoInput();
+      practice.startSolve();
+      practice.abortSolve(practice.activeSolveToken!, saveAsDnf: true);
+      final next = ChartData.refresh(practice, previous: data, now: start);
+      addTearDown(next.dispose);
+      expect(next.solves.length, data.solves.length + 1);
+      expect(next.cachedMetricCount, cached);
+      expect(data.cachedMetricCount, 0);
     },
   );
 

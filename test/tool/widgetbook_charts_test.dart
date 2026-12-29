@@ -16,6 +16,175 @@ import 'package:crubik/features/practice/application/charts/dashboard_preference
 import '../../tool/widgetbook/preview.dart';
 
 void main() {
+  test('hidden series and legacy histogram controls preserve the profile', () {
+    final prefs = DashboardPreferences();
+    prefs.shared.singleColumn = true;
+    final trend = prefs.shared.charts.first;
+    for (final item in trend.series) {
+      item.visible = false;
+    }
+    final histogram = prefs.shared.charts.firstWhere(
+      (item) => item.kind == ChartKind.histogram,
+    );
+    histogram.showDailySwitch = true;
+    histogram.grouping = ChartGrouping.day;
+    prefs.customize('session');
+
+    final restored = DashboardPreferences.decode(prefs.encode());
+    for (final profile in [restored.shared, restored.profile('session')]) {
+      expect(profile.singleColumn, isTrue);
+      expect(
+        profile.charts.first.series.every((item) => !item.visible),
+        isTrue,
+      );
+      final buckets = profile.charts.firstWhere(
+        (item) => item.kind == ChartKind.histogram,
+      );
+      expect(buckets.showDailySwitch, isFalse);
+      expect(buckets.grouping, ChartGrouping.buckets);
+      expect(buckets.isValidConfiguration, isTrue);
+    }
+  });
+
+  test('series stay identifiable with filters and mixed components', () {
+    final chart = defaultCharts().last;
+    chart.series.first.component = ChartComponent.full;
+    chart.series.first.segment = 'Entire solve';
+    chart.series.last.segment = 'Entire solve';
+    expect(chart.seriesName(0), isNot(chart.seriesName(1)));
+    expect(
+      plotColor(chart.colorIndexFor(0)),
+      isNot(plotColor(chart.colorIndexFor(1))),
+    );
+    for (final item in chart.series) {
+      item.component = ChartComponent.full;
+      item.filters = [QuickFilter.telemetry.rule()];
+    }
+    expect(chart.seriesName(0), startsWith('#1 · '));
+    expect(chart.seriesName(1), startsWith('#2 · '));
+  });
+
+  testWidgets('Removing a nested group keeps its parent', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.explore,
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> press(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('QUICK FILTERS'), findsOneWidget);
+    await press(find.text('+ Group'));
+    await press(find.text('+ Group').first);
+    expect(find.byTooltip('Remove group'), findsNWidgets(2));
+    await press(find.byTooltip('Remove group').last);
+    expect(find.byTooltip('Remove group'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Repeated session changes keep pending and applied edits on the original chart',
+    (tester) async {
+      tester.view.physicalSize = const Size(1040, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.dashboard,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = tester.widget<AnalyzeView>(find.byType(AnalyzeView));
+      final practice = view.practice;
+      final first = practice.selectedSession.id;
+      final second = practice.createSession(name: 'Review session');
+      practice.selectSession(first);
+      await tester.pumpAndSettle();
+      final charts = view.settings.preferences.shared.charts;
+      final count = charts.length;
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> roundTrip() async {
+        practice.selectSession(second.id);
+        await tester.pumpAndSettle();
+        expect(find.text('EDIT CHART'), findsNothing);
+        practice.selectSession(first);
+        await tester.pumpAndSettle();
+        expect(find.text('EDIT CHART'), findsOneWidget);
+      }
+
+      await tap(find.byTooltip('Chart actions').first);
+      await tap(find.text('Edit chart'));
+
+      expect(find.text('QUICK FILTERS'), findsOneWidget);
+      await tap(find.text('No skipped steps'));
+      await roundTrip();
+      expect(
+        tester
+            .widget<FilterChip>(
+              find.widgetWithText(FilterChip, 'No skipped steps'),
+            )
+            .selected,
+        isTrue,
+      );
+      await tap(find.text('APPLY'));
+      await roundTrip();
+      await roundTrip();
+      await tap(find.text('SAVE CHART'));
+      expect(charts, hasLength(count));
+      expect(
+        charts.first.filters.any(QuickFilter.noSkippedSteps.matches),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'Inspecting a rule does not require Apply before leaving filters',
+    (tester) async {
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.filtered,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> press(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await press(
+        find.ancestor(
+          of: find.textContaining('#2 ·'),
+          matching: find.byType(ChoiceChip),
+        ),
+      );
+      await press(find.text(ChartFilter().summary).last);
+      await press(find.byTooltip('Done'));
+      await press(find.text('Data').last);
+      expect(find.text('QUICK FILTERS'), findsNothing);
+      expect(find.text('MEASUREMENTS'), findsOneWidget);
+    },
+  );
+
   test('nested filters are copied independently and survive a round trip', () {
     final preferences = DashboardPreferences();
     final group = ChartFilter(

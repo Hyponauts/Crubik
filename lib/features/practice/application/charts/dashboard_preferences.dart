@@ -39,18 +39,18 @@ class DashboardProfile {
       singleColumn: json['singleColumn'] == true,
     );
     for (final chart in profile.charts) {
-      final width = chart.bucketWidth;
-      if (chart.series.isEmpty ||
-          !chart.series.any((item) => item.visible) ||
-          !chart.validFilters ||
-          chart.title.trim().isEmpty ||
-          chart.compatibilityIssue != null ||
-          (width != null && (!width.isFinite || width < 0.000001))) {
-        throw const FormatException('Invalid saved chart');
+      // A stale trend switch could change a histogram's axis on the dashboard.
+      if (chart.kind == ChartKind.histogram && chart.showDailySwitch) {
+        chart.grouping = ChartGrouping.buckets;
       }
+      if (!chart.supportsDailySwitch) chart.showDailySwitch = false;
+      if (chart.series.isEmpty) throw const FormatException('Empty chart');
       // Older quick controls could persist Mean for a volume chart.
       if (!chart.statistics.contains(chart.statistic)) {
         chart.statistic = chart.statistics.first;
+      }
+      if (!chart.isValidConfiguration) {
+        throw const FormatException('Invalid saved chart');
       }
     }
     return profile;

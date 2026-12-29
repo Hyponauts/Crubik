@@ -53,7 +53,9 @@ class _AnalyzeViewState extends State<AnalyzeView>
   ChartDefinition? _editor;
   int? _editIndex;
   ChartDefinition? _pendingDraft;
-  final _drafts = <String, (ChartDefinition, ChartDefinition)>{};
+  var _filterDraft = ChartFilterDraft();
+  final _drafts =
+      <String, (ChartDefinition?, ChartDefinition, ChartFilterDraft)>{};
   GlobalKey<SessionsViewState> _sessions = GlobalKey();
   bool get _history => _sections.index == 1;
   late bool _visitedCharts = !_history;
@@ -120,19 +122,26 @@ class _AnalyzeViewState extends State<AnalyzeView>
         _historyTabs.index = 0;
         _sessions = GlobalKey();
         if (_dataSession != null) {
-          if (_editor != null && _pendingDraft != null) {
-            _drafts[_dataSession!] = (_editor!, _pendingDraft!);
+          if (_editor != null &&
+              (_pendingDraft != null || _filterDraft.filtersChanged)) {
+            final original = _editIndex == null ? null : _charts[_editIndex!];
+            _drafts[_dataSession!] = (
+              original,
+              _pendingDraft ?? _editor!,
+              _filterDraft,
+            );
           }
           final resume = _drafts.remove(_session);
           _pendingDraft = resume?.$2;
           _editor = resume?.$2;
+          _filterDraft = resume?.$3 ?? ChartFilterDraft();
           // Never overwrite another chart if a shared dashboard was reordered.
-          final index = resume == null ? -1 : _charts.indexOf(resume.$1);
+          final index = resume?.$1 == null ? -1 : _charts.indexOf(resume!.$1!);
           _editIndex = index < 0 ? null : index;
         }
       }
-      _data?.dispose();
-      _data = ChartData(
+      if (_dataSession != _session) _data?.dispose();
+      _data = ChartData.refresh(
         widget.practice,
         previous: _dataSession == _session ? _data : null,
       );
@@ -157,12 +166,14 @@ class _AnalyzeViewState extends State<AnalyzeView>
                     key: ObjectKey(_editor),
                     original: _editIndex == null ? null : _charts[_editIndex!],
                     initial: _editor!,
+                    filterDraft: _filterDraft,
                     onDraftChanged: (draft) => _pendingDraft = draft,
                     data: data,
                     range: _range,
                     editing: _editIndex != null,
                     onCancel: () => setState(() {
                       _pendingDraft = null;
+                      _filterDraft = ChartFilterDraft();
                       _editor = null;
                       _editIndex = null;
                     }),
@@ -178,6 +189,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                         _charts[_editIndex!] = chart;
                       }
                       _pendingDraft = null;
+                      _filterDraft = ChartFilterDraft();
                       _editor = null;
                       _editIndex = null;
                     }),
