@@ -52,6 +52,8 @@ class _AnalyzeViewState extends State<AnalyzeView>
   SolveMethodConfig? _dataMethod;
   ChartDefinition? _editor;
   int? _editIndex;
+  ChartDefinition? _pendingDraft;
+  final _drafts = <String, (ChartDefinition, ChartDefinition)>{};
   GlobalKey<SessionsViewState> _sessions = GlobalKey();
   bool get _history => _sections.index == 1;
   late bool _visitedCharts = !_history;
@@ -118,12 +120,22 @@ class _AnalyzeViewState extends State<AnalyzeView>
         _historyTabs.index = 0;
         _sessions = GlobalKey();
         if (_dataSession != null) {
-          _editor = null;
-          _editIndex = null;
+          if (_editor != null && _pendingDraft != null) {
+            _drafts[_dataSession!] = (_editor!, _pendingDraft!);
+          }
+          final resume = _drafts.remove(_session);
+          _pendingDraft = resume?.$2;
+          _editor = resume?.$2;
+          // Never overwrite another chart if a shared dashboard was reordered.
+          final index = resume == null ? -1 : _charts.indexOf(resume.$1);
+          _editIndex = index < 0 ? null : index;
         }
       }
       _data?.dispose();
-      _data = ChartData(widget.practice);
+      _data = ChartData(
+        widget.practice,
+        previous: _dataSession == _session ? _data : null,
+      );
       _dataSession = _session;
       _dataRevision = widget.practice.historyRevision;
       _dataMethod = method;
@@ -143,11 +155,14 @@ class _AnalyzeViewState extends State<AnalyzeView>
             child: _editor != null
                 ? ChartEditor(
                     key: ObjectKey(_editor),
+                    original: _editIndex == null ? null : _charts[_editIndex!],
                     initial: _editor!,
+                    onDraftChanged: (draft) => _pendingDraft = draft,
                     data: data,
                     range: _range,
                     editing: _editIndex != null,
                     onCancel: () => setState(() {
+                      _pendingDraft = null;
                       _editor = null;
                       _editIndex = null;
                     }),
@@ -162,6 +177,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                       } else {
                         _charts[_editIndex!] = chart;
                       }
+                      _pendingDraft = null;
                       _editor = null;
                       _editIndex = null;
                     }),
@@ -278,7 +294,9 @@ class _AnalyzeViewState extends State<AnalyzeView>
         allowDashboard: false,
         data: data,
       );
-      if (mounted && next != null) _save(() => _profile.range = next);
+      if (mounted && next != null && identical(data, _data)) {
+        _save(() => _profile.range = next);
+      }
     },
     icon: const Icon(Icons.date_range_outlined, size: 18),
     label: Row(
@@ -297,15 +315,6 @@ class _AnalyzeViewState extends State<AnalyzeView>
   );
   Widget _dashboard(ChartData data) => Column(
     children: [
-      if (_hasOverride)
-        Text(
-          'SESSION DASHBOARD · ${widget.practice.selectedSession.name}',
-          style: const TextStyle(
-            color: CrubikColors.muted,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
       if (!_inlinePeriod) _periodButton(data),
       if (!_inlinePeriod) const SizedBox(height: 4),
       Expanded(
@@ -329,7 +338,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                     child: Padding(
                       padding: EdgeInsets.all(18),
                       child: Text(
-                        'No charts yet. Use Explore to create one.',
+                        'No charts yet. Use Add chart to create one.',
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -374,38 +383,58 @@ class _AnalyzeViewState extends State<AnalyzeView>
                     ),
                   );
                 }
-                return Padding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          key: const Key('dashboard-layout'),
-                          icon: const Icon(
-                            Icons.dashboard_customize_outlined,
-                            size: 19,
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _hasOverride
+                          ? 'SESSION DASHBOARD · ${widget.practice.selectedSession.name}'
+                          : 'PROFILE DASHBOARD',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CrubikColors.muted,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2, bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const Key('dashboard-layout'),
+                              icon: const Icon(
+                                Icons.dashboard_customize_outlined,
+                                size: 19,
+                              ),
+                              label: const Text('SETTINGS'),
+                              onPressed: _editLayout,
+                            ),
                           ),
-                          label: const Text('SETTINGS'),
-                          onPressed: _editLayout,
-                        ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const Key('dashboard-explore'),
+                              icon: const Icon(
+                                Icons.add_chart_rounded,
+                                size: 19,
+                              ),
+                              label: const Text('ADD CHART'),
+                              onPressed: () => setState(() {
+                                _editIndex = null;
+                                _editor = ChartDefinition(
+                                  title: 'New chart',
+                                  series: [ChartSeries()],
+                                );
+                              }),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton.icon(
-                          key: const Key('dashboard-explore'),
-                          icon: const Icon(Icons.add_chart_rounded, size: 19),
-                          label: const Text('EXPLORE'),
-                          onPressed: () => setState(() {
-                            _editIndex = null;
-                            _editor = ChartDefinition(
-                              title: 'New chart',
-                              series: [ChartSeries()],
-                            );
-                          }),
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 );
               },
             );

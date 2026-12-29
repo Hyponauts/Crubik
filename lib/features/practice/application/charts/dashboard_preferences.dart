@@ -30,14 +30,31 @@ class DashboardProfile {
     'range': _rangeJson(range),
     'singleColumn': singleColumn,
   };
-  factory DashboardProfile.fromJson(Map<String, dynamic> json) =>
-      DashboardProfile(
-        charts: (json['charts'] as List)
-            .map((item) => _readChart((item as Map).cast<String, dynamic>()))
-            .toList(),
-        range: _readRange((json['range'] as Map).cast<String, dynamic>()),
-        singleColumn: json['singleColumn'] == true,
-      );
+  factory DashboardProfile.fromJson(Map<String, dynamic> json) {
+    final profile = DashboardProfile(
+      charts: (json['charts'] as List)
+          .map((item) => _readChart((item as Map).cast<String, dynamic>()))
+          .toList(),
+      range: _readRange((json['range'] as Map).cast<String, dynamic>()),
+      singleColumn: json['singleColumn'] == true,
+    );
+    for (final chart in profile.charts) {
+      final width = chart.bucketWidth;
+      if (chart.series.isEmpty ||
+          !chart.series.any((item) => item.visible) ||
+          !chart.validFilters ||
+          chart.title.trim().isEmpty ||
+          chart.compatibilityIssue != null ||
+          (width != null && (!width.isFinite || width < 0.000001))) {
+        throw const FormatException('Invalid saved chart');
+      }
+      // Older quick controls could persist Mean for a volume chart.
+      if (!chart.statistics.contains(chart.statistic)) {
+        chart.statistic = chart.statistics.first;
+      }
+    }
+    return profile;
+  }
 }
 
 class DashboardPreferences {
@@ -78,15 +95,27 @@ class DashboardPreferences {
   });
   factory DashboardPreferences.decode(String value) {
     final json = jsonDecode(value) as Map<String, dynamic>;
+    DashboardProfile? read(Object? entry) {
+      try {
+        return DashboardProfile.fromJson(
+          (entry as Map).cast<String, dynamic>(),
+        );
+      } on FormatException {
+        return null;
+      } on ArgumentError {
+        return null;
+      } on TypeError {
+        return null;
+      }
+    }
+
     return DashboardPreferences(
-      shared: DashboardProfile.fromJson(
-        (json['shared'] as Map).cast<String, dynamic>(),
-      ),
+      shared: read(json['shared']),
       overrides: {
         for (final entry in (json['overrides'] as Map).entries)
-          entry.key as String: DashboardProfile.fromJson(
-            (entry.value as Map).cast<String, dynamic>(),
-          ),
+          if (entry.key is String)
+            if (read(entry.value) case final profile?)
+              entry.key as String: profile,
       },
     );
   }
@@ -98,12 +127,25 @@ Map<String, Object?> _boundJson(RangeBound bound) => {
   'count': bound.count,
   'unit': bound.unit.name,
 };
-RangeBound _readBound(Map<String, dynamic> json) => RangeBound(
-  RangeBoundKind.values.byName(json['kind'] as String),
-  date: json['date'] == null ? null : DateTime.parse(json['date'] as String),
-  count: json['count'] as int,
-  unit: RelativeUnit.values.byName(json['unit'] as String),
-);
+RangeBound _readBound(Map<String, dynamic> json) {
+  final bound = RangeBound(
+    RangeBoundKind.values.byName(json['kind'] as String),
+    date: json['date'] == null ? null : DateTime.parse(json['date'] as String),
+    count: json['count'] as int,
+    unit: RelativeUnit.values.byName(json['unit'] as String),
+  );
+  if (bound.kind == RangeBoundKind.date && bound.date == null ||
+      const {
+            RangeBoundKind.solve,
+            RangeBoundKind.relative,
+            RangeBoundKind.recent,
+          }.contains(bound.kind) &&
+          bound.count < 1) {
+    throw const FormatException('Invalid period boundary');
+  }
+  return bound;
+}
+
 Map<String, Object?> _rangeJson(ChartRange range) => {
   'inheritsDashboard': range.inheritsDashboard,
   'from': _boundJson(range.from),
@@ -119,16 +161,28 @@ Map<String, Object?> _filterJson(ChartFilter filter) => {
   'operator': filter.operator,
   'value': filter.value,
   'allMembers': filter.allMembers,
+  if (filter.children != null) ...{
+    'children': filter.children!.map(_filterJson).toList(),
+    'any': filter.any,
+  },
 };
-List<ChartFilter> _readFilters(List<dynamic> filters) => [
-  for (final filter in filters)
-    ChartFilter(
-      field: filter['field'] as String,
-      operator: filter['operator'] as String,
-      value: filter['value'] as String,
-      allMembers: filter['allMembers'] == true,
-    ),
-];
+List<ChartFilter> _readFilters(List<dynamic> filters, [int depth = 0]) {
+  if (depth > 10) throw const FormatException('Too many filter groups');
+  return [
+    for (final filter in filters)
+      ChartFilter(
+        field: filter['field'] as String,
+        operator: filter['operator'] as String,
+        value: filter['value'] as String,
+        allMembers: filter['allMembers'] == true,
+        children: filter['children'] == null
+            ? null
+            : _readFilters(filter['children'] as List, depth + 1),
+        any: filter['any'] == true,
+      ),
+  ];
+}
+
 Map<String, Object?> _seriesJson(ChartSeries series) => {
   'measurement': series.measurement,
   'metric': series.metric.name,
@@ -161,7 +215,9 @@ Map<String, Object?> _chartJson(ChartDefinition chart) => {
   'quickControl': chart.quickControl.name,
   'bucketWidth': chart.bucketWidth,
   'showDailySwitch': chart.showDailySwitch,
-  'componentSwitch': chart.componentSwitch.name,
+  // Keep the legacy key readable by earlier builds; series are authoritative.
+  'componentSwitch':
+      chart.series.firstOrNull?.component.name ?? ChartComponent.full.name,
   'quickOptions': chart.quickOptions?.toList(),
 };
 ChartDefinition _readChart(Map<String, dynamic> json) => ChartDefinition(
@@ -179,8 +235,5 @@ ChartDefinition _readChart(Map<String, dynamic> json) => ChartDefinition(
   quickControl: QuickControl.values.byName(json['quickControl'] as String),
   bucketWidth: (json['bucketWidth'] as num?)?.toDouble(),
   showDailySwitch: json['showDailySwitch'] == true,
-  componentSwitch: ChartComponent.values.byName(
-    json['componentSwitch'] as String,
-  ),
   quickOptions: (json['quickOptions'] as List?)?.cast<String>().toSet(),
 );

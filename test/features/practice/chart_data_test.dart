@@ -10,6 +10,61 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/practice_controller_factory.dart';
 
 void main() {
+  test(
+    'calendar Ao honours the selected statistic and includes only contributing windows',
+    () async {
+      final repository = MemorySolveHistoryRepository();
+      final start = DateTime(2026, 12, 1);
+      for (final (i, seconds) in [10, 20, 30, 40, 50, 60].indexed) {
+        await repository.add(
+          SolveRecord(
+            id: 's$i',
+            scramble: 'R',
+            elapsed: Duration(seconds: seconds),
+            moveCount: i == 0 ? 50 : 0,
+            inputSource: SolveInputSource.manual,
+            createdAt: start.add(Duration(minutes: i)),
+          ),
+        );
+      }
+      final practice = createTestPracticeController(repository: repository);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      final data = ChartData(practice, now: start);
+      addTearDown(data.dispose);
+      const range = ChartRange.lastYear();
+      final chart = ChartDefinition(
+        title: 'Ao',
+        series: [ChartSeries(source: ChartSource.ao5)],
+        grouping: ChartGrouping.day,
+        statistic: ChartStatistic.mean,
+      );
+      for (final (stat, expected, count) in [
+        (ChartStatistic.mean, 35, 2),
+        (ChartStatistic.sum, 70, 2),
+        (ChartStatistic.last, 40, 1),
+      ]) {
+        chart.statistic = stat;
+        final plot = data.evaluate(chart, range);
+        expect(plot.series.single.values, [expected]);
+        expect(plot.series.single.contributors.single, hasLength(count));
+        expect(data.evaluate(chart, range), same(plot));
+      }
+      chart.series = [ChartSeries(metric: ChartMetric.turns)];
+      chart.statistic = ChartStatistic.mean;
+      expect(data.evaluate(chart, range).series.single.values, [50]);
+    },
+  );
+
+  test('practice volume keeps its count unit when switching periods', () {
+    final chart = defaultCharts()[2]..quickControl = QuickControl.grouping;
+    chart.selectQuickValue(ChartGrouping.month.label);
+    expect(chart.statistic, ChartStatistic.perDay);
+    chart.statistic = ChartStatistic.count;
+    chart.selectQuickValue(ChartGrouping.day.label);
+    expect(chart.statistic, ChartStatistic.count);
+  });
+
   test('Auto uses the median solve count across active days only', () async {
     Future<String> group(List<int> counts) async {
       final repository = MemorySolveHistoryRepository();
@@ -179,6 +234,12 @@ void main() {
         ),
         unorderedEquals([SolveOutcome.dnf, SolveOutcome.dns]),
       );
+      expect(
+        plot.series.single.contributors.single.map(
+          (result) => result.resultLabel,
+        ),
+        unorderedEquals(['DNF', 'DNS']),
+      );
       chart.filters.add(QuickFilter.excludeDnf.rule());
       expect(
         data
@@ -313,6 +374,28 @@ void main() {
         valid.series.single.contributors.single.single.anchor.id,
         'solve-5',
       );
+      // Filter official Ao values, never the individual attempts of an Ao.
+      chart.filters = [
+        QuickFilter.excludeDnf.rule(),
+        ChartFilter(
+          children: [
+            ChartFilter(value: '20'),
+            ChartFilter(value: '26'),
+          ],
+          any: true,
+        ),
+      ];
+      final plotWithGroup = data.evaluate(chart, const ChartRange.lastYear());
+      expect(
+        plotWithGroup.series.single.contributors.single.single.anchor.id,
+        'solve-5',
+      );
+      chart.filters.last.any = false;
+      expect(data.evaluate(chart, const ChartRange.lastYear()).isEmpty, isTrue);
+      chart.filters = [
+        QuickFilter.verifiedTime.rule(),
+        QuickFilter.excludeDnf.rule(),
+      ];
       chart.filters.last.allMembers = true;
       final clean = data.evaluate(chart, const ChartRange.lastYear());
       expect(
@@ -392,6 +475,30 @@ void main() {
       expect(plot.series.single.values, [2.0]);
       expect(plot.series.single.contributors.single, hasLength(2));
       expect(practice.analysisForCached('solve-0'), isNull);
+      final skip = ChartFilter(
+        field: 'PLL skipped',
+        operator: '=',
+        value: 'true',
+      );
+      chart.filters = [skip];
+      expect(data.evaluate(chart, range).series.single.values, [0]);
+      skip.operator = '≠';
+      expect(data.evaluate(chart, range).series.single.values, [4]);
+      final noSkips = ChartDefinition(
+        title: 'Only solves with no skipped steps',
+        series: [ChartSeries()],
+        grouping: ChartGrouping.day,
+        statistic: ChartStatistic.count,
+        filters: [QuickFilter.noSkippedSteps.rule()],
+      );
+      final fresh = ChartData(practice, now: start);
+      addTearDown(fresh.dispose);
+      expect(fresh.needsStepData(noSkips), isTrue);
+      await fresh.loadStepData(noSkips, range);
+      final included = fresh.evaluate(noSkips, range).series.single;
+      expect(included.values, [1]);
+      expect(included.contributors.single.single.anchor.id, 'solve-0');
+
       final telemetry = ChartDefinition(
         title: 'Training',
         series: [

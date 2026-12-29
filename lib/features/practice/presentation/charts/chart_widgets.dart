@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../application/charts/chart_config.dart';
 import '../../application/charts/chart_data.dart';
 import '../widgets/chart_inspector.dart';
+import '../widgets/chart_legend.dart';
 import '../widgets/history_position.dart';
 import '../widgets/practice_formatters.dart';
 import 'chart_plot.dart';
@@ -63,7 +64,7 @@ class FieldPair extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      if (constraints.maxWidth < 300) {
+      if (constraints.maxWidth < MediaQuery.textScalerOf(context).scale(300)) {
         return Column(children: [first, const SizedBox(height: 10), second]);
       }
       return Row(
@@ -178,7 +179,7 @@ class _RangeDialogState extends State<_RangeDialog> {
                   builder: (context, constraints) {
                     final width =
                         constraints.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(220)
+                            MediaQuery.textScalerOf(context).scale(290)
                         ? constraints.maxWidth
                         : (constraints.maxWidth - 8) / 2;
                     return Wrap(
@@ -356,23 +357,17 @@ class _RangeBoundEditor extends StatelessWidget {
         ].contains(bound.kind)) ...[
           const SizedBox(height: 16),
           if (bound.kind == RangeBoundKind.relative)
-            Row(
-              children: [
-                Expanded(flex: 2, child: _countField()),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 3,
-                  child: ChartSelect(
-                    label: 'Unit',
-                    value: bound.unit,
-                    values: RelativeUnit.values,
-                    display: (unit) => unit.ago(bound.count),
-                    onChanged: (unit) => onChanged(
-                      RangeBound(bound.kind, count: bound.count, unit: unit),
-                    ),
-                  ),
+            FieldPair(
+              _countField(),
+              ChartSelect(
+                label: 'Unit',
+                value: bound.unit,
+                values: RelativeUnit.values,
+                display: (unit) => unit.ago(bound.count),
+                onChanged: (unit) => onChanged(
+                  RangeBound(bound.kind, count: bound.count, unit: unit),
                 ),
-              ],
+              ),
             )
           else
             _countField(),
@@ -464,6 +459,38 @@ class _ChartPanelState extends State<ChartPanel> {
     );
   }
 
+  String _emptyMessage() {
+    if (data.solves.isEmpty) return 'No solves in this session yet.';
+    if (!chart.series.any((item) => item.visible)) {
+      return 'Select a series in the legend.';
+    }
+    final range = data.resolveRange(
+      chart.range.inheritsDashboard ? widget.range : chart.range,
+    );
+    final attempts = data.results[ChartSource.single]!.where(
+      (item) =>
+          item.position >= range.minPosition &&
+          item.position <= range.maxPosition &&
+          !item.date.isBefore(range.start) &&
+          item.date.isBefore(range.end),
+    );
+    if (attempts.isEmpty) {
+      return 'No solves in this period. Try a wider period.';
+    }
+    if (data.needsStepData(chart) &&
+        !attempts.any(
+          (item) =>
+              item.anchor.hasRecording || item.anchor.hasUsableStepAnalysis,
+        )) {
+      return 'No step telemetry in this period.';
+    }
+    if (chart.filters.isNotEmpty ||
+        chart.series.any((item) => item.filters.isNotEmpty)) {
+      return 'No matching values. Check the filters and data availability.';
+    }
+    return 'No values for this metric in the selected period.';
+  }
+
   Widget _buildChart(BuildContext context, {required bool loading}) {
     final problem = chart.compatibilityIssue;
     final plot = problem == null && !loading
@@ -474,6 +501,9 @@ class _ChartPanelState extends State<ChartPanel> {
             unit: '',
             grouping: chart.grouping.label,
           );
+    final volume = chart.series.every(
+      (item) => item.metric == ChartMetric.attempts,
+    );
     final isTrend = chart.showDailySwitch;
     final quickValues = chart
         .quickValues(data.segments)
@@ -498,7 +528,14 @@ class _ChartPanelState extends State<ChartPanel> {
                     top: PracticePanel.compactInset,
                     bottom: 10,
                   ),
-                  child: PracticeSectionLabel(chart.title.toUpperCase()),
+                  child: Text(
+                    chart.title.toUpperCase(),
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: CrubikColors.muted,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
                 ),
               ),
               if (quickValues.isNotEmpty || isTrend)
@@ -538,6 +575,8 @@ class _ChartPanelState extends State<ChartPanel> {
                           : ChartGrouping.day;
                       chart.statistic = chart.grouping == ChartGrouping.attempt
                           ? ChartStatistic.observed
+                          : volume
+                          ? ChartStatistic.count
                           : ChartStatistic.mean;
                     } else {
                       chart.selectQuickValue(value.substring(6));
@@ -593,36 +632,32 @@ class _ChartPanelState extends State<ChartPanel> {
               ),
             ),
           if (chart.quickControl == QuickControl.compare)
-            Wrap(
-              spacing: 5,
-              runSpacing: 4,
-              children: [
+            ChartLegend(
+              items: [
                 for (final (index, series) in chart.series.indexed)
-                  _LegendChip(
+                  (
                     label:
                         series.segment == 'Entire solve' &&
                             series.filters.isEmpty
                         ? series.source.label
                         : series.label,
-                    color: plotColor(index),
-                    selected: series.visible,
-                    onSelected: () {
-                      series.visible = !series.visible;
-                      widget.onChanged();
-                    },
+                    color: plotColor(chart.colorIndexFor(index)),
                   ),
               ],
+              isVisible: (index) => chart.series[index].visible,
+              onToggle: (index) {
+                final series = chart.series[index];
+                series.visible = !series.visible;
+                widget.onChanged();
+              },
             )
           else if (plot.series.length > 1)
-            Wrap(
-              spacing: 10,
-              runSpacing: 4,
-              children: [
+            ChartLegend(
+              items: [
                 for (final series in plot.series)
-                  _LegendChip(
+                  (
                     label: series.label.replaceAll(' · Single', ''),
                     color: plotColor(series.colorIndex),
-                    selected: true,
                   ),
               ],
             ),
@@ -651,6 +686,7 @@ class _ChartPanelState extends State<ChartPanel> {
                   selected: selected,
                   key: ValueKey('plot-${chart.title}'),
                   data: plot,
+                  emptyMessage: plot.isEmpty ? _emptyMessage() : '',
                   kind: chart.kind,
                   height: widget.height,
                   onMiss: hide,
@@ -731,7 +767,9 @@ class _ChartPanelState extends State<ChartPanel> {
           ChartReading(
             label: part.label.replaceAll(' · Single', ''),
             value: part.values[point] == null
-                ? part.contributors[point].lastOrNull?.resultLabel ?? '—'
+                ? part.contributors[point].lastOrNull?.time == null
+                      ? part.contributors[point].lastOrNull?.resultLabel ?? '—'
+                      : '—'
                 : format(part.values[point]),
             color: plotColor(part.colorIndex),
             share: stacked && total > 0 && part.values[point] != null
@@ -766,74 +804,13 @@ class _ChartPanelState extends State<ChartPanel> {
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelSmall,
           ),
-          result: member.resultLabel,
+          result: member.average == null
+              ? formatSolveResult(member.anchor)
+              : member.average!.elapsed == null
+              ? member.resultLabel
+              : formatPracticeDuration(member.average!.elapsed!),
         );
       },
     );
   }
-}
-
-class _LegendChip extends StatelessWidget {
-  const _LegendChip({
-    required this.label,
-    required this.color,
-    required this.selected,
-    this.onSelected,
-  });
-  final String label;
-  final Color color;
-  final bool selected;
-  final VoidCallback? onSelected;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: onSelected != null,
-    selected: selected,
-    child: InkWell(
-      onTap: onSelected,
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: onSelected == null ? 0 : 7,
-          vertical: 5,
-        ),
-        decoration: onSelected == null
-            ? null
-            : BoxDecoration(
-                color: selected
-                    ? color.withValues(alpha: .10)
-                    : Colors.transparent,
-                border: Border.all(
-                  color: selected
-                      ? color.withValues(alpha: .5)
-                      : CrubikColors.border,
-                ),
-                borderRadius: BorderRadius.circular(7),
-              ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                color: selected ? color : CrubikColors.muted,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: selected ? CrubikColors.text : CrubikColors.muted,
-                  fontSize: 11,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

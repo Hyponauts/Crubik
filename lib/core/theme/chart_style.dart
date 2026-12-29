@@ -8,6 +8,10 @@ import 'app_theme.dart';
 typedef ChartAxis = ({double min, double max, double step});
 
 abstract final class CrubikChartStyle {
+  static const recognition = Color(0xFFFFAA89);
+  static const execution = Color(0xFF72C8E8);
+  static const tps = CrubikColors.primaryAccent;
+
   static ChartAxis axis(double low, double maxValue, {required bool fit}) {
     if (maxValue <= 0) return (min: 0.0, max: 4.0, step: 1.0);
 

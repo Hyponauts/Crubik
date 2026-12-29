@@ -14,15 +14,16 @@ import '../../domain/solve_method.dart';
 import '../../domain/solve_record.dart';
 import '../../domain/solve_recording.dart';
 import 'chart_inspector.dart';
+import 'chart_legend.dart';
 import 'chart_zoom_viewport.dart';
 import 'history_position.dart';
 import 'practice_formatters.dart';
 import 'practice_panel.dart';
 import 'solve_evidence_icon.dart';
 
-const _recognitionColor = Color(0xFFC0AAEC);
-const _executionColor = Color(0xFF62C7D4);
-const _tpsColor = Color(0xFF79CFA8);
+const _recognitionColor = CrubikChartStyle.recognition;
+const _executionColor = CrubikChartStyle.execution;
+const _tpsColor = CrubikChartStyle.tps;
 final _averageRecognitionColor = _averageColor(_recognitionColor);
 final _averageExecutionColor = _averageColor(_executionColor);
 
@@ -521,7 +522,7 @@ class _AverageOverview extends StatelessWidget {
     return _StageColumnChart(
       axis: axis,
       suffix: 's',
-      legend: const _ChartLegend(
+      legend: const ChartLegend(
         items: [
           (color: _recognitionColor, label: 'Recognition'),
           (color: _executionColor, label: 'Execution'),
@@ -939,7 +940,7 @@ class _OverviewTab extends StatelessWidget {
       axis: axis,
       axisKey: const Key('overview-axis'),
       suffix: 's',
-      legend: _ChartLegend(
+      legend: ChartLegend(
         items: [
           (color: _recognitionColor, label: 'Recognition'),
           (color: _executionColor, label: 'Execution'),
@@ -970,51 +971,6 @@ List<SolveStageAnalysis> _completedSteps(SolveAnalysis? analysis) =>
 
 int _stackedTimingMicroseconds(Duration? recognition, Duration? execution) =>
     (recognition?.inMicroseconds ?? 0) + (execution?.inMicroseconds ?? 0);
-
-class _ChartLegend extends StatelessWidget {
-  const _ChartLegend({required this.items});
-
-  final List<({Color color, String label})> items;
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    alignment: WrapAlignment.end,
-    spacing: 10,
-    runSpacing: 3,
-    children: [
-      for (final item in items)
-        _LegendItem(color: item.color, label: item.label),
-    ],
-  );
-}
-
-class _LegendItem extends StatelessWidget {
-  const _LegendItem({required this.color, required this.label});
-
-  final Color color;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        width: 7,
-        height: 7,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      ),
-      const SizedBox(width: 3),
-      Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: CrubikColors.muted,
-          fontSize: 8,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    ],
-  );
-}
 
 ChartAxis _durationAxis(double value) {
   final desiredStep = math.max(1.0, value / 6);
@@ -1099,7 +1055,7 @@ class _StageColumnChart extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(2, 6, 2, 2),
     child: Column(
       children: [
-        Align(alignment: Alignment.centerRight, child: legend),
+        Align(alignment: AlignmentDirectional.centerStart, child: legend),
         const SizedBox(height: 6),
         Expanded(
           child: LayoutBuilder(
@@ -1792,7 +1748,7 @@ class _StageTpsChart extends StatelessWidget {
       axis: axis,
       axisKey: const Key('tps-axis'),
       suffix: '',
-      legend: _ChartLegend(
+      legend: ChartLegend(
         items: [
           (color: _tpsColor, label: 'TPS'),
           if (showAverage) (color: averageColor, label: 'TPS Ao100'),

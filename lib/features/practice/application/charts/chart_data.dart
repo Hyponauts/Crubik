@@ -7,6 +7,7 @@ import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 
 import 'chart_config.dart';
+import 'dashboard_preferences.dart';
 
 double? _mean(Iterable<double?> numbers) {
   final values = numbers.whereType<double>().toList();
@@ -51,7 +52,9 @@ class ChartResult {
       : _seconds(average!.elapsed);
   String get label => '${source.label} #${sourcePosition ?? position}';
   String get resultLabel =>
-      time?.toStringAsFixed(2) ?? (isDnf ? 'DNF' : 'Result unavailable');
+      average == null && anchor.outcome == SolveOutcome.dns
+      ? 'DNS'
+      : time?.toStringAsFixed(2) ?? (isDnf ? 'DNF' : 'Result unavailable');
 }
 
 class PlotSeries {
@@ -103,10 +106,21 @@ typedef _StageMetrics = ({
 });
 
 class ChartData {
-  ChartData(this._practice, {DateTime? now})
+  ChartData(this._practice, {DateTime? now, ChartData? previous})
     : method = _practice.selectedSession.method,
       referenceDate = (now ?? DateTime.now()).toLocal() {
     solves = _practice.solves.reversed.toList();
+    // Only an unchanged chronological prefix preserves earlier rolling windows.
+    if (previous != null &&
+        previous.method.matches(method) &&
+        identical(previous._practice, _practice) &&
+        previous.solves.length < solves.length &&
+        previous.solves.indexed.every(
+          (entry) => identical(entry.$2, solves[entry.$1]),
+        )) {
+      _measurements.addAll(previous._measurements);
+      _metrics.addAll(previous._metrics);
+    }
     results = {for (final source in ChartSource.values) source: []};
     final byId = <String, ChartResult>{};
     final eligibleIndex = <String, int>{};
@@ -231,7 +245,11 @@ class ChartData {
 
   bool needsStepData(ChartDefinition chart) {
     bool needsSteps(ChartFilter filter) =>
-        filter.field == 'Regrips' || filter.field.endsWith(' skipped');
+        (filter.children?.any(needsSteps) ?? false) ||
+        filter.field == 'Steps skipped' ||
+        filter.field == 'Telemetry' ||
+        filter.field == 'Regrips' ||
+        ChartFilter.isStepFlag(filter.field);
     return chart.filters.any(needsSteps) ||
         chart.series
             .where((series) => series.visible)
@@ -286,14 +304,22 @@ class ChartData {
     await _pending.putIfAbsent(solve.id, () async {
       try {
         final analysis = await _practice.analysisForChart(solve);
-        if (!_disposed) _measurements[solve.id] = _stageMetrics(analysis);
+        if (!_disposed) {
+          _measurements[solve.id] = _stageMetrics(analysis);
+          _plots.clear();
+          _metrics.clear();
+        }
       } finally {
         _pending.remove(solve.id);
       }
     });
   }
 
-  void dispose() => _disposed = true;
+  void dispose() {
+    _disposed = true;
+    _plots.clear();
+    _metrics.clear();
+  }
 
   List<_StageMetrics>? _stageMetrics(SolveAnalysis? analysis) =>
       analysis == null || !analysis.supportsStepAverages
@@ -341,7 +367,9 @@ class ChartData {
         spec.component == ChartComponent.full) {
       if (spec.metric == ChartMetric.time) return _seconds(solve.elapsed);
       if (spec.metric == ChartMetric.turns) {
-        return solve.isMoveCountReliable ? solve.moveCount.toDouble() : null;
+        return solve
+            .measuredTurnCountFor(_practice.analysisForCached(solve.id))
+            ?.toDouble();
       }
       if (spec.metric == ChartMetric.tps) return solve.turnsPerSecond;
     }
@@ -379,7 +407,25 @@ class ChartData {
         : duration;
   }
 
+  final _metrics =
+      <
+        (ChartSource, ChartMetric, String, ChartComponent),
+        Map<String, double?>
+      >{};
+
   double? _measure(ChartResult result, ChartSeries spec) {
+    final key = (result.source, spec.metric, spec.segment, spec.component);
+    if (!_metrics.containsKey(key) && _metrics.length >= 32) {
+      _metrics.remove(_metrics.keys.first);
+    }
+    final values = _metrics.putIfAbsent(key, () => {});
+    return values.putIfAbsent(
+      result.anchor.id,
+      () => _computeMetric(result, spec),
+    );
+  }
+
+  double? _computeMetric(ChartResult result, ChartSeries spec) {
     if (spec.metric == ChartMetric.time &&
         spec.segment == 'Entire solve' &&
         spec.component == ChartComponent.full) {
@@ -401,6 +447,9 @@ class ChartData {
   bool _matches(ChartResult result, List<ChartFilter> filters, bool any) {
     if (filters.isEmpty) return true;
     bool matches(ChartFilter filter) {
+      if (filter.children case final children?) {
+        return _matches(result, children, filter.any);
+      }
       bool compare(ChartResult value) {
         if (filter.field == 'Verified time' || filter.field == 'Telemetry') {
           final present = filter.field == 'Verified time'
@@ -408,9 +457,11 @@ class ChartData {
                     ? value.anchor.isAverageEligible
                     : value.average!.status != SolveAverageStatus.unavailable
               : value.retained.any(
-                  (solve) => solve.canContributeStepData(
-                    _practice.analysisForCached(solve.id),
-                  ),
+                  (solve) => _measurements.containsKey(solve.id)
+                      ? solve.hasVerifiedTime && _measurements[solve.id] != null
+                      : solve.canContributeStepData(
+                          _practice.analysisForCached(solve.id),
+                        ),
                 );
           return filter.operator == '≠'
               ? present != (filter.value == 'true')
@@ -430,7 +481,7 @@ class ChartData {
               ? method != filter.value
               : method == filter.value;
         }
-        if (filter.field.endsWith(' skipped')) {
+        if (ChartFilter.isStepFlag(filter.field)) {
           final segment = filter.field.replaceFirst(' skipped', '');
           if (segment != 'Steps') {
             final metric = _measure(
@@ -438,16 +489,13 @@ class ChartData {
               ChartSeries(metric: ChartMetric.skipped, segment: segment),
             );
             if (metric == null) return false;
-            return (metric > 0) == (filter.value == 'true');
+            final expected = filter.value == 'true';
+            return (metric > 0) ==
+                (filter.operator == '≠' ? !expected : expected);
           }
         }
-        final metric = switch (filter.field) {
-          'Solve time' || 'Inspection time' => ChartMetric.time,
-          'TPS' => ChartMetric.tps,
-          'Turns' => ChartMetric.turns,
-          'Regrips' => ChartMetric.regrips,
-          _ => ChartMetric.skipped,
-        };
+        final metric = ChartFilter.numericMetrics[filter.field];
+        if (metric == null) return false;
         final number = _measure(
           value,
           ChartSeries(
@@ -493,7 +541,22 @@ class ChartData {
         (result: result, value: _measure(result, part.series)),
   ];
 
+  // ChartData owns one history snapshot. Compare copies because quick controls
+  // mutate the original definitions in place. Bound retention during editing.
+  final _plots = <int, (DashboardProfile, PlotData)>{};
+
   PlotData evaluate(ChartDefinition chart, ChartRange dashboardRange) {
+    final settings = DashboardProfile(charts: [chart], range: dashboardRange);
+    final key = identityHashCode(chart);
+    final cached = _plots[key];
+    if (cached != null && cached.$1.hasSameSettings(settings)) return cached.$2;
+    final plot = _evaluate(chart, dashboardRange);
+    if (_plots.length >= 16) _plots.remove(_plots.keys.first);
+    _plots[key] = (settings.copy(), plot);
+    return plot;
+  }
+
+  PlotData _evaluate(ChartDefinition chart, ChartRange dashboardRange) {
     if (solves.isEmpty) {
       return PlotData(
         labels: const [],
@@ -519,12 +582,7 @@ class ChartData {
             (
               series: spec,
               label: chart.series.length == 1 ? spec.metric.label : spec.label,
-              color:
-                  chart.series.length == 2 &&
-                      chart.kind == ChartKind.stacked &&
-                      spec.component != ChartComponent.full
-                  ? (spec.component == ChartComponent.recognition ? 2 : 1)
-                  : index,
+              color: chart.colorIndexFor(index),
             ),
     ];
     var points = [
@@ -590,10 +648,7 @@ class ChartData {
     };
     if (grouping == ChartGrouping.attempt) {
       for (final result in results[ChartSource.single]!) {
-        if (result.position >= range.minPosition &&
-            result.position <= range.maxPosition &&
-            !result.date.isBefore(range.start) &&
-            result.date.isBefore(range.end)) {
+        if (_isInRange(result, range)) {
           keys.add('${result.position}');
         }
       }
@@ -663,7 +718,13 @@ class ChartData {
     final values = <double?>[];
     final contributors = <List<ChartResult>>[];
     for (final key in keys) {
-      final items = groups[key] ?? <_Point>[];
+      final group = groups[key] ?? <_Point>[];
+      final items =
+          grouping == ChartGrouping.attempt ||
+              chart.statistic == ChartStatistic.count ||
+              chart.statistic == ChartStatistic.last
+          ? group
+          : group.where((point) => point.value != null).toList();
       if (chart.statistic == ChartStatistic.perDay) {
         final start = grouping == ChartGrouping.period
             ? range.start
@@ -679,7 +740,6 @@ class ChartData {
       } else if (items.isEmpty) {
         values.add(null);
       } else if (grouping == ChartGrouping.attempt ||
-          part.series.source != ChartSource.single ||
           chart.statistic == ChartStatistic.last) {
         values.add(items.last.value);
       } else if (chart.statistic == ChartStatistic.sum) {
@@ -691,8 +751,7 @@ class ChartData {
       }
       contributors.add([
         for (final point
-            in part.series.source == ChartSource.single ||
-                    chart.statistic == ChartStatistic.count
+            in chart.statistic != ChartStatistic.last
                 ? items
                 : items.isEmpty
                 ? items

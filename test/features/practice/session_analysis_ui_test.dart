@@ -1437,8 +1437,8 @@ void main() {
           .data;
       final parts = overview.barGroups.first.barRods.single.rodStackItems;
       expect(parts, hasLength(2));
-      expect(parts.first.color, const Color(0xFFC0AAEC));
-      expect(parts.last.color, const Color(0xFF62C7D4));
+      expect(parts.first.color, const Color(0xFFFFAA89));
+      expect(parts.last.color, const Color(0xFF72C8E8));
       expect(parts.first.fromY, 0);
       expect(parts.first.toY, closeTo(parts.last.fromY, 0.00001));
       expect(parts.last.toY, greaterThan(parts.first.toY));

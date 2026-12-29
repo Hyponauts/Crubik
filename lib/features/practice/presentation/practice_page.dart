@@ -360,7 +360,7 @@ class _DesktopNavigation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 96,
+      width: MediaQuery.textScalerOf(context).scale(96).clamp(96.0, 168.0),
       child: Column(
         children: [
           const Padding(

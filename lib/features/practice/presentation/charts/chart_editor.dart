@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../../application/charts/chart_config.dart';
 import '../../application/charts/chart_data.dart';
+import '../../application/charts/dashboard_preferences.dart';
+import '../../domain/solve_method.dart';
 import 'chart_widgets.dart';
 
 class ChartEditor extends StatefulWidget {
   const ChartEditor({
+    this.original,
+    this.onDraftChanged,
     required this.initial,
     required this.data,
     required this.range,
@@ -17,6 +21,8 @@ class ChartEditor extends StatefulWidget {
     super.key,
   });
 
+  final ValueChanged<ChartDefinition>? onDraftChanged;
+  final ChartDefinition? original;
   final ChartDefinition initial;
   final ChartData data;
   final ChartRange range;
@@ -32,16 +38,16 @@ class _ChartEditorState extends State<ChartEditor> {
   late final ChartDefinition _draft = widget.initial.copy();
   late ChartDefinition _preview = _draft.copy();
   var _seriesIndex = 0;
-  late int _filterScope = _draft.filters.isEmpty
-      ? _draft.series.indexWhere((series) => series.filters.isNotEmpty)
-      : -1;
   late String? _expandedSection = _draft.grouping == ChartGrouping.buckets
       ? '3'
       : _draft.filters.isNotEmpty ||
             _draft.series.any((series) => series.filters.isNotEmpty)
       ? '2'
       : '1';
-  var _previewExpanded = true;
+  String? _widthText;
+  bool _invalidWidth = false;
+  bool _confirming = false;
+  bool? _previewExpanded;
   String? _adjustment;
 
   ChartSeries get _series => _draft.series[_seriesIndex];
@@ -68,12 +74,54 @@ class _ChartEditorState extends State<ChartEditor> {
             item.measurement == keep.measurement && !identical(item, keep),
       );
       _seriesIndex = _draft.series.indexOf(keep);
-      _filterScope = -1;
     }
+  }
+
+  Future<void> _cancel() async {
+    if (_confirming) return;
+    final original = DashboardProfile(
+      charts: [widget.original ?? widget.initial],
+    );
+    if (_editingFilters ||
+        _invalidWidth ||
+        !original.hasSameSettings(DashboardProfile(charts: [_draft]))) {
+      final initial = widget.initial;
+      _confirming = true;
+      final discard = await showDialog<bool>(
+        context: context,
+        useRootNavigator: false,
+        builder: (context) => AlertDialog(
+          title: const Text('Discard chart changes?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('KEEP EDITING'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('DISCARD'),
+            ),
+          ],
+        ),
+      );
+      _confirming = false;
+      if (!mounted || initial != widget.initial || discard != true) return;
+    }
+    widget.onCancel();
   }
 
   void _change(VoidCallback mutation) => setState(() {
     mutation();
+    // When a comparison is removed, keep the remaining series' restrictions
+    // editable in the common section, preserving each group's match mode.
+    if (_draft.series.length == 1 && _draft.series.single.filters.isNotEmpty) {
+      _mergeSingle(_draft);
+    }
+    if (_draft.grouping != ChartGrouping.buckets ||
+        _draft.bucketWidth == null) {
+      _invalidWidth = false;
+      _widthText = null;
+    }
     _adjustment = null;
     if (!_draft.availableKinds.contains(_draft.kind)) {
       _draft.kind = _draft.grouping == ChartGrouping.buckets
@@ -89,166 +137,159 @@ class _ChartEditorState extends State<ChartEditor> {
     _draft.quickOptions?.retainAll(choices);
     if (_draft.quickOptions?.isEmpty == true) _draft.quickOptions = null;
     _preview = _draft.copy();
+    widget.onDraftChanged?.call(_draft.copy());
   });
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Row(
-        children: [
-          IconButton(
-            tooltip: 'Back to dashboard',
-            icon: const Icon(Icons.arrow_back),
-            onPressed: widget.onCancel,
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('EXPLORE', style: Theme.of(context).textTheme.titleLarge),
-                Text(
-                  widget.editing ? 'Edit chart' : 'Create chart',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: CrubikColors.muted),
-                ),
-              ],
+  Widget build(BuildContext context) => PopScope(
+    canPop: !TickerMode.valuesOf(context).enabled,
+    onPopInvokedWithResult: (didPop, result) {
+      if (!didPop && TickerMode.valuesOf(context).enabled) _cancel();
+    },
+    child: Column(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Back to dashboard',
+              icon: const Icon(Icons.arrow_back),
+              onPressed: _cancel,
             ),
-          ),
-          IconButton(
-            tooltip: 'Cancel changes',
-            onPressed: widget.onCancel,
-            icon: const Icon(Icons.close),
-          ),
-        ],
-      ),
-      const SizedBox(height: 8),
-      if (_adjustment != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(
-            _adjustment!,
-            style: const TextStyle(color: CrubikColors.muted, fontSize: 12),
-          ),
-        ),
-      Expanded(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final preview = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(left: 3),
-                        child: PracticeSectionLabel('LIVE PREVIEW'),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: _previewExpanded
-                          ? 'Collapse preview'
-                          : 'Expand preview',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () =>
-                          setState(() => _previewExpanded = !_previewExpanded),
-                      icon: Icon(
-                        _previewExpanded
-                            ? Icons.keyboard_arrow_up
-                            : Icons.keyboard_arrow_down,
-                      ),
-                    ),
-                  ],
-                ),
-                if (_previewExpanded)
-                  ChartPanel(
-                    chart: _preview,
-                    data: widget.data,
-                    range: widget.range,
-                    onChanged: () => setState(() {}),
-                    height: constraints.maxWidth >= 760 ? 270 : 220,
-                  ),
-                if (_previewExpanded) const SizedBox(height: 8),
-                if (_previewExpanded)
-                  const Text(
-                    'Preview controls do not change saved defaults.',
-                    style: TextStyle(color: CrubikColors.muted, fontSize: 11),
-                  ),
-              ],
-            );
-            final fields = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _data(),
-                const SizedBox(height: 10),
-                _filters(),
-                const SizedBox(height: 10),
-                _aggregation(),
-                const SizedBox(height: 10),
-                _presentation(),
-                const SizedBox(height: 8),
-              ],
-            );
-            if (constraints.maxWidth >= 760) {
-              return Row(
+            Expanded(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    flex: 5,
-                    child: SingleChildScrollView(child: fields),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    flex: 5,
-                    child: SingleChildScrollView(child: preview),
+                  Text(
+                    widget.editing ? 'EDIT CHART' : 'CREATE CHART',
+                    style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_adjustment != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              _adjustment!,
+              style: const TextStyle(color: CrubikColors.muted, fontSize: 12),
+            ),
+          ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final showPreview =
+                  _previewExpanded ?? constraints.maxHeight >= 520;
+              final preview = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(left: 3),
+                          child: PracticeSectionLabel('LIVE PREVIEW'),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: showPreview
+                            ? 'Collapse preview'
+                            : 'Expand preview',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            setState(() => _previewExpanded = !showPreview),
+                        icon: Icon(
+                          showPreview
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showPreview)
+                    ChartPanel(
+                      chart: _preview,
+                      data: widget.data,
+                      range: widget.range,
+                      onChanged: () => setState(() {}),
+                      height: constraints.maxWidth >= 760 ? 270 : 220,
+                    ),
+                  if (showPreview) const SizedBox(height: 8),
+                  if (showPreview)
+                    const Text(
+                      'Preview controls do not change saved defaults.',
+                      style: TextStyle(color: CrubikColors.muted, fontSize: 12),
+                    ),
+                ],
               );
-            }
-            return SingleChildScrollView(
-              child: Column(
+              final fields = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [preview, const SizedBox(height: 12), fields],
-              ),
-            );
-          },
-        ),
-      ),
-      const SizedBox(height: 8),
-      if (_draft.compatibilityIssue != null)
-        Padding(
-          padding: EdgeInsets.only(bottom: 6),
-          child: Text(
-            _draft.compatibilityIssue!,
-            style: const TextStyle(color: CrubikColors.warning, fontSize: 12),
+                children: [
+                  _data(),
+                  const SizedBox(height: 10),
+                  _filters(),
+                  const SizedBox(height: 10),
+                  _aggregation(),
+                  const SizedBox(height: 10),
+                  _presentation(),
+                  const SizedBox(height: 8),
+                ],
+              );
+              if (constraints.maxWidth >= 760) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: SingleChildScrollView(child: fields),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      flex: 5,
+                      child: SingleChildScrollView(child: preview),
+                    ),
+                  ],
+                );
+              }
+              return SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [preview, const SizedBox(height: 12), fields],
+                ),
+              );
+            },
           ),
         ),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton(
-              onPressed: widget.onCancel,
-              child: const Text('CANCEL'),
+        const SizedBox(height: 8),
+        if (_draft.compatibilityIssue != null)
+          Padding(
+            padding: EdgeInsets.only(bottom: 6),
+            child: Text(
+              _draft.compatibilityIssue!,
+              style: const TextStyle(color: CrubikColors.warning, fontSize: 12),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: FilledButton(
-              onPressed:
-                  _draft.title.trim().isEmpty ||
-                      _draft.compatibilityIssue != null
-                  ? null
-                  : () => widget.onSave(_draft.copy()),
-              child: Text(
-                widget.editing ? 'SAVE CHART' : 'ADD TO DASHBOARD',
-                textAlign: TextAlign.center,
-              ),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed:
+                _editingFilters ||
+                    _invalidWidth ||
+                    !_draft.validFilters ||
+                    _draft.title.trim().isEmpty ||
+                    _draft.compatibilityIssue != null
+                ? null
+                : () => widget.onSave(_draft.copy()),
+            child: Text(
+              widget.editing ? 'SAVE CHART' : 'ADD TO DASHBOARD',
+              textAlign: TextAlign.center,
             ),
           ),
-        ],
-      ),
-    ],
+        ),
+      ],
+    ),
   );
 
   Widget _section(
@@ -264,10 +305,23 @@ class _ChartEditorState extends State<ChartEditor> {
         Material(
           color: Colors.transparent,
           child: InkWell(
-            onTap: () => setState(
-              () =>
-                  _expandedSection = _expandedSection == number ? null : number,
-            ),
+            onTap: () {
+              if (_editingFilters) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Apply or cancel the filter changes first.'),
+                  ),
+                );
+                return;
+              }
+              setState(() {
+                _closeFilters();
+                _expandedSection = _expandedSection == number ? null : number;
+                if (_expandedSection == '2') {
+                  _openFilters();
+                }
+              });
+            },
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -353,8 +407,9 @@ class _ChartEditorState extends State<ChartEditor> {
         children: [
           for (final index in _measurementIndexes)
             ChoiceChip(
+              showCheckmark: false,
               label: Text(
-                '${_draft.series[index].metric.label} · ${_draft.series[index].segment} · ${_draft.series[index].component.label}${_draft.series[index].filters.isEmpty ? '' : ' · filtered'}',
+                '${_draft.series[index].metric.label} · ${_draft.series[index].segment} · ${_draft.series[index].component.label}',
               ),
               selected: _series.measurement == _draft.series[index].measurement,
               onSelected: (_) => setState(() => _seriesIndex = index),
@@ -414,10 +469,16 @@ class _ChartEditorState extends State<ChartEditor> {
               onSelected: (checked) => _change(() {
                 final index = _draft.series.indexWhere(
                   (item) =>
-                      _sameMeasure(item, _series) && item.source == source,
+                      item.measurement == _series.measurement &&
+                      item.source == source,
                 );
                 if (checked && index < 0) {
-                  _draft.series.add(_series.copy()..source = source);
+                  _draft.series.add(
+                    _series.copy()
+                      ..source = source
+                      ..filters = []
+                      ..matchAny = false,
+                  );
                 }
                 if (!checked && index >= 0 && _measurementSeries.length > 1) {
                   final measurement = _series.measurement;
@@ -425,7 +486,6 @@ class _ChartEditorState extends State<ChartEditor> {
                   _seriesIndex = _draft.series.indexWhere(
                     (item) => item.measurement == measurement,
                   );
-                  _filterScope = -1;
                 }
               }),
               visualDensity: VisualDensity.compact,
@@ -477,7 +537,6 @@ class _ChartEditorState extends State<ChartEditor> {
                 (series) => series.measurement == measurement,
               );
               _seriesIndex = 0;
-              _filterScope = -1;
             }),
             icon: const Icon(Icons.remove_circle_outline, size: 17),
             label: const Text('REMOVE MEASUREMENT'),
@@ -486,108 +545,401 @@ class _ChartEditorState extends State<ChartEditor> {
     ],
   );
 
-  bool _sameMeasure(ChartSeries a, ChartSeries b) =>
-      a.measurement == b.measurement;
   Set<ChartSource> get _matchingSources => {
     for (final item in _draft.series)
-      if (_sameMeasure(item, _series)) item.source,
+      if (item.measurement == _series.measurement) item.source,
   };
 
-  Widget _filters() {
-    final filters = _filterScope < 0
-        ? _draft.filters
-        : _draft.series[_filterScope].filters;
-    final matchAny = _filterScope < 0
-        ? _draft.matchAny
-        : _draft.series[_filterScope].matchAny;
-    return _section('2', 'Filters', 'Select results before aggregation.', [
-      FieldPair(
-        ChartSelect(
-          label: 'Applies to',
-          value: _filterScope,
-          values: [
-            -1,
-            for (var index = 0; index < _draft.series.length; index++) index,
-          ],
-          display: (value) => value < 0
-              ? 'Whole chart'
-              : 'Series ${value + 1} · ${_draft.series[value].source.label}',
-          onChanged: (value) => setState(() => _filterScope = value),
+  final _quick = <QuickFilter>{};
+  ChartFilter? _pending;
+  ChartDefinition? _filterDraft;
+  bool _perSeries = false;
+  int _scope = -1;
+  ChartSeries? get _local => _scope < 0 ? null : _filterDraft!.series[_scope];
+
+  void _mergeSingle(ChartDefinition chart) {
+    final item = chart.series.single;
+    List<ChartFilter> andTerms(List<ChartFilter> rules, bool any) =>
+        any && rules.length > 1
+        ? [ChartFilter(children: rules, any: true)]
+        : rules;
+    chart.filters = [
+      ...andTerms(chart.filters, chart.matchAny),
+      ...andTerms(item.filters, item.matchAny),
+    ];
+    chart.matchAny = false;
+    item.filters = [];
+    item.matchAny = false;
+  }
+
+  ChartFilter? _editingRule;
+
+  bool _filtersChanged = false;
+  bool get _editingFilters => _pending != null && _filtersChanged;
+
+  void _updateFilter(VoidCallback action) => setState(() {
+    action();
+    _filtersChanged = true;
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    if (_expandedSection == '2') {
+      _openFilters();
+    }
+  }
+
+  void _openFilters() {
+    _filtersChanged = false;
+    final draft = _filterDraft = _draft.copy();
+    if (draft.series.length == 1 && draft.series.single.filters.isNotEmpty) {
+      _mergeSingle(draft);
+    }
+    _perSeries =
+        draft.series.length > 1 &&
+        draft.series.any((item) => item.filters.isNotEmpty);
+    _selectScope(-1);
+  }
+
+  void _selectScope(int index) {
+    _scope = index;
+    final series = _local;
+    _quick.clear();
+    _editingRule = null;
+    final rules = series?.filters ?? _filterDraft!.filters;
+    final any = series?.matchAny ?? _filterDraft!.matchAny;
+    final children = <ChartFilter>[];
+    for (final rule in rules) {
+      final preset = QuickFilter.values
+          .where((p) => p.matches(rule))
+          .firstOrNull;
+      // Never turn legacy (preset OR condition) into (preset AND condition).
+      if (!any && !rule.allMembers && rule.children == null && preset != null) {
+        _quick.add(preset);
+      } else {
+        children.add(rule.copy());
+      }
+    }
+    if (!any &&
+        children.length == 1 &&
+        children.first.children != null &&
+        children.first.any) {
+      _pending = children.first;
+    } else {
+      _pending = ChartFilter(children: children, any: any);
+    }
+  }
+
+  void _closeFilters() {
+    _filtersChanged = false;
+    _pending = null;
+    _filterDraft = null;
+    _scope = -1;
+    _perSeries = false;
+    _editingRule = null;
+    _quick.clear();
+  }
+
+  void _stageFilters() {
+    final root = _pending!;
+    final rules = <ChartFilter>[
+      for (final preset in _quick) preset.rule(),
+      if (root.any && root.children!.length > 1) root else ...root.children!,
+    ];
+    final local = _local;
+    if (local == null) {
+      _filterDraft!.filters = rules;
+      _filterDraft!.matchAny = false;
+    } else {
+      local.filters = rules;
+      local.matchAny = false;
+    }
+  }
+
+  void _applyFilters() => _change(() {
+    _stageFilters();
+    final pending = _filterDraft!;
+    _draft.filters = pending.filters;
+    _draft.matchAny = pending.matchAny;
+    for (final (index, series) in _draft.series.indexed) {
+      series.filters = _perSeries ? pending.series[index].filters : [];
+      series.matchAny = _perSeries && pending.series[index].matchAny;
+    }
+    _expandedSection = null;
+    _closeFilters();
+  });
+
+  String _summary(List<ChartFilter> rules, bool any) => rules.isEmpty
+      ? 'No filters'
+      : rules.map((rule) => rule.summary).join(any ? ' OR ' : ' AND ');
+
+  Widget _filters() => _section(
+    '2',
+    'Filters',
+    [
+      if (_draft.filters.isNotEmpty) _summary(_draft.filters, _draft.matchAny),
+      if (_draft.filters.isEmpty &&
+          _draft.series.every((s) => s.filters.isEmpty))
+        'All series · No common filters',
+      for (final (i, series) in _draft.series.indexed)
+        if (series.filters.isNotEmpty)
+          'Series ${i + 1}: ${_summary(series.filters, series.matchAny)}',
+    ].join(' · '),
+    [if (_expandedSection == '2') ..._builder()],
+  );
+
+  List<Widget> _builder() {
+    final root = _pending!;
+    final draft = _filterDraft!;
+    final valid = root.children!.every((r) => r.valid);
+    return [
+      if (draft.series.length > 1) ...[
+        Material(
+          color: Colors.transparent,
+          child: CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Filter per series'),
+            value: _perSeries,
+            onChanged: !valid
+                ? null
+                : (enabled) => _updateFilter(() {
+                    _stageFilters();
+                    _perSeries = enabled == true;
+                    _selectScope(-1);
+                  }),
+          ),
         ),
-        ChartSelect(
-          label: 'Match',
-          value: matchAny,
-          values: const [false, true],
-          display: (value) => value ? 'Any (OR)' : 'All (AND)',
-          onChanged: (value) => _change(() {
-            if (_filterScope < 0) {
-              _draft.matchAny = value;
-            } else {
-              _draft.series[_filterScope].matchAny = value;
-            }
-          }),
-        ),
+        if (_perSeries) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            children: [
+              for (var i = -1; i < draft.series.length; i++)
+                ChoiceChip(
+                  showCheckmark: false,
+                  selected: i == _scope,
+                  label: Text(i < 0 ? 'All series' : 'Series ${i + 1}'),
+                  onSelected: !valid
+                      ? null
+                      : (_) => setState(() {
+                          _stageFilters();
+                          _selectScope(i);
+                        }),
+                ),
+            ],
+          ),
+        ] else if (draft.series.any((s) => s.filters.isNotEmpty))
+          const Text(
+            'Apply will remove the additional series filters. Cancel to keep them.',
+            style: TextStyle(color: CrubikColors.warning),
+          ),
+      ],
+      Text(
+        _local == null
+            ? 'Applies to all series. Ao uses the final result.'
+            : 'Series ${_scope + 1} · ${_local!.metric.label} · ${_local!.segment} · ${_local!.component.label} · ${_local!.source.label}. Also requires the common filters.',
+        style: Theme.of(context).textTheme.bodySmall,
       ),
       const PracticeSectionLabel('QUICK FILTERS'),
       Wrap(
         spacing: 6,
-        runSpacing: 4,
+        runSpacing: 5,
         children: [
           for (final preset in QuickFilter.values)
             FilterChip(
               label: Text(preset.label),
-              selected: filters.any(preset.matches),
-              onSelected: (enabled) => _change(() {
+              selected: _quick.contains(preset),
+              onSelected: (enabled) => _updateFilter(() {
                 if (enabled) {
-                  filters.add(preset.rule());
+                  _quick.add(preset);
                 } else {
-                  filters.removeWhere(preset.matches);
+                  _quick.remove(preset);
                 }
               }),
             ),
         ],
       ),
       const Text(
-        'Verified time follows the History stopwatch, including confirmed DNF. Telemetry requires usable step data. Shortcuts use the scope and match mode above.',
-        style: TextStyle(color: CrubikColors.muted, fontSize: 11),
+        'All selected shortcuts are required. Verified time includes confirmed DNF.',
+        style: TextStyle(color: CrubikColors.muted, fontSize: 12),
       ),
-      if (filters.isEmpty)
-        const Text(
-          'No filters. All available results are included.',
-          style: TextStyle(color: CrubikColors.muted, fontSize: 13),
+      if (_quick.isNotEmpty && root.children!.isNotEmpty)
+        const Center(
+          child: Text(
+            'AND',
+            style: TextStyle(
+              color: CrubikColors.primaryAccent,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ),
-      for (final (index, filter) in filters.indexed)
-        _filterRule(
-          index,
-          filter,
-          () => _change(() => filters.removeAt(index)),
-        ),
-      OutlinedButton.icon(
-        onPressed: () => _change(() => filters.add(ChartFilter())),
-        icon: const Icon(Icons.add, size: 18),
-        label: const Text('ADD FILTER'),
+      _conditions(root, 0),
+      Row(
+        children: [
+          TextButton(
+            onPressed: () => setState(() {
+              _expandedSection = null;
+              _closeFilters();
+            }),
+            child: const Text('CANCEL'),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton(
+              onPressed: valid ? _applyFilters : null,
+              child: const Text('APPLY'),
+            ),
+          ),
+        ],
       ),
-      const Text(
-        'Ao filters never recalculate official windows. All window members includes trimmed solves.',
-        style: TextStyle(color: CrubikColors.muted, fontSize: 11),
+    ];
+  }
+
+  Widget _conditions(ChartFilter node, int depth) {
+    final rules = node.children!;
+    final color = depth == 0
+        ? CrubikColors.primaryAccent
+        : const Color(0xFF72C8E8);
+    void add(bool group) => _updateFilter(() {
+      final next = ChartFilter();
+      rules.add(group ? ChartFilter(children: [next], any: true) : next);
+      _editingRule = next;
+    });
+    return Container(
+      key: ObjectKey(node),
+      padding: EdgeInsets.all(depth == 0 ? 0 : 8),
+      decoration: depth == 0
+          ? null
+          : BoxDecoration(
+              color: color.withValues(alpha: .04),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: color.withValues(alpha: .4)),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (depth > 0 || rules.length > 1)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    depth == 0 ? 'Conditions' : 'Group',
+                    style: TextStyle(color: color, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (depth > 0)
+                  IconButton(
+                    tooltip: 'Remove group',
+                    onPressed: () =>
+                        _updateFilter(() => _pending!.children!.remove(node)),
+                    icon: const Icon(Icons.close, size: 17),
+                  ),
+              ],
+            ),
+          if (rules.length > 1)
+            Row(
+              children: [
+                for (final any in [false, true])
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        backgroundColor: node.any == any
+                            ? color.withValues(alpha: .13)
+                            : Colors.transparent,
+                        foregroundColor: node.any == any
+                            ? color
+                            : CrubikColors.muted,
+                      ),
+                      onPressed: () => _updateFilter(() => node.any = any),
+                      child: Text(
+                        any ? 'Any · OR' : 'All · AND',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          for (final (index, filter) in rules.indexed) ...[
+            if (index != 0)
+              Row(
+                children: [
+                  Text(
+                    node.any ? 'OR' : 'AND',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: color,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(child: Divider()),
+                ],
+              ),
+            if (filter.children != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: _conditions(filter, depth + 1),
+              )
+            else if (identical(filter, _editingRule))
+              KeyedSubtree(
+                key: ObjectKey(filter),
+                child: _filterRule(
+                  index,
+                  filter,
+                  () => _updateFilter(() => rules.remove(filter)),
+                ),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        alignment: Alignment.centerLeft,
+                        foregroundColor: CrubikColors.text,
+                      ),
+                      onPressed: () =>
+                          _updateFilter(() => _editingRule = filter),
+                      child: Text(filter.summary),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove condition',
+                    onPressed: () => _updateFilter(() => rules.remove(filter)),
+                    icon: const Icon(Icons.close, size: 17),
+                  ),
+                ],
+              ),
+          ],
+          Wrap(
+            spacing: 6,
+            children: [
+              TextButton(
+                onPressed: () => add(false),
+                child: const Text('+ Condition'),
+              ),
+              if (depth < 2)
+                TextButton(
+                  onPressed: () => add(true),
+                  child: const Text('+ Group'),
+                ),
+            ],
+          ),
+        ],
       ),
-    ]);
+    );
   }
 
   Widget _filterRule(int index, ChartFilter filter, VoidCallback remove) {
-    final boolean =
-        ['Telemetry', 'Verified time'].contains(filter.field) ||
-        (filter.field.endsWith(' skipped') && filter.field != 'Steps skipped');
-    final categorical =
-        ['Outcome', 'Recorded method'].contains(filter.field) || boolean;
-    final operators = categorical
-        ? ['=', '≠']
-        : ['<', '≤', '=', '≠', '≥', '>', 'Is available', 'Is missing'];
+    final categorical = ChartFilter.isCategory(filter.field);
+    final operators = ChartFilter.operatorsFor(filter.field);
     final hasValue = !filter.operator.startsWith('Is ');
     final categories = filter.field == 'Outcome'
-        ? ['completed', 'dnf', 'dns', 'unknown', 'unavailable']
+        ? ChartFilter.outcomes
         : filter.field == 'Recorded method'
-        ? ['CFOP', 'CFOP 2-look OLL', 'CFOP 4-look LL', 'Custom']
+        ? SolveMethodPreset.values.map((preset) => preset.label).toList()
         : ['true', 'false'];
     return Container(
       padding: const EdgeInsets.all(10),
@@ -603,13 +955,20 @@ class _ChartEditorState extends State<ChartEditor> {
             children: [
               Expanded(
                 child: Text(
-                  'CONDITION ${index + 1}',
+                  filter.summary,
                   style: const TextStyle(
                     color: CrubikColors.muted,
-                    fontSize: 11,
+                    fontSize: 12,
                     letterSpacing: .5,
                   ),
                 ),
+              ),
+              IconButton(
+                tooltip: 'Done',
+                onPressed: filter.valid
+                    ? () => _updateFilter(() => _editingRule = null)
+                    : null,
+                icon: const Icon(Icons.check, size: 18),
               ),
               IconButton(
                 tooltip: 'Remove filter',
@@ -619,41 +978,23 @@ class _ChartEditorState extends State<ChartEditor> {
               ),
             ],
           ),
-          ChartSelect(
-            label: 'Target',
-            value: filter.allMembers,
-            values: const [false, true],
-            display: (value) => value ? 'All window members' : 'Result',
-            onChanged: (value) => _change(() => filter.allMembers = value),
-          ),
-          const SizedBox(height: 9),
+          if (filter.allMembers)
+            const Text(
+              'Existing rule: every member of this average',
+              style: TextStyle(color: CrubikColors.warning),
+            ),
           ChartSelect(
             label: 'Field',
             value: filter.field,
             values: [
-              'Solve time',
-              'Inspection time',
-              'TPS',
-              'Turns',
-              'Regrips',
-              'Steps skipped',
-              'Outcome',
-              'Telemetry',
-              'Verified time',
-              'Recorded method',
+              ...ChartFilter.numericMetrics.keys,
+              ...ChartFilter.categories,
               ...widget.data.methodSteps.map((step) => '$step skipped'),
             ],
             display: (value) => value,
-            onChanged: (value) => _change(() {
+            onChanged: (value) => _updateFilter(() {
               filter.field = value;
-              final isCategory =
-                  [
-                    'Outcome',
-                    'Recorded method',
-                    'Telemetry',
-                    'Verified time',
-                  ].contains(value) ||
-                  (value.endsWith(' skipped') && value != 'Steps skipped');
+              final isCategory = ChartFilter.isCategory(value);
               filter.operator = isCategory ? '=' : '<';
               filter.value = value == 'Outcome'
                   ? 'completed'
@@ -674,7 +1015,8 @@ class _ChartEditorState extends State<ChartEditor> {
                 value: filter.operator,
                 values: operators,
                 display: (value) => value,
-                onChanged: (value) => _change(() => filter.operator = value),
+                onChanged: (value) =>
+                    _updateFilter(() => filter.operator = value),
               ),
               categorical
                   ? ChartSelect(
@@ -682,7 +1024,8 @@ class _ChartEditorState extends State<ChartEditor> {
                       value: filter.value,
                       values: categories,
                       display: (value) => value,
-                      onChanged: (value) => _change(() => filter.value = value),
+                      onChanged: (value) =>
+                          _updateFilter(() => filter.value = value),
                     )
                   : TextFormField(
                       key: ValueKey(
@@ -692,12 +1035,16 @@ class _ChartEditorState extends State<ChartEditor> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
+                        errorText: filter.valid
+                            ? null
+                            : 'Enter a finite number',
                         labelText: 'Value',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
                         isDense: true,
                       ),
-                      onChanged: (value) => _change(() => filter.value = value),
+                      onChanged: (value) =>
+                          _updateFilter(() => filter.value = value),
                     ),
             )
           else
@@ -706,25 +1053,15 @@ class _ChartEditorState extends State<ChartEditor> {
               value: filter.operator,
               values: operators,
               display: (value) => value,
-              onChanged: (value) => _change(() => filter.operator = value),
+              onChanged: (value) =>
+                  _updateFilter(() => filter.operator = value),
             ),
         ],
       ),
     );
   }
 
-  List<ChartStatistic> get _statistics => switch (_draft.grouping) {
-    ChartGrouping.attempt => [ChartStatistic.observed],
-    ChartGrouping.buckets => [ChartStatistic.count],
-    _ when _draft.series.every((item) => item.metric == ChartMetric.attempts) =>
-      [ChartStatistic.count, ChartStatistic.perDay],
-    _ => [
-      ChartStatistic.mean,
-      ChartStatistic.sum,
-      if (_draft.series.any((item) => item.source != ChartSource.single))
-        ChartStatistic.last,
-    ],
-  };
+  List<ChartStatistic> get _statistics => _draft.statistics;
 
   Widget _aggregation() => _section(
     '3',
@@ -738,9 +1075,6 @@ class _ChartEditorState extends State<ChartEditor> {
         display: (value) => value.label,
         onChanged: (value) => _change(() {
           _draft.grouping = value;
-          if (!_statistics.contains(_draft.statistic)) {
-            _draft.statistic = _statistics.first;
-          }
           if (value == ChartGrouping.buckets) {
             _draft.kind = ChartKind.histogram;
           } else if (_draft.kind == ChartKind.histogram) {
@@ -769,16 +1103,25 @@ class _ChartEditorState extends State<ChartEditor> {
         ),
         if (_draft.bucketWidth != null)
           TextFormField(
-            initialValue: '${_draft.bucketWidth}',
+            initialValue: _widthText ?? '${_draft.bucketWidth}',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
+              errorText: _invalidWidth
+                  ? 'Enter a finite width of at least 0.000001'
+                  : null,
               labelText: 'Width (${_series.metric.unit})',
               border: const OutlineInputBorder(),
             ),
             onChanged: (value) {
+              _widthText = value;
               final width = double.tryParse(value);
               if (width != null && width.isFinite && width >= 0.000001) {
-                _change(() => _draft.bucketWidth = width);
+                _change(() {
+                  _invalidWidth = false;
+                  _draft.bucketWidth = width;
+                });
+              } else {
+                setState(() => _invalidWidth = true);
               }
             },
           ),
@@ -819,7 +1162,7 @@ class _ChartEditorState extends State<ChartEditor> {
       if (!_draft.canStack && _draft.grouping != ChartGrouping.buckets)
         const Text(
           'Stacked columns and pie require non-overlapping parts of one additive metric (time, turns or regrips).',
-          style: TextStyle(color: CrubikColors.muted, fontSize: 11),
+          style: TextStyle(color: CrubikColors.muted, fontSize: 12),
         ),
       InputDecorator(
         decoration: const InputDecoration(

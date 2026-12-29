@@ -11,26 +11,32 @@ import '../widgets/chart_zoom_viewport.dart';
 
 const chartPalette = [
   CrubikColors.primaryAccent,
-  Color(0xFF72C8E8),
-  Color(0xFFFFAA89),
-  Color(0xFFAF9AF8),
+  CrubikChartStyle.execution,
+  CrubikChartStyle.recognition,
   Color(0xFFF4D078),
+  Color(0xFFAF9AF8),
   Color(0xFF76D7B3),
-  Color(0xFFF294BC),
+  Color(0xFFE99ABA),
 ];
-Color plotColor(int index) => chartPalette[index % chartPalette.length];
+Color plotColor(int index) => switch (index) {
+  -1 => CrubikChartStyle.recognition,
+  -2 => CrubikChartStyle.execution,
+  _ => chartPalette[index % chartPalette.length],
+};
 
 class ChartPlot extends StatelessWidget {
   const ChartPlot({
     required this.data,
     required this.kind,
     this.height = 250,
+    this.emptyMessage = 'No matching data',
     this.selected,
     this.onPoint,
     this.onMiss,
     super.key,
   });
   final PlotData data;
+  final String emptyMessage;
   final ChartKind kind;
   final double height;
   final int? selected;
@@ -58,10 +64,11 @@ class ChartPlot extends StatelessWidget {
     if (data.isEmpty || data.labels.isEmpty) {
       return SizedBox(
         height: height,
-        child: const Center(
+        child: Center(
           child: Text(
-            'No matching data',
-            style: TextStyle(color: CrubikColors.muted),
+            emptyMessage,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: CrubikColors.muted),
           ),
         ),
       );
@@ -75,50 +82,54 @@ class ChartPlot extends StatelessWidget {
           }
           final width = constraints.maxWidth;
           final axis = _axis;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 34),
-                child: Text(
-                  data.unit,
-                  style: const TextStyle(
-                    color: CrubikColors.muted,
-                    fontSize: 10,
+          return SizedBox(
+            height: height,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 34),
+                  child: Text(
+                    data.unit,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: CrubikColors.muted,
+                      fontSize: 11,
+                    ),
                   ),
                 ),
-              ),
-              SizedBox(
-                height:
-                    height -
-                    math.max(14.0, MediaQuery.textScalerOf(context).scale(14)),
-                child: ChartZoomViewport(
-                  key: ValueKey((
-                    kind,
-                    data.grouping,
-                    data.labels.length,
-                    data.labels.first,
-                    data.labels.last,
-                  )),
-                  builder: (transformation, labelScale) {
-                    final plotWidth = (width - 34) * labelScale + 34;
-                    return kind == ChartKind.line
-                        ? _line(plotWidth, axis, transformation)
-                        : _bars(plotWidth, axis, transformation);
-                  },
+                Expanded(
+                  child: ChartZoomViewport(
+                    key: ValueKey((
+                      kind,
+                      data.grouping,
+                      data.labels.length,
+                      data.labels.first,
+                      data.labels.last,
+                    )),
+                    builder: (transformation, labelScale) {
+                      final plotWidth = (width - 34) * labelScale + 34;
+                      final tickWidth = MediaQuery.textScalerOf(
+                        context,
+                      ).scale(kind == ChartKind.histogram ? 44 : 60);
+                      return kind == ChartKind.line
+                          ? _line(plotWidth, axis, transformation, tickWidth)
+                          : _bars(plotWidth, axis, transformation, tickWidth);
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
     );
   }
 
-  FlTitlesData _titles(double width, double step) {
+  FlTitlesData _titles(double width, double step, double labelWidth) {
     final count = data.labels.length;
-    final labelWidth = kind == ChartKind.histogram ? 36.0 : 49.0;
     final every = math.max(
       1,
       (count / math.max(1, ((width - 34) / labelWidth).floor())).ceil(),
@@ -137,7 +148,7 @@ class ChartPlot extends StatelessWidget {
         return CrubikChartStyle.title(
           meta,
           data.labels[index],
-          size: 9,
+          size: 11,
           width: labelWidth - 1,
         );
       },
@@ -148,6 +159,7 @@ class ChartPlot extends StatelessWidget {
     double width,
     ChartAxis axis,
     FlTransformationConfig transformation,
+    double tickWidth,
   ) => LineChart(
     LineChartData(
       minX: 0,
@@ -155,7 +167,7 @@ class ChartPlot extends StatelessWidget {
       minY: axis.min,
       maxY: axis.max,
       gridData: CrubikChartStyle.grid(axis.step),
-      titlesData: _titles(width, axis.step),
+      titlesData: _titles(width, axis.step, tickWidth),
       borderData: CrubikChartStyle.border,
       clipData: const FlClipData.all(),
       lineBarsData: [
@@ -173,12 +185,20 @@ class ChartPlot extends StatelessWidget {
                     ? FlSpot.nullSpot
                     : FlSpot(index.toDouble(), value),
             ],
-            color: plotColor(series.colorIndex).withValues(
-              alpha: series.colorIndex == 0 && data.series.length > 1 ? .42 : 1,
-            ),
-            barWidth: series.colorIndex == 0 && data.series.length > 1 ? 1 : 2,
+            color: plotColor(series.colorIndex),
+            barWidth: series.colorIndex == 0 && data.series.length > 1
+                ? 1.25
+                : 2,
             isCurved: false,
-            dotData: FlDotData(show: data.labels.length < 18),
+            dotData: FlDotData(
+              checkToShowDot: (spot, bar) {
+                final i = spot.x.toInt();
+                return data.labels.length < 18 ||
+                    ((i == 0 || series.values[i - 1] == null) &&
+                        (i + 1 == series.values.length ||
+                            series.values[i + 1] == null));
+              },
+            ),
           ),
       ],
       lineTouchData: LineTouchData(
@@ -219,6 +239,7 @@ class ChartPlot extends StatelessWidget {
     double width,
     ChartAxis axis,
     FlTransformationConfig transformation,
+    double tickWidth,
   ) {
     final count = data.labels.length;
     final stacked = kind == ChartKind.stacked;
@@ -257,7 +278,7 @@ class ChartPlot extends StatelessWidget {
         maxY: axis.max,
         alignment: BarChartAlignment.spaceAround,
         gridData: CrubikChartStyle.grid(axis.step),
-        titlesData: _titles(width, axis.step),
+        titlesData: _titles(width, axis.step, tickWidth),
         borderData: CrubikChartStyle.border,
         barGroups: [
           for (var point = 0; point < count; point++)

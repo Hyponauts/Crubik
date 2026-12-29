@@ -283,14 +283,14 @@ void main() {
       return (swatch.decoration! as BoxDecoration).color!;
     }
 
-    const lavender = Color(0xFFC0AAEC);
-    const turquoise = Color(0xFF62C7D4);
-    expect(legendColor('Recognition'), lavender);
-    expect(legendColor('Execution'), turquoise);
+    const peach = Color(0xFFFFAA89);
+    const skyBlue = Color(0xFF72C8E8);
+    expect(legendColor('Recognition'), peach);
+    expect(legendColor('Execution'), skyBlue);
     expect(
       legendColor('Recognition Ao100'),
-      HSVColor.fromColor(lavender)
-          .withHue((HSVColor.fromColor(lavender).hue + 10) % 360)
+      HSVColor.fromColor(peach)
+          .withHue((HSVColor.fromColor(peach).hue + 10) % 360)
           .withAlpha(0.5)
           .toColor(),
     );

@@ -4,6 +4,8 @@ import 'package:crubik/features/practice/presentation/charts/chart_plot.dart';
 import 'package:crubik/features/practice/presentation/charts/chart_widgets.dart';
 import 'package:crubik/features/practice/presentation/widgets/chart_inspector.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:crubik/core/theme/chart_style.dart';
+import 'package:crubik/features/practice/presentation/widgets/chart_legend.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,6 +16,145 @@ import 'package:crubik/features/practice/application/charts/dashboard_preference
 import '../../tool/widgetbook/preview.dart';
 
 void main() {
+  test('nested filters are copied independently and survive a round trip', () {
+    final preferences = DashboardPreferences();
+    final group = ChartFilter(
+      children: [
+        ChartFilter(),
+        ChartFilter(field: 'Turns', value: '75'),
+      ],
+      any: true,
+    );
+    final chart = preferences.shared.charts.first;
+    chart.filters = [QuickFilter.telemetry.rule(), group];
+    final original = chart.filters.map((rule) => rule.summary).join(' AND ');
+    final copy = chart.copy();
+    copy.filters.last.children!.first.value = '10';
+    expect(group.children!.first.value, '40');
+    final saved = DashboardPreferences.decode(
+      preferences.encode(),
+    ).shared.charts.first;
+    expect(saved.filters.map((rule) => rule.summary).join(' AND '), original);
+    expect(original, contains(' AND ('));
+    expect(original, contains(' OR '));
+    expect(saved.filters.last.any, isTrue);
+  });
+
+  test('Dashboard uses the solve analysis colours for matching metrics', () {
+    final split = defaultCharts().last;
+    expect(plotColor(split.colorIndexFor(0)), CrubikChartStyle.recognition);
+    expect(plotColor(split.colorIndexFor(1)), CrubikChartStyle.execution);
+    final tps = trendChart(ChartMetric.tps);
+    expect(plotColor(tps.colorIndexFor(0)), CrubikChartStyle.tps);
+    final solveTime = trendChart(ChartMetric.time);
+    for (final (index, item) in tps.series.indexed) {
+      expect(
+        plotColor(tps.colorIndexFor(index)),
+        plotColor(solveTime.colorIndexFor(index)),
+        reason: item.source.label,
+      );
+    }
+    final before = plotColor(tps.colorIndexFor(2));
+    tps.series.first.visible = false;
+    expect(plotColor(tps.colorIndexFor(2)), before);
+    expect({
+      for (var i = 0; i < tps.series.length; i++)
+        plotColor(tps.colorIndexFor(i)),
+    }, hasLength(tps.series.length));
+  });
+
+  testWidgets(
+    'Legend wraps and toggles a hidden series without losing its place',
+    (tester) async {
+      final visible = [true, false];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 150,
+                child: MediaQuery(
+                  data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+                  child: StatefulBuilder(
+                    builder: (context, update) => ChartLegend(
+                      items: const [
+                        (
+                          label: 'Recognition',
+                          color: CrubikChartStyle.recognition,
+                        ),
+                        (label: 'Execution', color: CrubikChartStyle.execution),
+                      ],
+                      isVisible: (i) => visible[i],
+                      onToggle: (i) => update(() => visible[i] = !visible[i]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Execution'));
+      await tester.pumpAndSettle();
+      expect(visible, [true, true]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Changing the filter scope keeps independent drafts until Apply',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.explore,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> choose(String label) async {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      bool noSkips() => tester
+          .widget<FilterChip>(
+            find.widgetWithText(FilterChip, 'No skipped steps'),
+          )
+          .selected;
+      expect(find.text('All series'), findsNothing);
+      await choose('Filter per series');
+      await choose('Series 1');
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Series 1'))
+            .showCheckmark,
+        isFalse,
+      );
+      await choose('No skipped steps');
+      expect(noSkips(), isTrue);
+      await choose('Series 2');
+      expect(noSkips(), isFalse);
+      await choose('All series');
+      expect(noSkips(), isFalse);
+      await choose('Series 1');
+      expect(noSkips(), isTrue);
+      await choose('APPLY');
+      expect(find.textContaining('Series 1: No skipped steps'), findsOneWidget);
+      await choose('Filters');
+      await choose('Filter per series');
+      expect(find.text('Series 1'), findsNothing);
+      await choose('CANCEL');
+      expect(find.textContaining('Series 1: No skipped steps'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'Explore shortcuts are independent and update the underlying conditions',
     (tester) async {
@@ -41,13 +182,23 @@ void main() {
       expect(active('Exclude DNF'), isFalse);
       await tapFilter('Exclude DNF');
       expect(active('Exclude DNF'), isTrue);
-      expect(find.text('CONDITION 2'), findsOneWidget);
+      expect(find.text('Outcome'), findsNothing);
+      expect(find.text('Target'), findsNothing);
+      expect(find.text('Filter scope'), findsNothing);
       await tapFilter('With verified time');
       expect(active('With verified time'), isFalse);
       expect(active('Exclude DNF'), isTrue);
       await tapFilter('With telemetry');
       expect(active('With telemetry'), isTrue);
-      expect(find.text('CONDITION 2'), findsOneWidget);
+      await tester.ensureVisible(find.text('APPLY'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('APPLY'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exclude DNF AND With telemetry'), findsOneWidget);
+      expect(find.text('QUICK FILTERS'), findsNothing);
+      expect(find.text('Outcome'), findsNothing);
+      expect(find.text('Target'), findsNothing);
+      expect(find.text('Filter scope'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -71,8 +222,8 @@ void main() {
         [QuickFilter.excludeDnf, verified],
         <QuickFilter>[],
         [verified],
-        QuickFilter.values,
-        QuickFilter.values,
+        [QuickFilter.excludeDnf, QuickFilter.telemetry, verified],
+        [QuickFilter.excludeDnf, QuickFilter.telemetry, verified],
       ]);
     },
   );
@@ -198,7 +349,7 @@ void main() {
           ChartsStory.filtered,
           ChartsStory.buckets,
         ].contains(story)) {
-          expect(find.text('EXPLORE'), findsOneWidget);
+          expect(find.text('CREATE CHART'), findsOneWidget);
           expect(find.text('ADD TO DASHBOARD'), findsOneWidget);
         } else {
           expect(find.text('CHARTS'), findsOneWidget);
@@ -307,6 +458,83 @@ void main() {
       greaterThan(150),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Discard confirmation keeps edited sources until explicitly discarded',
+    (tester) async {
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.explore,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Data'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Data'));
+      await tester.pumpAndSettle();
+      final source = find.widgetWithText(FilterChip, ChartSource.ao5.label);
+      await tester.ensureVisible(source);
+      await tester.pumpAndSettle();
+      final before = tester.widget<FilterChip>(source).selected;
+      await tester.tap(source);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(source).selected, !before);
+      final back = find.byTooltip('Back to dashboard');
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('KEEP EDITING'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(source).selected, !before);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DISCARD'));
+      await tester.pumpAndSettle();
+      expect(find.text('CHARTS'), findsOneWidget);
+    },
+  );
+
+  test('invalid profiles cannot replace valid session overrides', () {
+    final prefs = DashboardPreferences();
+    prefs.customize('keep');
+    prefs.profile('keep').singleColumn = true;
+    final broken = prefs.shared.charts.first;
+    for (final rule in [
+      ChartFilter(field: 'Ghost field'),
+      ChartFilter(field: 'Outcome', operator: '>', value: 'completed'),
+      ChartFilter(value: 'NaN'),
+    ]) {
+      broken.filters = [rule];
+      final restored = DashboardPreferences.decode(prefs.encode());
+      expect(
+        restored.shared.hasSameSettings(DashboardProfile.defaults()),
+        isTrue,
+      );
+      expect(restored.profile('keep').singleColumn, isTrue);
+    }
+    broken.filters = [];
+    broken.series.clear();
+    expect(
+      DashboardPreferences.decode(prefs.encode()).shared.charts.first.series,
+      isNotEmpty,
+    );
+  });
+
+  testWidgets('Back exits an unchanged editor without asking to discard', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.explore,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back to dashboard'));
+    await tester.pumpAndSettle();
+    expect(find.text('Discard chart changes?'), findsNothing);
+    expect(find.text('CHARTS'), findsOneWidget);
   });
 
   testWidgets('dashboard uses real preview history and official windows', (
@@ -499,6 +727,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Period keeps aligned count and unit on wide screens', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1366, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.dashboard,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('dashboard-period')));
+    await tester.pumpAndSettle();
+    final count = tester.getRect(find.byType(TextFormField).first);
+    final unit = tester.getRect(find.widgetWithText(InputDecorator, 'Unit'));
+    expect(count.center.dy, closeTo(unit.center.dy, 1));
+    expect(count.right, lessThan(unit.left));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Period and quick controls fit a compact phone with large text', (
     tester,
   ) async {
@@ -520,10 +770,12 @@ void main() {
     expect(tester.widget<ChoiceChip>(selected).selected, isTrue);
     final count = find.byType(TextFormField).first;
     final unit = find.widgetWithText(InputDecorator, 'Unit');
-    expect(
-      tester.getRect(count).center.dy,
-      closeTo(tester.getRect(unit).center.dy, 1),
-    );
+    final countRect = tester.getRect(count);
+    final unitRect = tester.getRect(unit);
+    expect(unitRect.top, greaterThan(countRect.bottom));
+    expect(unitRect.left, closeTo(countRect.left, 1));
+    expect(unitRect.width, closeTo(countRect.width, 1));
+    expect(unitRect.width, greaterThan(160));
     expect(
       tester.getSize(count).height,
       closeTo(tester.getSize(unit).height, 1),

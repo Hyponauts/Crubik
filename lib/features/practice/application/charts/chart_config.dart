@@ -163,7 +163,8 @@ String shortDate(DateTime date) =>
 enum QuickFilter {
   excludeDnf('Exclude DNF', 'Outcome', '≠', 'dnf'),
   telemetry('With telemetry', 'Telemetry', '=', 'true'),
-  verifiedTime('With verified time', 'Verified time', '=', 'true');
+  verifiedTime('With verified time', 'Verified time', '=', 'true'),
+  noSkippedSteps('No skipped steps', 'Steps skipped', '=', '0');
 
   const QuickFilter(this.label, this.field, this.operator, this.value);
   final String label;
@@ -183,18 +184,91 @@ class ChartFilter {
     this.operator = '<',
     this.value = '40',
     this.allMembers = false,
+    this.children,
+    this.any = false,
   });
 
   String field;
   String operator;
   String value;
   bool allMembers;
+  final List<ChartFilter>? children;
+  bool any;
+  String get summary {
+    if (children case final rules?) {
+      final expression = rules
+          .map((r) => r.summary)
+          .join(any ? ' OR ' : ' AND ');
+      return rules.length > 1 ? '($expression)' : expression;
+    }
+    final preset = QuickFilter.values
+        .where((item) => item.matches(this))
+        .firstOrNull;
+    final unit = numericMetrics[field]?.unit;
+    final suffix = operator.startsWith('Is ')
+        ? ''
+        : ' $value${unit == null ? '' : ' $unit'}';
+    final phrase = preset?.label ?? '$field $operator$suffix';
+    return allMembers ? 'Every member: $phrase' : phrase;
+  }
+
+  // These names also occur in saved dashboards. Keep the editor and evaluator
+  // on the same vocabulary and reject unknown keys instead of counting skips.
+  static const numericMetrics = {
+    'Solve time': ChartMetric.time,
+    'Inspection time': ChartMetric.time,
+    'TPS': ChartMetric.tps,
+    'Turns': ChartMetric.turns,
+    'Regrips': ChartMetric.regrips,
+    'Steps skipped': ChartMetric.skipped,
+  };
+  static const outcomes = ['completed', 'dnf', 'dns', 'unknown', 'unavailable'];
+  static const categories = [
+    'Outcome',
+    'Telemetry',
+    'Verified time',
+    'Recorded method',
+  ];
+  static const comparisons = ['=', '≠'];
+  static const numericComparisons = [
+    '<',
+    '≤',
+    '=',
+    '≠',
+    '≥',
+    '>',
+    'Is available',
+    'Is missing',
+  ];
+  static List<String> operatorsFor(String field) =>
+      isCategory(field) ? comparisons : numericComparisons;
+  bool get valid {
+    if (children case final rules?) {
+      return rules.isNotEmpty && rules.every((rule) => rule.valid);
+    }
+    if (!operatorsFor(field).contains(operator)) return false;
+    if (isBoolean(field)) return value == 'true' || value == 'false';
+    if (field == 'Outcome') return outcomes.contains(value);
+    if (field == 'Recorded method') return value.isNotEmpty;
+    return numericMetrics.containsKey(field) &&
+        (operator.startsWith('Is ') ||
+            double.tryParse(value)?.isFinite == true);
+  }
+
+  static bool isStepFlag(String field) =>
+      field.endsWith(' skipped') && field != 'Steps skipped';
+  static bool isBoolean(String field) =>
+      field == 'Telemetry' || field == 'Verified time' || isStepFlag(field);
+  static bool isCategory(String field) =>
+      field == 'Outcome' || field == 'Recorded method' || isBoolean(field);
 
   ChartFilter copy() => ChartFilter(
     field: field,
     operator: operator,
     value: value,
     allMembers: allMembers,
+    children: children?.map((rule) => rule.copy()).toList(),
+    any: any,
   );
 }
 
@@ -255,7 +329,6 @@ class ChartDefinition {
     this.quickControl = QuickControl.none,
     this.bucketWidth,
     this.showDailySwitch = false,
-    this.componentSwitch = ChartComponent.full,
     this.quickOptions,
   });
 
@@ -270,8 +343,24 @@ class ChartDefinition {
   QuickControl quickControl;
   double? bucketWidth;
   bool showDailySwitch;
-  ChartComponent componentSwitch;
+  ChartComponent get componentSwitch => series.first.component;
   Set<String>? quickOptions;
+
+  // Negative identifiers are reserved for semantic colours. Comparisons and
+  // method breakdowns still need distinct colours for each series.
+  int colorIndexFor(int index) {
+    final item = series[index];
+    if (item.component != ChartComponent.full &&
+        series.where((other) => other.component == item.component).length ==
+            1) {
+      return item.component == ChartComponent.recognition ? -1 : -2;
+    }
+    if (series.every((other) => other.measurement == item.measurement) &&
+        series.where((other) => other.source == item.source).length == 1) {
+      return item.source.index;
+    }
+    return index;
+  }
 
   bool get compatibleUnits =>
       series.map((item) => item.metric.unit).toSet().length == 1;
@@ -318,6 +407,26 @@ class ChartDefinition {
           ChartKind.columns,
           if (canStack) ...[ChartKind.stacked, ChartKind.pie],
         ];
+
+  List<ChartStatistic> get statistics => switch (grouping) {
+    ChartGrouping.attempt => [ChartStatistic.observed],
+    ChartGrouping.buckets => [ChartStatistic.count],
+    _ when series.every((item) => item.metric == ChartMetric.attempts) => [
+      ChartStatistic.count,
+      ChartStatistic.perDay,
+    ],
+    _ => [
+      ChartStatistic.mean,
+      ChartStatistic.sum,
+      if (series.any((item) => item.source != ChartSource.single))
+        ChartStatistic.last,
+    ],
+  };
+
+  bool get validFilters => [
+    ...filters,
+    for (final item in series) ...item.filters,
+  ].every((rule) => rule.valid);
 
   String? get compatibilityIssue {
     if (!compatibleUnits) return 'Series must share compatible units.';
@@ -401,11 +510,11 @@ class ChartDefinition {
   void _applyQuickValue(String value) {
     switch (quickControl) {
       case QuickControl.component:
-        componentSwitch = ChartComponent.values.firstWhere(
+        final selected = ChartComponent.values.firstWhere(
           (item) => item.label == value,
         );
         for (final item in series) {
-          item.component = componentSwitch;
+          item.component = selected;
         }
       case QuickControl.source:
         for (final item in series) {
@@ -427,7 +536,13 @@ class ChartDefinition {
         grouping = ChartGrouping.values.firstWhere(
           (item) => item.label == value,
         );
-        statistic = ChartStatistic.mean;
+        if (series.every((item) => item.metric == ChartMetric.attempts)) {
+          if (statistic != ChartStatistic.perDay) {
+            statistic = ChartStatistic.count;
+          }
+        } else {
+          statistic = ChartStatistic.mean;
+        }
       default:
         break;
     }
@@ -445,7 +560,6 @@ class ChartDefinition {
     quickControl: quickControl,
     bucketWidth: bucketWidth,
     showDailySwitch: showDailySwitch,
-    componentSwitch: componentSwitch,
     quickOptions: quickOptions == null ? null : Set.of(quickOptions!),
   );
 }
@@ -486,7 +600,11 @@ List<ChartDefinition> defaultCharts() => [
   trendChart(ChartMetric.tps),
   ChartDefinition(
     title: 'Step Time',
-    filters: [for (final preset in QuickFilter.values) preset.rule()],
+    filters: [
+      QuickFilter.excludeDnf.rule(),
+      QuickFilter.telemetry.rule(),
+      QuickFilter.verifiedTime.rule(),
+    ],
     series: [ChartSeries(segment: 'Method breakdown')],
     grouping: ChartGrouping.auto,
     statistic: ChartStatistic.mean,
@@ -495,7 +613,11 @@ List<ChartDefinition> defaultCharts() => [
   ),
   ChartDefinition(
     title: 'Recognition & Execution',
-    filters: [for (final preset in QuickFilter.values) preset.rule()],
+    filters: [
+      QuickFilter.excludeDnf.rule(),
+      QuickFilter.telemetry.rule(),
+      QuickFilter.verifiedTime.rule(),
+    ],
     series: [
       ChartSeries(component: ChartComponent.recognition),
       ChartSeries(measurement: 1, component: ChartComponent.execution),
