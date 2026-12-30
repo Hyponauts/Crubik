@@ -164,7 +164,11 @@ enum QuickFilter {
   excludeDnf('Exclude DNF', 'Outcome', '≠', 'dnf'),
   telemetry('With telemetry', 'Telemetry', '=', 'true'),
   verifiedTime('With verified time', 'Verified time', '=', 'true'),
-  noSkippedSteps('No skipped steps', 'Steps skipped', '=', '0');
+  noSkippedSteps('No skipped steps', 'Steps skipped', '=', '0'),
+  excludeWorst('Exclude worst 5%', 'Result rank', '=', 'excludeWorst'),
+  bestOnly('Best 5% only', 'Result rank', '=', 'bestOnly');
+
+  bool get ranksResults => this == excludeWorst || this == bestOnly;
 
   const QuickFilter(this.label, this.field, this.operator, this.value);
   final String label;
@@ -242,9 +246,15 @@ class ChartFilter {
   ];
   static List<String> operatorsFor(String field) =>
       isCategory(field) ? comparisons : numericComparisons;
+  QuickFilter? get rankFilter => QuickFilter.values
+      .where((preset) => preset.ranksResults && preset.matches(this))
+      .firstOrNull;
+
   bool get valid {
+    if (rankFilter != null) return children == null && !allMembers;
     if (children case final rules?) {
-      return rules.isNotEmpty && rules.every((rule) => rule.valid);
+      return rules.isNotEmpty &&
+          rules.every((rule) => rule.rankFilter == null && rule.valid);
     }
     if (!operatorsFor(field).contains(operator)) return false;
     if (isBoolean(field)) return value == 'true' || value == 'false';
@@ -274,6 +284,7 @@ class ChartFilter {
 
 class ChartSeries {
   ChartSeries({
+    this.customName = '',
     this.measurement = 0,
     this.metric = ChartMetric.time,
     this.source = ChartSource.single,
@@ -286,6 +297,9 @@ class ChartSeries {
 
   ChartMetric metric;
   int measurement;
+  String customName;
+  String get displayName =>
+      customName.trim().isEmpty ? filterLabel : customName.trim();
   ChartSource source;
   String segment;
   ChartComponent component;
@@ -306,6 +320,7 @@ class ChartSeries {
   String get label => filters.isEmpty ? filterLabel : '$filterLabel · filtered';
 
   ChartSeries copy() => ChartSeries(
+    customName: customName,
     measurement: measurement,
     metric: metric,
     source: source,
@@ -398,12 +413,12 @@ class ChartDefinition {
 
   String seriesName(int index) {
     final item = series[index];
-    final name = item.filterLabel;
-    if (series.where((entry) => entry.filterLabel == name).length == 1) {
+    final name = item.displayName;
+    if (series.where((entry) => entry.displayName == name).length == 1) {
       return name;
     }
     final ordinal =
-        series.take(index).where((entry) => entry.filterLabel == name).length +
+        series.take(index).where((entry) => entry.displayName == name).length +
         1;
     return '#$ordinal · $name';
   }
@@ -469,10 +484,13 @@ class ChartDefinition {
     ],
   };
 
-  bool get validFilters => [
-    ...filters,
-    for (final item in series) ...item.filters,
-  ].every((rule) => rule.valid);
+  bool get validFilters {
+    bool validScope(List<ChartFilter> rules, bool any) =>
+        rules.every((rule) => rule.valid) &&
+        (!any || rules.every((rule) => rule.rankFilter == null));
+    return validScope(filters, matchAny) &&
+        series.every((spec) => validScope(spec.filters, spec.matchAny));
+  }
 
   String? get compatibilityIssue {
     if (!compatibleUnits) return 'Series must share compatible units.';

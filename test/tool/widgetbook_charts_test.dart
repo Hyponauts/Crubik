@@ -92,7 +92,7 @@ void main() {
   });
 
   testWidgets(
-    'Repeated session changes keep pending and applied edits on the original chart',
+    'Practice and independent sessions preserve edits to the original chart',
     (tester) async {
       tester.view.physicalSize = const Size(1040, 800);
       tester.view.devicePixelRatio = 1;
@@ -110,6 +110,8 @@ void main() {
       final second = practice.createSession(name: 'Review session');
       practice.selectSession(first);
       await tester.pumpAndSettle();
+      view.settings.preferences.customize(second.id);
+      view.settings.preferences.profile(second.id).charts.clear();
       final charts = view.settings.preferences.shared.charts;
       final count = charts.length;
       Future<void> tap(Finder target) async {
@@ -128,11 +130,15 @@ void main() {
         expect(find.text('EDIT CHART'), findsOneWidget);
       }
 
-      await tap(find.byTooltip('Chart actions').first);
+      await tap(find.byTooltip('Chart actions').last);
       await tap(find.text('Edit chart'));
 
       expect(find.text('QUICK FILTERS'), findsOneWidget);
       await tap(find.text('No skipped steps'));
+      await tap(find.text('Practice').last);
+      expect(find.text('EDIT CHART'), findsNothing);
+      await tap(find.text('Analyze').last);
+      expect(find.text('EDIT CHART'), findsOneWidget);
       await roundTrip();
       expect(
         tester
@@ -142,13 +148,13 @@ void main() {
             .selected,
         isTrue,
       );
-      await tap(find.text('APPLY'));
+      await tap(find.text('Filters').last);
       await roundTrip();
       await roundTrip();
       await tap(find.text('SAVE CHART'));
       expect(charts, hasLength(count));
       expect(
-        charts.first.filters.any(QuickFilter.noSkippedSteps.matches),
+        charts.last.filters.any(QuickFilter.noSkippedSteps.matches),
         isTrue,
       );
     },
@@ -182,6 +188,74 @@ void main() {
       await press(find.text('Data').last);
       expect(find.text('QUICK FILTERS'), findsNothing);
       expect(find.text('MEASUREMENTS'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Large text starts with a collapsed preview and permits manual expansion',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.explore,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Expand preview'), findsOneWidget);
+      await tester.tap(find.byTooltip('Expand preview'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Collapse preview'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Named series have independent live filters without an Apply step',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.filtered,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Data').last);
+      final names = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            (widget.decoration?.labelText ?? '').startsWith('Series name'),
+      );
+      expect(names, findsOneWidget);
+      await tester.enterText(names.first, 'Normal');
+      await tester.pumpAndSettle();
+      await tap(
+        find.widgetWithText(ChoiceChip, 'Time · All F2L pairs · Recognition'),
+      );
+      await tester.enterText(names.last, 'Fast');
+      await tester.pumpAndSettle();
+      await tap(find.text('Filters').last);
+      await tap(find.widgetWithText(ChoiceChip, 'Normal'));
+      await tap(find.text('Best 5% only'));
+      expect(find.widgetWithText(ChoiceChip, 'Normal (1)'), findsOneWidget);
+      expect(find.text('APPLY'), findsNothing);
+      await tap(find.text('Data').last);
+      expect(find.text('QUICK FILTERS'), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -271,7 +345,7 @@ void main() {
   );
 
   testWidgets(
-    'Changing the filter scope keeps independent drafts until Apply',
+    'Changing the filter scope updates the draft immediately per series',
     (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1;
@@ -311,11 +385,11 @@ void main() {
       expect(noSkips(), isTrue);
       await choose(ChartSource.ao5.label);
       expect(noSkips(), isFalse);
-      await choose('All series');
+      await choose('All series (1)');
       expect(noSkips(), isFalse);
-      await choose(ChartSource.single.label);
+      await choose('${ChartSource.single.label} (1)');
       expect(noSkips(), isTrue);
-      await choose('APPLY');
+      await choose('Filters');
       expect(
         find.textContaining('${ChartSource.single.label}: No skipped steps'),
         findsOneWidget,
@@ -326,10 +400,10 @@ void main() {
         find.widgetWithText(ChoiceChip, ChartSource.single.label),
         findsNothing,
       );
-      await choose('CANCEL');
+      await choose('Filters');
       expect(
         find.textContaining('${ChartSource.single.label}: No skipped steps'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     },
@@ -370,9 +444,15 @@ void main() {
       expect(active('Exclude DNF'), isTrue);
       await tapFilter('With telemetry');
       expect(active('With telemetry'), isTrue);
-      await tester.ensureVisible(find.text('APPLY'));
+      expect(find.text('APPLY'), findsNothing);
+      await tapFilter('Best 5% only');
+      expect(active('Best 5% only'), isTrue);
+      await tapFilter('Exclude worst 5%');
+      expect(active('Best 5% only'), isFalse);
+      await tapFilter('Exclude worst 5%');
+      await tester.ensureVisible(find.text('Filters').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('APPLY'));
+      await tester.tap(find.text('Filters').last);
       await tester.pumpAndSettle();
       expect(find.text('Exclude DNF AND With telemetry'), findsOneWidget);
       expect(find.text('QUICK FILTERS'), findsNothing);

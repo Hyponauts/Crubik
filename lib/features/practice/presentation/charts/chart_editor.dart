@@ -15,7 +15,6 @@ class ChartFilterDraft {
   bool perSeries = false;
   int scope = -1;
   ChartFilter? editingRule;
-  bool filtersChanged = false;
 }
 
 class ChartEditor extends StatefulWidget {
@@ -95,8 +94,7 @@ class _ChartEditorState extends State<ChartEditor> {
     final original = DashboardProfile(
       charts: [widget.original ?? widget.initial],
     );
-    if (_editingFilters ||
-        _invalidWidth ||
+    if (_invalidWidth ||
         !original.hasSameSettings(DashboardProfile(charts: [_draft]))) {
       final initial = widget.initial;
       _confirming = true;
@@ -146,11 +144,21 @@ class _ChartEditorState extends State<ChartEditor> {
     if (!_statistics.contains(_draft.statistic)) {
       _draft.statistic = _statistics.first;
     }
+    if (_draft.series.any((item) => item.metric == ChartMetric.attempts)) {
+      _draft.filters.removeWhere((rule) => rule.rankFilter != null);
+      for (final series in _draft.series) {
+        if (series.metric == ChartMetric.attempts) {
+          series.filters.removeWhere((rule) => rule.rankFilter != null);
+        }
+      }
+    }
     if (!_draft.supportsDailySwitch) _draft.showDailySwitch = false;
     final choices = _draft.quickValues(widget.data.segments);
     _draft.quickOptions?.retainAll(choices);
     if (_draft.quickOptions?.isEmpty == true) _draft.quickOptions = null;
-    _preview = _draft.copy();
+    if (_draft.validFilters) {
+      _preview = _draft.copy();
+    }
     widget.onDraftChanged?.call(_draft.copy());
   });
 
@@ -195,7 +203,9 @@ class _ChartEditorState extends State<ChartEditor> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final showPreview =
-                  _previewExpanded ?? constraints.maxHeight >= 520;
+                  _previewExpanded ??
+                  constraints.maxHeight >=
+                      520 * MediaQuery.textScalerOf(context).scale(16) / 16;
               final preview = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -251,6 +261,14 @@ class _ChartEditorState extends State<ChartEditor> {
                   const SizedBox(height: 8),
                 ],
               );
+              if (constraints.maxWidth >= 760 && !showPreview) {
+                return SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [preview, fields],
+                  ),
+                );
+              }
               if (constraints.maxWidth >= 760) {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -277,6 +295,11 @@ class _ChartEditorState extends State<ChartEditor> {
           ),
         ),
         const SizedBox(height: 8),
+        if (!_draft.validFilters)
+          const Text(
+            'Fix the invalid filter in Filters. Preview shows the last valid settings.',
+            style: TextStyle(color: CrubikColors.warning),
+          ),
         if (_draft.compatibilityIssue != null)
           Padding(
             padding: EdgeInsets.only(bottom: 6),
@@ -289,8 +312,7 @@ class _ChartEditorState extends State<ChartEditor> {
           width: double.infinity,
           child: FilledButton(
             onPressed:
-                _editingFilters ||
-                    _invalidWidth ||
+                _invalidWidth ||
                     !_draft.validFilters ||
                     _draft.title.trim().isEmpty ||
                     _draft.compatibilityIssue != null
@@ -320,14 +342,6 @@ class _ChartEditorState extends State<ChartEditor> {
           color: Colors.transparent,
           child: InkWell(
             onTap: () {
-              if (_editingFilters) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Apply or cancel the filter changes first.'),
-                  ),
-                );
-                return;
-              }
               setState(() {
                 _closeFilters();
                 _expandedSection = _expandedSection == number ? null : number;
@@ -423,7 +437,9 @@ class _ChartEditorState extends State<ChartEditor> {
             ChoiceChip(
               showCheckmark: false,
               label: Text(
-                '${_draft.series[index].metric.label} · ${_draft.series[index].segment} · ${_draft.series[index].component.label}',
+                _draft.series[index].customName.trim().isEmpty
+                    ? '${_draft.series[index].metric.label} · ${_draft.series[index].segment} · ${_draft.series[index].component.label}'
+                    : _draft.series[index].customName.trim(),
               ),
               selected: _series.measurement == _draft.series[index].measurement,
               onSelected: (_) => setState(() => _seriesIndex = index),
@@ -439,12 +455,26 @@ class _ChartEditorState extends State<ChartEditor> {
                       .map((item) => item.measurement)
                       .reduce((a, b) => a > b ? a : b) +
                   1;
-              _draft.series.add(_series.copy()..measurement = nextId);
+              _draft.series.add(
+                _series.copy()
+                  ..customName = ''
+                  ..measurement = nextId,
+              );
               _seriesIndex = _draft.series.length - 1;
             }),
           ),
         ],
       ),
+      if (_draft.series.length > 1)
+        for (final item in _measurementSeries)
+          TextFormField(
+            key: ObjectKey(item),
+            initialValue: item.customName,
+            decoration: chartFieldDecoration(
+              'Series name · ${item.source.label}',
+            ).copyWith(hintText: item.filterLabel),
+            onChanged: (value) => _change(() => item.customName = value.trim()),
+          ),
       ChartSelect(
         label: 'Metric',
         value: _series.metric,
@@ -490,6 +520,7 @@ class _ChartEditorState extends State<ChartEditor> {
                   _draft.series.add(
                     _series.copy()
                       ..source = source
+                      ..customName = ''
                       ..filters = []
                       ..matchAny = false,
                   );
@@ -583,18 +614,26 @@ class _ChartEditorState extends State<ChartEditor> {
     item.matchAny = false;
   }
 
-  bool get _editingFilters =>
-      _filterState.pending != null && _filterState.filtersChanged;
-
-  void _updateFilter(VoidCallback action) => setState(() {
+  void _updateFilter(VoidCallback action) => _change(() {
     action();
-    _filterState.filtersChanged = true;
+    _stageFilters();
+    final pending = _filterState.filterDraft!;
+    _draft.filters = pending.filters;
+    _draft.matchAny = pending.matchAny;
+    for (final (index, series) in _draft.series.indexed) {
+      series.filters = _filterState.perSeries
+          ? pending.series[index].filters
+          : [];
+      series.matchAny =
+          _filterState.perSeries && pending.series[index].matchAny;
+    }
   });
 
   @override
   void initState() {
     super.initState();
     if (_filterState.pending != null) {
+      _filterState.filterDraft = _draft.copy();
       _expandedSection = '2';
     } else if (_expandedSection == '2') {
       _openFilters();
@@ -602,7 +641,6 @@ class _ChartEditorState extends State<ChartEditor> {
   }
 
   void _openFilters() {
-    _filterState.filtersChanged = false;
     final draft = _filterState.filterDraft = _draft.copy();
     if (draft.series.length == 1 && draft.series.single.filters.isNotEmpty) {
       _mergeSingle(draft);
@@ -643,7 +681,6 @@ class _ChartEditorState extends State<ChartEditor> {
   }
 
   void _closeFilters() {
-    _filterState.filtersChanged = false;
     _filterState.pending = null;
     _filterState.filterDraft = null;
     _filterState.scope = -1;
@@ -668,22 +705,6 @@ class _ChartEditorState extends State<ChartEditor> {
     }
   }
 
-  void _applyFilters() => _change(() {
-    _stageFilters();
-    final pending = _filterState.filterDraft!;
-    _draft.filters = pending.filters;
-    _draft.matchAny = pending.matchAny;
-    for (final (index, series) in _draft.series.indexed) {
-      series.filters = _filterState.perSeries
-          ? pending.series[index].filters
-          : [];
-      series.matchAny =
-          _filterState.perSeries && pending.series[index].matchAny;
-    }
-    _expandedSection = null;
-    _closeFilters();
-  });
-
   String _summary(List<ChartFilter> rules, bool any) => rules.isEmpty
       ? 'No filters'
       : rules.map((rule) => rule.summary).join(any ? ' OR ' : ' AND ');
@@ -703,6 +724,15 @@ class _ChartEditorState extends State<ChartEditor> {
     [if (_expandedSection == '2') ..._builder()],
   );
 
+  String _scopeName(ChartDefinition chart, int index) {
+    int count(ChartFilter rule) =>
+        rule.children?.fold<int>(0, (n, r) => n + count(r)) ?? 1;
+    final rules = index < 0 ? chart.filters : chart.series[index].filters;
+    final total = rules.fold<int>(0, (n, r) => n + count(r));
+    final label = index < 0 ? 'All series' : chart.seriesName(index);
+    return total == 0 ? label : '$label ($total)';
+  }
+
   List<Widget> _builder() {
     final root = _filterState.pending!;
     final draft = _filterState.filterDraft!;
@@ -715,6 +745,13 @@ class _ChartEditorState extends State<ChartEditor> {
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('Filter per series'),
+            subtitle:
+                _filterState.perSeries &&
+                    draft.series.any((item) => item.filters.isNotEmpty)
+                ? const Text(
+                    'Turning this off removes individual filters when you save.',
+                  )
+                : null,
             value: _filterState.perSeries,
             onChanged: !valid
                 ? null
@@ -734,7 +771,7 @@ class _ChartEditorState extends State<ChartEditor> {
                 ChoiceChip(
                   showCheckmark: false,
                   selected: i == _filterState.scope,
-                  label: Text(i < 0 ? 'All series' : draft.seriesName(i)),
+                  label: Text(_scopeName(draft, i)),
                   onSelected: !valid
                       ? null
                       : (_) => setState(() {
@@ -744,11 +781,7 @@ class _ChartEditorState extends State<ChartEditor> {
                 ),
             ],
           ),
-        ] else if (draft.series.any((s) => s.filters.isNotEmpty))
-          const Text(
-            'Apply will remove the additional series filters. Cancel to keep them.',
-            style: TextStyle(color: CrubikColors.warning),
-          ),
+        ],
       ],
       Text(
         _local == null
@@ -762,23 +795,38 @@ class _ChartEditorState extends State<ChartEditor> {
         runSpacing: 5,
         children: [
           for (final preset in QuickFilter.values)
-            FilterChip(
-              label: Text(preset.label),
-              selected: _filterState.quick.contains(preset),
-              onSelected: (enabled) => _updateFilter(() {
-                if (enabled) {
-                  _filterState.quick.add(preset);
-                } else {
-                  _filterState.quick.remove(preset);
-                }
-              }),
-            ),
+            if (!preset.ranksResults ||
+                (_local?.metric != ChartMetric.attempts &&
+                    (_local != null ||
+                        draft.series.every(
+                          (s) => s.metric != ChartMetric.attempts,
+                        ))) ||
+                _filterState.quick.contains(preset))
+              FilterChip(
+                label: Text(preset.label),
+                selected: _filterState.quick.contains(preset),
+                onSelected: (enabled) => _updateFilter(() {
+                  if (enabled) {
+                    if (preset.ranksResults) {
+                      _filterState.quick.removeWhere((p) => p.ranksResults);
+                    }
+                    _filterState.quick.add(preset);
+                  } else {
+                    _filterState.quick.remove(preset);
+                  }
+                }),
+              ),
         ],
       ),
       const Text(
-        'All selected shortcuts are required. Verified time includes confirmed DNF.',
+        'Quick filters use AND. Verified time includes confirmed DNF.',
         style: TextStyle(color: CrubikColors.muted, fontSize: 12),
       ),
+      if (_filterState.quick.any((preset) => preset.ranksResults))
+        const Text(
+          'Ranked within each series after other filters, before grouping. Ties are kept.',
+          style: TextStyle(color: CrubikColors.muted, fontSize: 12),
+        ),
       if (_filterState.quick.isNotEmpty && root.children!.isNotEmpty)
         const Center(
           child: Text(
@@ -790,24 +838,6 @@ class _ChartEditorState extends State<ChartEditor> {
           ),
         ),
       _conditions(root, 0),
-      Row(
-        children: [
-          TextButton(
-            onPressed: () => setState(() {
-              _expandedSection = null;
-              _closeFilters();
-            }),
-            child: const Text('CANCEL'),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: FilledButton(
-              onPressed: valid ? _applyFilters : null,
-              child: const Text('APPLY'),
-            ),
-          ),
-        ],
-      ),
     ];
   }
 
@@ -1052,13 +1082,10 @@ class _ChartEditorState extends State<ChartEditor> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: InputDecoration(
+                      decoration: chartFieldDecoration('Value').copyWith(
                         errorText: filter.valid
                             ? null
                             : 'Enter a finite number',
-                        labelText: 'Value',
-                        border: const OutlineInputBorder(),
-                        isDense: true,
                       ),
                       onChanged: (value) =>
                           _updateFilter(() => filter.value = value),
@@ -1122,13 +1149,12 @@ class _ChartEditorState extends State<ChartEditor> {
           TextFormField(
             initialValue: _widthText ?? '${_draft.bucketWidth}',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              errorText: _invalidWidth
-                  ? 'Enter a finite width of at least 0.000001'
-                  : null,
-              labelText: 'Width (${_series.metric.unit})',
-              border: const OutlineInputBorder(),
-            ),
+            decoration: chartFieldDecoration('Width (${_series.metric.unit})')
+                .copyWith(
+                  errorText: _invalidWidth
+                      ? 'Enter a finite width of at least 0.000001'
+                      : null,
+                ),
             onChanged: (value) {
               _widthText = value;
               final width = double.tryParse(value);
@@ -1157,10 +1183,7 @@ class _ChartEditorState extends State<ChartEditor> {
     [
       TextFormField(
         initialValue: _draft.title,
-        decoration: const InputDecoration(
-          labelText: 'Chart title',
-          border: OutlineInputBorder(),
-        ),
+        decoration: chartFieldDecoration('Chart title'),
         onChanged: (value) => _change(() => _draft.title = value),
       ),
       ChartSelect(
@@ -1182,11 +1205,7 @@ class _ChartEditorState extends State<ChartEditor> {
           style: TextStyle(color: CrubikColors.muted, fontSize: 12),
         ),
       InputDecorator(
-        decoration: const InputDecoration(
-          labelText: 'Axis',
-          border: OutlineInputBorder(),
-          isDense: true,
-        ),
+        decoration: chartFieldDecoration('Axis'),
         child: Text(switch (_draft.grouping) {
           ChartGrouping.attempt => 'Solve number',
           ChartGrouping.buckets => 'Value ranges',

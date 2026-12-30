@@ -51,6 +51,7 @@ class _CrubikPreviewState extends State<CrubikPreview> {
   late final CubeConnectionController _connection;
   late final PracticeInputCoordinator _input;
   late final Future<void> _ready;
+  final _chartDrafts = ChartDrafts();
   late final _dashboardSettings = DashboardSettings(
     switch (widget.chartsStory) {
       final story? => WidgetbookDashboardStore(story),
@@ -240,6 +241,7 @@ class _CrubikPreviewState extends State<CrubikPreview> {
             practice: _practice,
             mobile: mobile,
             settings: _dashboardSettings,
+            drafts: _chartDrafts,
             startsInHistory:
                 widget.chartsStory == null ||
                 widget.chartsStory == ChartsStory.history,

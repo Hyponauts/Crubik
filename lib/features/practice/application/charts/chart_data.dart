@@ -464,6 +464,7 @@ class ChartData {
   bool _matches(ChartResult result, List<ChartFilter> filters, bool any) {
     if (filters.isEmpty) return true;
     bool matches(ChartFilter filter) {
+      if (filter.rankFilter != null) return true;
       if (filter.children case final children?) {
         return _matches(result, children, filter.any);
       }
@@ -549,14 +550,47 @@ class ChartData {
   List<_Point> _points(
     _Part part,
     ChartDefinition chart,
-    ResolvedChartRange range,
-  ) => [
-    for (final result in results[part.series.source]!)
-      if (_isInRange(result, range) &&
-          _matches(result, chart.filters, chart.matchAny) &&
-          _matches(result, part.series.filters, part.series.matchAny))
-        (result: result, value: _measure(result, part.series)),
-  ];
+    ResolvedChartRange range, {
+    required bool byStep,
+  }) {
+    final spec = part.series;
+    final points = <_Point>[
+      for (final result in results[spec.source]!)
+        if (_isInRange(result, range) &&
+            _matches(result, chart.filters, chart.matchAny) &&
+            _matches(result, spec.filters, spec.matchAny))
+          (result: result, value: _measure(result, spec)),
+    ];
+    final ranks = {
+      for (final rule in [...chart.filters, ...spec.filters])
+        if (rule.rankFilter != null) rule.rankFilter!,
+    };
+    if (ranks.isEmpty) return points;
+
+    // Rank whole measurements, never individual slices of the same stack.
+    final ranking = spec.copy();
+    if (byStep) {
+      ranking.segment = 'Entire solve';
+    }
+    final scores = <ChartResult, double>{};
+    for (final point in points) {
+      final score = _measure(point.result, ranking);
+      if (score != null && score.isFinite) scores[point.result] = score;
+    }
+    if (scores.isEmpty) return [];
+    final sorted = scores.values.toList()..sort();
+    final higherIsBetter = spec.metric == ChartMetric.tps;
+    final count =
+        (sorted.length * (ranks.contains(QuickFilter.bestOnly) ? 5 : 95) +
+            99) ~/
+        100;
+    final cutoff = sorted[higherIsBetter ? sorted.length - count : count - 1];
+    return points.where((point) {
+      final score = scores[point.result];
+      return score != null &&
+          (higherIsBetter ? score >= cutoff : score <= cutoff);
+    }).toList();
+  }
 
   // ChartData owns one history snapshot. Compare copies because quick controls
   // mutate the original definitions in place. Bound retention during editing.
@@ -598,7 +632,7 @@ class ChartData {
           else
             (
               series: spec,
-              label: chart.series.length == 1
+              label: chart.series.length == 1 && spec.customName.trim().isEmpty
                   ? spec.metric.label
                   : chart.seriesName(index),
               color: chart.colorIndexFor(index),
@@ -606,7 +640,12 @@ class ChartData {
     ];
     var points = [
       for (final part in parts)
-        _points(part, chart, range)
+        _points(
+              part,
+              chart,
+              range,
+              byStep: chart.series.any((s) => s.segment == 'Method breakdown'),
+            )
             .where(
               (point) =>
                   point.value != null ||

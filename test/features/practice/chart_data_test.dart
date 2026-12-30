@@ -1,6 +1,7 @@
 import 'package:crubik/features/cube/domain/cube_model.dart';
 import 'package:crubik/features/practice/application/charts/chart_config.dart';
 import 'package:crubik/features/practice/application/charts/chart_data.dart';
+import 'package:crubik/features/practice/application/charts/dashboard_preferences.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
@@ -10,6 +11,85 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../support/practice_controller_factory.dart';
 
 void main() {
+  test(
+    'Rank quick filters use the selected metric after ordinary conditions and before daily means',
+    () async {
+      final repository = MemorySolveHistoryRepository();
+      final start = DateTime(2026, 12, 1);
+      for (var n = 1; n <= 40; n++) {
+        await repository.add(
+          SolveRecord(
+            id: 'rank$n',
+            scramble: 'R',
+            elapsed: Duration(seconds: n),
+            moveCount: n * n,
+            inputSource: SolveInputSource.manual,
+            createdAt: start.add(Duration(minutes: n)),
+          ),
+        );
+      }
+      final practice = createTestPracticeController(repository: repository);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      final data = ChartData(practice, now: start);
+      addTearDown(data.dispose);
+      final chart = ChartDefinition(
+        title: 'Ranked',
+        series: [ChartSeries()],
+        grouping: ChartGrouping.day,
+        statistic: ChartStatistic.mean,
+      );
+      double? mean() => data
+          .evaluate(chart, const ChartRange.lastYear())
+          .series
+          .single
+          .values
+          .single;
+      chart.filters = [QuickFilter.excludeWorst.rule()];
+      expect(mean(), 19.5);
+      chart.filters = [QuickFilter.bestOnly.rule()];
+      expect(mean(), 1.5);
+      chart.filters = [ChartFilter(value: '21'), QuickFilter.bestOnly.rule()];
+      expect(mean(), 1);
+      chart.series.single.metric = ChartMetric.tps;
+      expect(mean(), 20);
+      chart.filters = [];
+      chart.series.single.filters = [QuickFilter.bestOnly.rule()];
+      expect(mean(), 39.5);
+
+      chart.series.single.metric = ChartMetric.time;
+      chart.series.single.filters = [QuickFilter.bestOnly.rule()];
+      chart.filters = [ChartFilter(value: '2')];
+      expect(mean(), 1);
+      chart.filters = [ChartFilter(value: '0')];
+      expect(
+        data
+            .evaluate(chart, const ChartRange.lastYear())
+            .series
+            .expand((s) => s.values)
+            .whereType<double>(),
+        isEmpty,
+      );
+      chart.filters = [];
+      chart.series.single.metric = ChartMetric.tps;
+      chart.series.single.customName = 'Fastest';
+      final preferences = DashboardPreferences();
+      preferences.shared.charts.first = chart;
+      final restored = DashboardPreferences.decode(
+        preferences.encode(),
+      ).shared.charts.first;
+      expect(restored.seriesName(0), 'Fastest');
+      expect(
+        data
+            .evaluate(restored, const ChartRange.lastYear())
+            .series
+            .single
+            .label,
+        'Fastest',
+      );
+    },
+  );
+
   test(
     'calendar Ao honours the selected statistic and includes only contributing windows',
     () async {

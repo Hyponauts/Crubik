@@ -15,6 +15,12 @@ import 'package:flutter/material.dart';
 import 'chart_editor.dart';
 import 'chart_widgets.dart';
 
+// Owned by the practice page so switching destinations keeps unsaved work.
+class ChartDrafts {
+  final _bySession =
+      <String, (ChartDefinition?, ChartDefinition, ChartFilterDraft)>{};
+}
+
 class AnalyzeView extends StatefulWidget {
   const AnalyzeView({
     required this.practice,
@@ -22,6 +28,7 @@ class AnalyzeView extends StatefulWidget {
     required this.settings,
     this.startsInHistory = false,
     this.initialChart,
+    this.drafts,
     super.key,
   });
 
@@ -30,6 +37,7 @@ class AnalyzeView extends StatefulWidget {
   final DashboardSettings settings;
   final bool startsInHistory;
   final ChartDefinition? initialChart;
+  final ChartDrafts? drafts;
 
   @override
   State<AnalyzeView> createState() => _AnalyzeViewState();
@@ -54,8 +62,8 @@ class _AnalyzeViewState extends State<AnalyzeView>
   int? _editIndex;
   ChartDefinition? _pendingDraft;
   var _filterDraft = ChartFilterDraft();
-  final _drafts =
-      <String, (ChartDefinition?, ChartDefinition, ChartFilterDraft)>{};
+  late final _drafts = (widget.drafts ?? ChartDrafts())._bySession;
+  ChartDefinition? _original;
   GlobalKey<SessionsViewState> _sessions = GlobalKey();
   bool get _history => _sections.index == 1;
   late bool _visitedCharts = !_history;
@@ -93,6 +101,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
 
   @override
   void dispose() {
+    _stashEditor();
     _data?.dispose();
     _dashboardScroll.dispose();
     _sections.dispose();
@@ -113,6 +122,13 @@ class _AnalyzeViewState extends State<AnalyzeView>
     return _buildAnalyze();
   }
 
+  void _stashEditor() {
+    final session = _dataSession;
+    if (session != null && _editor != null && _pendingDraft != null) {
+      _drafts[session] = (_original, _pendingDraft ?? _editor!, _filterDraft);
+    }
+  }
+
   Widget _buildAnalyze() {
     final method = widget.practice.selectedSession.method;
     if (_dataSession != _session ||
@@ -121,22 +137,14 @@ class _AnalyzeViewState extends State<AnalyzeView>
       if (_dataSession != _session) {
         _historyTabs.index = 0;
         _sessions = GlobalKey();
-        if (_dataSession != null) {
-          if (_editor != null &&
-              (_pendingDraft != null || _filterDraft.filtersChanged)) {
-            final original = _editIndex == null ? null : _charts[_editIndex!];
-            _drafts[_dataSession!] = (
-              original,
-              _pendingDraft ?? _editor!,
-              _filterDraft,
-            );
-          }
-          final resume = _drafts.remove(_session);
+        _stashEditor();
+        final resume = _drafts.remove(_session);
+        if (_dataSession != null || resume != null) {
+          _original = resume?.$1;
           _pendingDraft = resume?.$2;
           _editor = resume?.$2;
           _filterDraft = resume?.$3 ?? ChartFilterDraft();
-          // Never overwrite another chart if a shared dashboard was reordered.
-          final index = resume?.$1 == null ? -1 : _charts.indexOf(resume!.$1!);
+          final index = _original == null ? -1 : _charts.indexOf(_original!);
           _editIndex = index < 0 ? null : index;
         }
       }
@@ -164,7 +172,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
             child: _editor != null
                 ? ChartEditor(
                     key: ObjectKey(_editor),
-                    original: _editIndex == null ? null : _charts[_editIndex!],
+                    original: _original,
                     initial: _editor!,
                     filterDraft: _filterDraft,
                     onDraftChanged: (draft) => _pendingDraft = draft,
@@ -383,7 +391,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                                 onChanged: () => _save(() {}),
                                 onEdit: () => setState(() {
                                   _editIndex = index;
-                                  _editor = _charts[index];
+                                  _original = _editor = _charts[index];
                                 }),
                                 onRemove: () => _confirmRemove(_charts[index]),
                                 onOpenResult: _openResult,
@@ -436,6 +444,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
                               label: const Text('ADD CHART'),
                               onPressed: () => setState(() {
                                 _editIndex = null;
+                                _original = null;
                                 _editor = ChartDefinition(
                                   title: 'New chart',
                                   series: [ChartSeries()],

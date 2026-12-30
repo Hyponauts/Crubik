@@ -31,7 +31,7 @@ class ChartSelect<T> extends StatelessWidget {
     initialValue: values.contains(value) ? value : null,
     isExpanded: true,
     focusColor: Colors.transparent,
-    decoration: _chartField(label),
+    decoration: chartFieldDecoration(label),
     items: [
       for (final item in values)
         DropdownMenuItem(
@@ -45,7 +45,7 @@ class ChartSelect<T> extends StatelessWidget {
   );
 }
 
-InputDecoration _chartField(String label) => InputDecoration(
+InputDecoration chartFieldDecoration(String label) => InputDecoration(
   labelText: label,
   isDense: true,
   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
@@ -380,7 +380,7 @@ class _RangeBoundEditor extends StatelessWidget {
     key: ValueKey(bound.kind),
     initialValue: '${bound.count}',
     keyboardType: TextInputType.number,
-    decoration: _chartField(
+    decoration: chartFieldDecoration(
       bound.kind == RangeBoundKind.solve
           ? 'Solve # (1–${data.solves.length})'
           : 'Count',

@@ -184,6 +184,7 @@ List<ChartFilter> _readFilters(List<dynamic> filters, [int depth = 0]) {
 }
 
 Map<String, Object?> _seriesJson(ChartSeries series) => {
+  if (series.customName.isNotEmpty) 'customName': series.customName,
   'measurement': series.measurement,
   'metric': series.metric.name,
   'source': series.source.name,
@@ -194,6 +195,7 @@ Map<String, Object?> _seriesJson(ChartSeries series) => {
   'filters': series.filters.map(_filterJson).toList(),
 };
 ChartSeries _readSeries(Map<String, dynamic> json) => ChartSeries(
+  customName: json['customName'] as String? ?? '',
   measurement: json['measurement'] as int,
   metric: ChartMetric.values.byName(json['metric'] as String),
   source: ChartSource.values.byName(json['source'] as String),

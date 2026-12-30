@@ -47,6 +47,7 @@ class _PracticePageState extends State<PracticePage> {
   late int _selectedIndex = widget.initialDestination.index;
   // Reparent Analyze when the viewport switches between the two Scaffolds.
   final _analyzeKey = GlobalKey();
+  final _chartDrafts = ChartDrafts();
   late final _dashboardSettings =
       widget.dashboardSettings ?? DashboardSettings();
   Timer? _historySaveDelay;
@@ -258,6 +259,7 @@ class _PracticePageState extends State<PracticePage> {
       widget.analyzeBuilder?.call(mobile) ??
       AnalyzeView(
         key: _analyzeKey,
+        drafts: _chartDrafts,
         practice: widget.practiceController,
         settings: _dashboardSettings,
         mobile: mobile,
