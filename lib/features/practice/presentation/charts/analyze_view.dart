@@ -57,9 +57,10 @@ class _AnalyzeViewState extends State<AnalyzeView>
   ChartData? _data;
   String? _dataSession;
   int? _dataRevision;
+  int? _analysisRevision;
   SolveMethodConfig? _dataMethod;
   ChartDefinition? _editor;
-  int? _editIndex;
+
   ChartDefinition? _pendingDraft;
   var _filterDraft = ChartFilterDraft();
   late final _drafts = (widget.drafts ?? ChartDrafts())._bySession;
@@ -133,6 +134,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
     final method = widget.practice.selectedSession.method;
     if (_dataSession != _session ||
         _dataRevision != widget.practice.historyRevision ||
+        _analysisRevision != widget.practice.analysisRevision ||
         _dataMethod?.matches(method) != true) {
       if (_dataSession != _session) {
         _historyTabs.index = 0;
@@ -144,8 +146,6 @@ class _AnalyzeViewState extends State<AnalyzeView>
           _pendingDraft = resume?.$2;
           _editor = resume?.$2;
           _filterDraft = resume?.$3 ?? ChartFilterDraft();
-          final index = _original == null ? -1 : _charts.indexOf(_original!);
-          _editIndex = index < 0 ? null : index;
         }
       }
       if (_dataSession != _session) _data?.dispose();
@@ -155,6 +155,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
       );
       _dataSession = _session;
       _dataRevision = widget.practice.historyRevision;
+      _analysisRevision = widget.practice.analysisRevision;
       _dataMethod = method;
     }
     final data = _data!;
@@ -178,29 +179,62 @@ class _AnalyzeViewState extends State<AnalyzeView>
                     onDraftChanged: (draft) => _pendingDraft = draft,
                     data: data,
                     range: _range,
-                    editing: _editIndex != null,
+                    editing: _original != null,
                     onCancel: () => setState(() {
                       _pendingDraft = null;
                       _filterDraft = ChartFilterDraft();
                       _editor = null;
-                      _editIndex = null;
                     }),
-                    onSave: (chart) => _save(() {
-                      if (_editIndex == null) {
-                        _charts.insert(0, chart);
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted && _dashboardScroll.hasClients) {
-                            _dashboardScroll.jumpTo(0);
-                          }
-                        });
-                      } else {
-                        _charts[_editIndex!] = chart;
+                    onSave: (chart) async {
+                      final session = _session;
+                      final initial = _editor;
+                      final original = _original;
+                      if (original != null && !_charts.contains(original)) {
+                        final saveCopy = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('Chart changed or removed'),
+                            content: const Text(
+                              'The original chart is no longer on this dashboard. Save your edits as a new chart?',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('KEEP EDITING'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('SAVE AS NEW'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (!mounted ||
+                            saveCopy != true ||
+                            session != _session ||
+                            initial != _editor) {
+                          return;
+                        }
                       }
-                      _pendingDraft = null;
-                      _filterDraft = ChartFilterDraft();
-                      _editor = null;
-                      _editIndex = null;
-                    }),
+                      _save(() {
+                        final index = original == null
+                            ? -1
+                            : _charts.indexOf(original);
+                        if (index < 0) {
+                          _charts.insert(0, chart);
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && _dashboardScroll.hasClients) {
+                              _dashboardScroll.jumpTo(0);
+                            }
+                          });
+                        } else {
+                          _charts[index] = chart;
+                        }
+                        _pendingDraft = null;
+                        _filterDraft = ChartFilterDraft();
+                        _editor = null;
+                      });
+                    },
                   )
                 : Column(
                     children: [
@@ -390,7 +424,6 @@ class _AnalyzeViewState extends State<AnalyzeView>
                                 alignPlot: true,
                                 onChanged: () => _save(() {}),
                                 onEdit: () => setState(() {
-                                  _editIndex = index;
                                   _original = _editor = _charts[index];
                                 }),
                                 onRemove: () => _confirmRemove(_charts[index]),
@@ -443,7 +476,6 @@ class _AnalyzeViewState extends State<AnalyzeView>
                               ),
                               label: const Text('ADD CHART'),
                               onPressed: () => setState(() {
-                                _editIndex = null;
                                 _original = null;
                                 _editor = ChartDefinition(
                                   title: 'New chart',

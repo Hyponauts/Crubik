@@ -153,8 +153,9 @@ class ChartRange {
   final RangeBound to;
   final bool inheritsDashboard;
 
-  String get label =>
-      inheritsDashboard ? 'Dashboard period' : '${from.label} – ${to.label}';
+  String get label => inheritsDashboard
+      ? 'Dashboard period'
+      : '${from.label} – ${to.label}${from.kind == RangeBoundKind.recent || from.kind == RangeBoundKind.solve || to.kind == RangeBoundKind.solve ? " · Partial days possible" : ""}';
 }
 
 String shortDate(DateTime date) =>
@@ -166,9 +167,9 @@ enum QuickFilter {
   verifiedTime('With verified time', 'Verified time', '=', 'true'),
   noSkippedSteps('No skipped steps', 'Steps skipped', '=', '0'),
   excludeWorst('Exclude worst 5%', 'Result rank', '=', 'excludeWorst'),
-  bestOnly('Best 5% only', 'Result rank', '=', 'bestOnly');
+  excludeBest('Exclude best 5%', 'Result rank', '=', 'excludeBest');
 
-  bool get ranksResults => this == excludeWorst || this == bestOnly;
+  bool get ranksResults => this == excludeWorst || this == excludeBest;
 
   const QuickFilter(this.label, this.field, this.operator, this.value);
   final String label;

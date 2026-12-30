@@ -96,7 +96,7 @@ typedef ResolvedChartRange = ({
   int maxPosition,
 });
 typedef _Point = ({ChartResult result, double? value});
-typedef _Part = ({ChartSeries series, String label, int color});
+typedef _Part = ({ChartSeries series, String label, int color, bool byStep});
 typedef _StageMetrics = ({
   String name,
   bool skipped,
@@ -111,8 +111,10 @@ class ChartData {
   ChartData(this._practice, {DateTime? now, ChartData? previous})
     : method = _practice.selectedSession.method,
       referenceDate = (now ?? DateTime.now()).toLocal() {
+    _analysisRevision = _practice.analysisRevision;
     solves = _practice.solves.reversed.toList();
     // Only an unchanged chronological prefix preserves earlier rolling windows.
+    previous?._syncAnalysis();
     if (previous != null &&
         previous.method.matches(method) &&
         identical(previous._practice, _practice) &&
@@ -182,6 +184,16 @@ class ChartData {
       _metrics.values.fold<int>(0, (total, entries) => total + entries.length);
 
   final PracticeController _practice;
+  late int _analysisRevision;
+
+  void _syncAnalysis() {
+    if (_analysisRevision == _practice.analysisRevision) return;
+    _analysisRevision = _practice.analysisRevision;
+    _measurements.clear();
+    _plots.clear();
+    _metrics.clear();
+  }
+
   final SolveMethodConfig method;
   final DateTime referenceDate;
   late final List<SolveRecord> solves;
@@ -287,6 +299,7 @@ class ChartData {
     ChartDefinition chart,
     ChartRange dashboardRange,
   ) async {
+    _syncAnalysis();
     if (!needsStepData(chart)) return;
     final range = resolveRange(
       chart.range.inheritsDashboard ? dashboardRange : chart.range,
@@ -388,7 +401,9 @@ class ChartData {
             .measuredTurnCountFor(_practice.analysisForCached(solve.id))
             ?.toDouble();
       }
-      if (spec.metric == ChartMetric.tps) return solve.turnsPerSecond;
+      if (spec.metric == ChartMetric.tps) {
+        return solve.turnsPerSecondFor(_practice.analysisForCached(solve.id));
+      }
     }
     final steps = _steps(solve, spec.segment);
     if (steps == null) return null;
@@ -550,9 +565,8 @@ class ChartData {
   List<_Point> _points(
     _Part part,
     ChartDefinition chart,
-    ResolvedChartRange range, {
-    required bool byStep,
-  }) {
+    ResolvedChartRange range,
+  ) {
     final spec = part.series;
     final points = <_Point>[
       for (final result in results[spec.source]!)
@@ -569,7 +583,7 @@ class ChartData {
 
     // Rank whole measurements, never individual slices of the same stack.
     final ranking = spec.copy();
-    if (byStep) {
+    if (part.byStep) {
       ranking.segment = 'Entire solve';
     }
     final scores = <ChartResult, double>{};
@@ -580,15 +594,19 @@ class ChartData {
     if (scores.isEmpty) return [];
     final sorted = scores.values.toList()..sort();
     final higherIsBetter = spec.metric == ChartMetric.tps;
-    final count =
-        (sorted.length * (ranks.contains(QuickFilter.bestOnly) ? 5 : 95) +
-            99) ~/
-        100;
-    final cutoff = sorted[higherIsBetter ? sorted.length - count : count - 1];
+    // Keep boundary ties. With fewer than twenty numeric results no tail is removed.
+    final trim = sorted.length ~/ 20;
+    final dropLow = ranks.contains(
+      higherIsBetter ? QuickFilter.excludeWorst : QuickFilter.excludeBest,
+    );
+    final dropHigh = ranks.contains(
+      higherIsBetter ? QuickFilter.excludeBest : QuickFilter.excludeWorst,
+    );
+    final lower = sorted[dropLow ? trim : 0];
+    final upper = sorted[sorted.length - 1 - (dropHigh ? trim : 0)];
     return points.where((point) {
       final score = scores[point.result];
-      return score != null &&
-          (higherIsBetter ? score >= cutoff : score <= cutoff);
+      return score != null && score >= lower && score <= upper;
     }).toList();
   }
 
@@ -597,6 +615,7 @@ class ChartData {
   final _plots = <int, (DashboardProfile, PlotData)>{};
 
   PlotData evaluate(ChartDefinition chart, ChartRange dashboardRange) {
+    _syncAnalysis();
     final settings = DashboardProfile(charts: [chart], range: dashboardRange);
     final key = identityHashCode(chart);
     final cached = _plots[key];
@@ -626,12 +645,17 @@ class ChartData {
             for (final (stepIndex, step) in methodSteps.indexed)
               (
                 series: spec.copy()..segment = step,
-                label: step,
-                color: stepIndex,
+                byStep: true,
+                label:
+                    chart.series.length == 1 && spec.customName.trim().isEmpty
+                    ? step
+                    : '${chart.seriesName(index)} · $step',
+                color: index * methodSteps.length + stepIndex,
               )
           else
             (
               series: spec,
+              byStep: false,
               label: chart.series.length == 1 && spec.customName.trim().isEmpty
                   ? spec.metric.label
                   : chart.seriesName(index),
@@ -640,12 +664,7 @@ class ChartData {
     ];
     var points = [
       for (final part in parts)
-        _points(
-              part,
-              chart,
-              range,
-              byStep: chart.series.any((s) => s.segment == 'Method breakdown'),
-            )
+        _points(part, chart, range)
             .where(
               (point) =>
                   point.value != null ||
@@ -1031,7 +1050,8 @@ String _weekTitle(DateTime monday, ResolvedChartRange range) {
   final first = monday.isBefore(range.start) ? range.start : monday;
   final end = next.isAfter(range.end) ? range.end : next;
   final last = end.subtract(const Duration(microseconds: 1));
-  return '${shortDate(first)}.${first.year} – ${shortDate(last)}.${last.year}';
+  final partial = range.minPosition > 1 && first == range.start;
+  return '${shortDate(first)}.${first.year} – ${shortDate(last)}.${last.year}${partial ? " · Partial first day possible" : ""}';
 }
 
 DateTime _nextCalendar(DateTime date, ChartGrouping grouping) =>

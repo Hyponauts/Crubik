@@ -58,7 +58,7 @@ For example, to answer **“Is my F2L recognition improving on solves under 40 s
 
 Quick filters combine with AND. Enable **Filter per series** to add conditions to individual series; each series must also pass the common filters. A custom series name identifies it in the editor, legend and details.
 
-**Exclude worst 5%** and **Best 5% only** are alternative shortcuts. After the period and other conditions are applied, rank each series’ numeric results before grouping. Lower is better for time and move counts; higher is better for TPS. Keep the first 95% or 5%, rounding the count up and keeping all ties at the boundary. For example, with 100 distinct times, the first shortcut keeps the 95 fastest and the second keeps the five fastest. Ao values are ranked as recorded, not recalculated. Attempt counts have no ranking.
+**Exclude worst 5%** and **Exclude best 5%** are alternative shortcuts. After the period and other conditions are applied, rank each series’ numeric results before grouping. Lower is better for time and move counts; higher is better for TPS. Exclude the slowest or fastest 5% respectively, rounding the number removed down and retaining ties at the edge of the kept range. For 100 distinct times, the first keeps the 95 fastest and the second keeps the 95 slowest. Each Ao is ranked as one existing result; attempt counts have no ranking.
 
 | Field | Choices |
 | --- | --- |
@@ -76,7 +76,7 @@ Add, edit or remove any number of rules. Missing values do not pass numeric comp
 | Field | Choices |
 | --- | --- |
 | Group by | Attempt, Auto (Day/Week), Day, Week, Month, Entire period, Value buckets. |
-| Statistic | Per attempt: observed value. Calendar/entire period: mean or additive sum of Singles, or last ending Ao. Attempt count: count or attempts per calendar day. Value buckets: count of observations. |
+| Statistic | Per attempt: observed value. Calendar/entire period: mean or sum of numeric results, or last ending Ao for rolling averages. Attempt count: count or attempts per calendar day. Value buckets: count of observations. |
 | Bucket width | For Value buckets only: Auto or a fixed positive width in the metric's units. Automatic width follows the algorithm below; fixed widths remain the same when filters change. |
 
 #### 4. Presentation
@@ -107,7 +107,7 @@ Filters select **existing results** from the chosen History source before calend
 - **Result → Solve time < 40 s:** this Ao5 is shown because 36.67 < 40.
 - **All window members → Solve time ≤ 40 s:** this Ao5 is excluded because it contains 45 s and 50 s solves, even though the 50 s solve was trimmed. Every member must have verified time within the limit; DNFs do not pass a numeric comparison.
 
-The display range selects which results appear, not who may be in a window. For example, the first Ao5 in January may include December solves. On a day, week or month axis, a Single mean uses the measured solves in the period; an Ao series shows the last window ending in that period that passes the explicit filters. Do not average overlapping windows or implicitly replace a DNF window with an earlier success. A DNF has no numeric solve time. It does not go in the zero bucket or on the zero line. Official Ao still handles confirmed DNFs as it does today.
+The display range selects which results appear, not who may be in a window. For example, the first Ao5 in January may include December solves. On a day, week or month axis, a Single mean uses the measured solves in the period; an Ao series uses the selected statistic. Mean and Sum aggregate existing numeric Ao results, even when windows overlap. Last ending Ao uses the final matching window, including a DNF, without falling back to a previous success. A DNF has no numeric solve time. It does not go in the zero bucket or on the zero line. Official Ao still handles confirmed DNFs as it does today.
 
 ### Breakdowns, missing telemetry and skips
 
@@ -119,7 +119,7 @@ For every stacked column, use one sample measured for all displayed parts and ca
 
 ### Practice Volume
 
-Count saved attempts, including DNF, unless the chart filters them out. Divide by the calendar days in the visible part of each week, not the number of days the solver practiced. For a full week, 42 attempts on three training days is 6 attempts per day; the chart also shows the weekly count in its details. For the current week, count through today. A partial boundary week uses only days inside the selected range. For an attempt-count range, count only the selected attempts and use the calendar days they span. Do not show earlier days with no recorded session history as known inactivity.
+Attempt-based boundaries can include partial days. Count only selected attempts, including DNF, unless the chart filters them out. Divide by the calendar days in the visible part of each week, not the number of days the solver practiced. For a full week, 42 attempts on three training days is 6 attempts per day; the chart also shows the weekly count in its details. For the current week, count through today. A partial boundary week uses only days inside the selected range. For an attempt-count range, count only the selected attempts and use the calendar days they span. Do not show earlier days with no recorded session history as known inactivity.
 
 ### Automatic calendar grouping
 

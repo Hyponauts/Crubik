@@ -1075,6 +1075,7 @@ class _StageColumnChart extends StatelessWidget {
                   ),
               ];
               return ChartInspector(
+                key: ObjectKey(columns),
                 builder: (show, hide, selected) => ChartZoomViewport(
                   builder: (transformation, _) => BarChart(
                     key: axisKey,

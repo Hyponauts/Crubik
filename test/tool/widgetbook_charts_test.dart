@@ -1,11 +1,14 @@
 import 'package:crubik/features/practice/presentation/practice_page.dart';
 import 'package:crubik/features/practice/presentation/charts/analyze_view.dart';
+import 'package:crubik/features/practice/presentation/charts/chart_editor.dart';
 import 'package:crubik/features/practice/presentation/charts/chart_plot.dart';
 import 'package:crubik/features/practice/presentation/charts/chart_widgets.dart';
 import 'package:crubik/features/practice/presentation/widgets/chart_inspector.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:crubik/core/theme/chart_style.dart';
 import 'package:crubik/features/practice/presentation/widgets/chart_legend.dart';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -250,7 +253,7 @@ void main() {
       await tester.pumpAndSettle();
       await tap(find.text('Filters').last);
       await tap(find.widgetWithText(ChoiceChip, 'Normal'));
-      await tap(find.text('Best 5% only'));
+      await tap(find.text('Exclude best 5%'));
       expect(find.widgetWithText(ChoiceChip, 'Normal (1)'), findsOneWidget);
       expect(find.text('APPLY'), findsNothing);
       await tap(find.text('Data').last);
@@ -445,10 +448,10 @@ void main() {
       await tapFilter('With telemetry');
       expect(active('With telemetry'), isTrue);
       expect(find.text('APPLY'), findsNothing);
-      await tapFilter('Best 5% only');
-      expect(active('Best 5% only'), isTrue);
+      await tapFilter('Exclude best 5%');
+      expect(active('Exclude best 5%'), isTrue);
       await tapFilter('Exclude worst 5%');
-      expect(active('Best 5% only'), isFalse);
+      expect(active('Exclude best 5%'), isFalse);
       await tapFilter('Exclude worst 5%');
       await tester.ensureVisible(find.text('Filters').last);
       await tester.pumpAndSettle();
@@ -755,6 +758,186 @@ void main() {
     },
   );
 
+  test(
+    'invalid filter entries are isolated by profile, including nested rules',
+    () {
+      final prefs = DashboardPreferences()
+        ..customize('valid')
+        ..customize('broken');
+      prefs.shared.singleColumn = true;
+      prefs.profile('valid').charts.first.title = 'Preserved';
+      for (final entry in [
+        null,
+        12,
+        'invalid',
+        [null],
+      ]) {
+        final json = jsonDecode(prefs.encode()) as Map;
+        json['overrides']['broken']['charts'][0]['filters'] = [
+          {
+            'field': 'Result',
+            'operator': '=',
+            'value': '1',
+            'children': [entry],
+          },
+        ];
+        final restored = DashboardPreferences.decode(jsonEncode(json));
+        expect(restored.shared.singleColumn, isTrue);
+        expect(restored.profile('valid').charts.first.title, 'Preserved');
+        expect(restored.overrides.containsKey('broken'), isFalse);
+      }
+    },
+  );
+
+  testWidgets(
+    'A chart changed from another session is not implicitly duplicated',
+    (tester) async {
+      tester.view.physicalSize = const Size(1040, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.dashboard,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = tester.widget<AnalyzeView>(find.byType(AnalyzeView));
+      final practice = view.practice;
+      final first = practice.selectedSession.id;
+      final other = practice.createSession(name: 'Other');
+      practice.selectSession(first);
+      await tester.pumpAndSettle();
+      final charts = view.settings.preferences.shared.charts;
+      final count = charts.length;
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Chart actions').first);
+      await tap(find.text('Edit chart'));
+      await tap(find.text('Exclude DNF'));
+      practice.selectSession(other.id);
+      await tester.pumpAndSettle();
+      charts.first = charts.first.copy()..title = 'Updated';
+      practice.selectSession(first);
+      await tester.pumpAndSettle();
+      await tap(find.text('SAVE CHART'));
+      expect(find.text('Chart changed or removed'), findsOneWidget);
+      await tap(find.text('KEEP EDITING'));
+      expect(charts, hasLength(count));
+      expect(charts.first.title, 'Updated');
+      await tap(find.text('SAVE CHART'));
+      await tap(find.text('SAVE AS NEW'));
+      expect(charts, hasLength(count + 1));
+      expect(charts[1].title, 'Updated');
+    },
+  );
+
+  testWidgets(
+    'Invalid histogram text survives a destination change and blocks saving',
+    (tester) async {
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.buckets,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Auto').last);
+      await tap(find.text('Fixed').last);
+      final width = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.labelText ?? '').startsWith('Width ('),
+      );
+      await tester.enterText(width, '-4');
+      await tester.pumpAndSettle();
+      await tap(find.text('Practice').last);
+      await tap(find.text('Analyze').last);
+      expect(find.text('-4'), findsOneWidget);
+      final save = find.widgetWithText(FilledButton, 'ADD TO DASHBOARD');
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      await tester.enterText(width, '1.5');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'History restores Ao rows after returning from a dashboard edit',
+    (tester) async {
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.dashboard,
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final history = find.byKey(const Key('charts-section-HISTORY'));
+      await tap(history);
+      await tap(find.widgetWithText(Tab, 'AO5'));
+      expect(find.text('AO5'), findsAtLeastNWidgets(2));
+      await tap(find.byKey(const Key('charts-section-CHARTS')));
+      await tap(find.byTooltip('Chart actions').first);
+      await tap(find.text('Edit chart'));
+      await tap(find.byTooltip('Back to dashboard'));
+      await tap(history);
+      expect(find.text('AO5'), findsAtLeastNWidgets(2));
+      expect(find.text('SOLVES'), findsNothing);
+    },
+  );
+
+  testWidgets('Create draft keeps its baseline after visiting Practice', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.explore,
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('Presentation').last);
+    final field = find.byWidgetPredicate(
+      (item) =>
+          item is TextField && item.decoration?.labelText == 'Chart title',
+    );
+    await tester.enterText(field, 'Custom solve time');
+    await tester.pumpAndSettle();
+    await tap(find.text('Practice').last);
+    await tap(find.text('Analyze').last);
+    await tap(find.byTooltip('Back to dashboard'));
+    expect(find.text('Discard chart changes?'), findsOneWidget);
+    await tap(find.text('KEEP EDITING'));
+    await tap(find.text('Presentation').last);
+    expect(find.text('Custom solve time'), findsOneWidget);
+  });
+
   test('invalid profiles cannot replace valid session overrides', () {
     final prefs = DashboardPreferences();
     prefs.customize('keep');
@@ -780,6 +963,64 @@ void main() {
       isNotEmpty,
     );
   });
+
+  testWidgets(
+    'Switching to a previously disabled metric keeps the starting choice valid',
+    (tester) async {
+      await tester.pumpWidget(
+        const CrubikPreview(
+          scenario: PreviewScenario.history,
+          chartsStory: ChartsStory.explore,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = tester.widget<AnalyzeView>(find.byType(AnalyzeView));
+      final data = ChartData(view.practice);
+      addTearDown(data.dispose);
+      final initial = ChartDefinition(
+        title: 'Compare',
+        series: [ChartSeries()],
+        quickControl: QuickControl.metric,
+        quickOptions: {'Time', 'Turns'},
+      );
+      ChartDefinition? changed;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChartEditor(
+              initial: initial,
+              editing: false,
+              data: data,
+              range: const ChartRange.lastYear(),
+              onCancel: () {},
+              onSave: (_) {},
+              onDraftChanged: (value) => changed = value,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      tester
+          .widget<ChartSelect<ChartMetric>>(
+            find.byType(ChartSelect<ChartMetric>),
+          )
+          .onChanged(ChartMetric.tps);
+      await tester.pumpAndSettle();
+      expect(changed!.quickOptions, containsAll(['Time', 'Turns', 'TPS']));
+      expect(changed!.currentQuickValue, 'TPS');
+      await tester.ensureVisible(find.text('Presentation').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Presentation').last);
+      await tester.pumpAndSettle();
+      final choice = tester.widget<ChartSelect<String>>(
+        find.byWidgetPredicate(
+          (w) => w is ChartSelect<String> && w.label == 'Starting choice',
+        ),
+      );
+      expect(choice.values, contains(choice.value));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Back exits an unchanged editor without asking to discard', (
     tester,
@@ -1051,7 +1292,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('APPLY'));
     await tester.pumpAndSettle();
-    expect(find.text('Last 1000 solves – Now'), findsOneWidget);
+    expect(find.textContaining('Last 1000 solves – Now'), findsOneWidget);
+    expect(find.textContaining('Partial days possible'), findsOneWidget);
     final quick = find.byKey(const ValueKey('quick-Solve Time'));
     await tester.ensureVisible(quick);
     await tester.tap(quick);

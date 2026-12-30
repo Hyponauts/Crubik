@@ -6,11 +6,73 @@ import 'package:crubik/features/practice/domain/solve_analysis.dart';
 import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
+import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/practice_controller_factory.dart';
 
+class _RetryHistory extends Fake
+    implements SolveHistoryRepository, SolveAnalysisRepository {
+  final history = MemorySolveHistoryRepository();
+  var reads = 0;
+  var failNext = false;
+
+  @override
+  Future<List<SolveRecord>> load() async => [
+    for (final solve in await history.load())
+      solve.copyWith(hasRecording: true),
+  ];
+
+  @override
+  Future<SolveAnalysis?> loadAnalysis(String solveId) async {
+    reads++;
+    if (failNext) {
+      failNext = false;
+      throw StateError('Transient read error');
+    }
+    return history.loadAnalysis(solveId);
+  }
+
+  @override
+  Future<SolveRecording?> loadRecording(String solveId) =>
+      history.loadRecording(solveId);
+}
+
 void main() {
+  test(
+    'chart evidence retries a failed read but caches a confirmed missing recording',
+    () async {
+      final repo = _RetryHistory();
+      final day = DateTime(2026, 1, 4);
+      await repo.history.add(
+        SolveRecord(
+          id: 'missing',
+          hasRecording: true,
+          scramble: 'R',
+          createdAt: day,
+          elapsed: const Duration(seconds: 10),
+          moveCount: 3,
+        ),
+      );
+      final practice = createTestPracticeController(repository: repo);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      final data = ChartData(practice, now: day);
+      addTearDown(data.dispose);
+      final chart = ChartDefinition(
+        title: 'Steps',
+        series: [ChartSeries(segment: 'PLL')],
+      );
+      const range = ChartRange.lastYear();
+      final before = repo.reads;
+      repo.failNext = true;
+      await expectLater(data.loadStepData(chart, range), throwsStateError);
+      await data.loadStepData(chart, range);
+      await data.loadStepData(chart, range);
+      expect(repo.reads, before + 2);
+    },
+  );
+
   test(
     'Rank quick filters use the selected metric after ordinary conditions and before daily means',
     () async {
@@ -47,18 +109,43 @@ void main() {
           .single;
       chart.filters = [QuickFilter.excludeWorst.rule()];
       expect(mean(), 19.5);
-      chart.filters = [QuickFilter.bestOnly.rule()];
-      expect(mean(), 1.5);
-      chart.filters = [ChartFilter(value: '21'), QuickFilter.bestOnly.rule()];
-      expect(mean(), 1);
+      chart.filters = [QuickFilter.excludeBest.rule()];
+      expect(mean(), 21.5);
+      chart.filters = [QuickFilter.excludeWorst.rule()];
+      chart.series.single.filters = [QuickFilter.excludeBest.rule()];
+      expect(mean(), 20.5);
+      expect(
+        data
+            .evaluate(chart, const ChartRange.lastYear())
+            .series
+            .single
+            .contributors
+            .single,
+        hasLength(36),
+      );
+      chart.series.single.filters = [];
+      chart.filters = [
+        ChartFilter(value: '21'),
+        QuickFilter.excludeBest.rule(),
+      ];
+      expect(mean(), 11);
+      chart.filters = [
+        ChartFilter(value: "20"),
+        QuickFilter.excludeBest.rule(),
+      ];
+      expect(mean(), 10);
+      chart.filters = [
+        ChartFilter(value: "21"),
+        QuickFilter.excludeBest.rule(),
+      ];
       chart.series.single.metric = ChartMetric.tps;
-      expect(mean(), 20);
+      expect(mean(), 10);
       chart.filters = [];
-      chart.series.single.filters = [QuickFilter.bestOnly.rule()];
-      expect(mean(), 39.5);
+      chart.series.single.filters = [QuickFilter.excludeBest.rule()];
+      expect(mean(), 19.5);
 
       chart.series.single.metric = ChartMetric.time;
-      chart.series.single.filters = [QuickFilter.bestOnly.rule()];
+      chart.series.single.filters = [QuickFilter.excludeBest.rule()];
       chart.filters = [ChartFilter(value: '2')];
       expect(mean(), 1);
       chart.filters = [ChartFilter(value: '0')];
@@ -236,6 +323,10 @@ void main() {
         ),
       );
       expect(clipped.weekRanges, ['30.12.2026 – 01.01.2027']);
+      expect(
+        clipped.series.single.contributors.single.map((item) => item.anchor.id),
+        [DateTime(2027, 1, 1).toIso8601String()],
+      );
     },
   );
 
@@ -570,6 +661,62 @@ void main() {
       expect(plot.series.single.values, [2.0]);
       expect(plot.series.single.contributors.single, hasLength(2));
       expect(practice.analysisForCached('solve-0'), isNull);
+      final turns = ChartDefinition(
+        title: 'Turns',
+        series: [ChartSeries(metric: ChartMetric.turns)],
+        grouping: ChartGrouping.day,
+        statistic: ChartStatistic.mean,
+      );
+      final tps = turns.copy()..series.single.metric = ChartMetric.tps;
+      final before = data.evaluate(turns, range);
+      final oldTps = data.evaluate(tps, range);
+      await practice.analysisFor(
+        practice.solves.firstWhere((item) => item.id == 'solve-0'),
+      );
+      final after = data.evaluate(turns, range);
+      expect(after, isNot(same(before)));
+      expect(before.series.single.values, [15]);
+      expect(after.series.single.values.single, closeTo(31 / 3, 0.00001));
+      expect(
+        data.evaluate(tps, range).series.single.values.single,
+        closeTo(31 / 63, 0.00001),
+      );
+      expect(data.evaluate(tps, range), isNot(same(oldTps)));
+      final refreshed = ChartData(practice, now: start);
+      addTearDown(refreshed.dispose);
+      expect(
+        after.series.single.values,
+        refreshed.evaluate(turns, range).series.single.values,
+      );
+      expect(
+        data.evaluate(tps, range).series.single.values,
+        refreshed.evaluate(tps, range).series.single.values,
+      );
+      await data.loadStepData(chart, range);
+      final comparisons = ChartDefinition(
+        title: 'Stages',
+        series: [
+          ChartSeries(segment: 'Method breakdown', customName: 'All'),
+          ChartSeries(
+            measurement: 1,
+            segment: 'Method breakdown',
+            customName: 'Sample',
+          ),
+          ChartSeries(
+            measurement: 2,
+            segment: 'PLL',
+            filters: [QuickFilter.excludeBest.rule()],
+            customName: 'Final',
+          ),
+        ],
+        grouping: ChartGrouping.day,
+        statistic: ChartStatistic.mean,
+      );
+      final lines = data.evaluate(comparisons, range).series;
+      expect(lines.map((s) => s.label).toSet(), hasLength(lines.length));
+      expect(lines.first.label, startsWith('All · '));
+      expect(lines.last.label, 'Final');
+      expect(lines.last.contributors.single, hasLength(2));
       final skip = ChartFilter(
         field: 'PLL skipped',
         operator: '=',

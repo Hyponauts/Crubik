@@ -91,6 +91,23 @@ class SessionsViewState extends State<SessionsView>
 
   PracticeController get practice => widget.practice;
 
+  @override
+  void initState() {
+    super.initState();
+    _readTab();
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabs != widget.tabs) _readTab();
+  }
+
+  void _readTab() {
+    final index = _historyTabs.index;
+    _selectedKind = index == 0 ? null : SolveAverageKind.values[index - 1];
+  }
+
   void selectTab(int index) => setState(() {
     _selectedKind = index == 0 ? null : SolveAverageKind.values[index - 1];
     _selectedSolveId = null;

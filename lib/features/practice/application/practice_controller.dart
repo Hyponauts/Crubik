@@ -287,6 +287,9 @@ final class PracticeController extends ChangeNotifier {
   Listenable get clockTicks => _clockTicks;
   Object? get persistenceError => _history.persistenceError;
   bool get hasPendingHistoryWrites => _history.hasPendingWrites;
+  int _analysisRevision = 0;
+  int get analysisRevision => _analysisRevision;
+
   int get historyRevision => _history.revision;
 
   Duration get preInspectionRemaining {
@@ -426,8 +429,14 @@ final class PracticeController extends ChangeNotifier {
   Future<SolveAnalysis?> analysisForChart(SolveRecord solve) async {
     final cached = _analyses[solve.id];
     if (cached != null && !cached.isOutdated) return cached;
-    return _analysisRequests[solve.id] ??
-        _loadOrCreateAnalysis(solve, cache: false);
+    final review = _analysisRequests[solve.id];
+    if (review != null) {
+      final analysis = await review;
+      if (analysis != null) return analysis;
+    }
+    // Review treats a failed read as unavailable. A chart must distinguish
+    // that from a successful read with no recording, so it can offer retry.
+    return _loadOrCreateAnalysis(solve, cache: false);
   }
 
   /// Calculates per-stage means from the newest recorded analyses in a session.
@@ -1370,6 +1379,7 @@ final class PracticeController extends ChangeNotifier {
       if (stored != null && !stored.isOutdated) {
         if (cache) {
           _analyses[solve.id] = stored;
+          _analysisRevision++;
           if (!_disposed) notifyListeners();
         }
         return stored;
@@ -1378,14 +1388,20 @@ final class PracticeController extends ChangeNotifier {
       final recording = await _history.loadRecording(solve.id);
       if (recording == null) {
         if (cache) {
-          if (stored != null) _analyses[solve.id] = stored;
+          if (stored != null) {
+            _analyses[solve.id] = stored;
+            _analysisRevision++;
+          }
           if (!_disposed) notifyListeners();
         }
         return stored;
       }
 
       final analysis = _analyzer.analyze(solve: solve, recording: recording);
-      if (cache) _analyses[solve.id] = analysis;
+      if (cache) {
+        _analyses[solve.id] = analysis;
+        _analysisRevision++;
+      }
       try {
         await _history.saveAnalysis(solve.id, analysis);
       } on Object {
@@ -1394,6 +1410,7 @@ final class PracticeController extends ChangeNotifier {
       if (cache && !_disposed) notifyListeners();
       return analysis;
     } on Object {
+      if (!cache) rethrow;
       return null;
     }
   }

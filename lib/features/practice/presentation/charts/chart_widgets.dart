@@ -450,12 +450,23 @@ class _ChartPanelState extends State<ChartPanel> {
     _updateEvidence();
     return FutureBuilder<void>(
       future: _evidence,
-      builder: (context, snapshot) => _buildChart(
-        context,
-        loading:
-            _evidenceScope!.$3.isNotEmpty &&
-            snapshot.connectionState != ConnectionState.done,
-      ),
+      builder: (context, snapshot) => snapshot.hasError
+          ? SizedBox(
+              height: widget.height,
+              child: Center(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry loading step data'),
+                  onPressed: () => setState(() => _evidenceScope = null),
+                ),
+              ),
+            )
+          : _buildChart(
+              context,
+              loading:
+                  _evidenceScope!.$3.isNotEmpty &&
+                  snapshot.connectionState != ConnectionState.done,
+            ),
     );
   }
 
@@ -684,6 +695,7 @@ class _ChartPanelState extends State<ChartPanel> {
             SizedBox(
               height: widget.height,
               child: ChartInspector(
+                key: ObjectKey(plot),
                 builder: (show, hide, selected) => ChartPlot(
                   selected: selected,
                   key: ValueKey('plot-${chart.title}'),

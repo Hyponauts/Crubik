@@ -63,6 +63,10 @@ Future<void> seedPreviewHistory(
   bool noTelemetry = false,
 }) async {
   final count = charts ? 240 : 110;
+  final today = DateTime.now();
+  final lastDay = DateTime(today.year, today.month, today.day - 1, 17);
+  int offset(int index) => index ~/ 5 * 2 + index ~/ 24;
+  final firstDay = lastDay.subtract(Duration(days: offset(count)));
   for (var ordinal = 1; ordinal <= count + (charts ? 48 : 0); ordinal++) {
     final training = ordinal > count;
     final index = training ? ordinal - count : ordinal;
@@ -132,11 +136,8 @@ Future<void> seedPreviewHistory(
       moveCount: stages.fold(0, (sum, step) => sum + step.moves.length),
       isMoveCountReliable: !noTelemetry,
       createdAt: charts
-          ? DateTime(2026, 9, 5, 17).add(
-              Duration(
-                days: index ~/ 5 * 2 + index ~/ 24,
-                minutes: (index % 5) * 7,
-              ),
+          ? firstDay.add(
+              Duration(days: offset(index), minutes: (index % 5) * 7),
             )
           : DateTime.utc(2026, 12, 4, 18, index * 3),
       inputSource: SolveInputSource.smartCube,

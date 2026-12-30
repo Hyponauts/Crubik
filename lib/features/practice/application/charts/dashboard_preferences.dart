@@ -168,19 +168,24 @@ Map<String, Object?> _filterJson(ChartFilter filter) => {
 };
 List<ChartFilter> _readFilters(List<dynamic> filters, [int depth = 0]) {
   if (depth > 10) throw const FormatException('Too many filter groups');
-  return [
-    for (final filter in filters)
-      ChartFilter(
-        field: filter['field'] as String,
-        operator: filter['operator'] as String,
-        value: filter['value'] as String,
-        allMembers: filter['allMembers'] == true,
-        children: filter['children'] == null
-            ? null
-            : _readFilters(filter['children'] as List, depth + 1),
-        any: filter['any'] == true,
-      ),
-  ];
+  return [for (final item in filters) _readRule(item, depth)];
+}
+
+ChartFilter _readRule(Object? item, int depth) {
+  if (item is! Map) throw const FormatException('Invalid filter entry');
+  final filter = item.cast<String, dynamic>();
+  return ChartFilter(
+    field: filter['field'] as String,
+    operator: filter['operator'] as String,
+    value: filter['value'] == 'bestOnly' && filter['field'] == 'Result rank'
+        ? 'excludeBest'
+        : filter['value'] as String,
+    allMembers: filter['allMembers'] == true,
+    children: filter['children'] == null
+        ? null
+        : _readFilters(filter['children'] as List, depth + 1),
+    any: filter['any'] == true,
+  );
 }
 
 Map<String, Object?> _seriesJson(ChartSeries series) => {

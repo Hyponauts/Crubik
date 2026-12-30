@@ -9,6 +9,9 @@ import '../../domain/solve_method.dart';
 import 'chart_widgets.dart';
 
 class ChartFilterDraft {
+  ChartDefinition? creationBaseline;
+  String? bucketText;
+  bool invalidWidth = false;
   final quick = <QuickFilter>{};
   ChartFilter? pending;
   ChartDefinition? filterDraft;
@@ -56,8 +59,7 @@ class _ChartEditorState extends State<ChartEditor> {
             _draft.series.any((series) => series.filters.isNotEmpty)
       ? '2'
       : '1';
-  String? _widthText;
-  bool _invalidWidth = false;
+
   bool _confirming = false;
   bool? _previewExpanded;
   String? _adjustment;
@@ -92,9 +94,11 @@ class _ChartEditorState extends State<ChartEditor> {
   Future<void> _cancel() async {
     if (_confirming) return;
     final original = DashboardProfile(
-      charts: [widget.original ?? widget.initial],
+      charts: [
+        widget.original ?? _filterState.creationBaseline ?? widget.initial,
+      ],
     );
-    if (_invalidWidth ||
+    if (_filterState.invalidWidth ||
         !original.hasSameSettings(DashboardProfile(charts: [_draft]))) {
       final initial = widget.initial;
       _confirming = true;
@@ -130,8 +134,8 @@ class _ChartEditorState extends State<ChartEditor> {
     }
     if (_draft.grouping != ChartGrouping.buckets ||
         _draft.bucketWidth == null) {
-      _invalidWidth = false;
-      _widthText = null;
+      _filterState.invalidWidth = false;
+      _filterState.bucketText = null;
     }
     _adjustment = null;
     if (!_draft.availableKinds.contains(_draft.kind)) {
@@ -156,6 +160,9 @@ class _ChartEditorState extends State<ChartEditor> {
     final choices = _draft.quickValues(widget.data.segments);
     _draft.quickOptions?.retainAll(choices);
     if (_draft.quickOptions?.isEmpty == true) _draft.quickOptions = null;
+    if (choices.contains(_draft.currentQuickValue)) {
+      _draft.quickOptions?.add(_draft.currentQuickValue);
+    }
     if (_draft.validFilters) {
       _preview = _draft.copy();
     }
@@ -312,7 +319,7 @@ class _ChartEditorState extends State<ChartEditor> {
           width: double.infinity,
           child: FilledButton(
             onPressed:
-                _invalidWidth ||
+                _filterState.invalidWidth ||
                     !_draft.validFilters ||
                     _draft.title.trim().isEmpty ||
                     _draft.compatibilityIssue != null
@@ -632,7 +639,11 @@ class _ChartEditorState extends State<ChartEditor> {
   @override
   void initState() {
     super.initState();
-    if (_filterState.pending != null) {
+    if (widget.original == null) {
+      _filterState.creationBaseline ??= widget.initial.copy();
+    }
+    if (_filterState.invalidWidth) _expandedSection = '3';
+    if (!_filterState.invalidWidth && _filterState.pending != null) {
       _filterState.filterDraft = _draft.copy();
       _expandedSection = '2';
     } else if (_expandedSection == '2') {
@@ -1147,24 +1158,25 @@ class _ChartEditorState extends State<ChartEditor> {
         ),
         if (_draft.bucketWidth != null)
           TextFormField(
-            initialValue: _widthText ?? '${_draft.bucketWidth}',
+            initialValue: _filterState.bucketText ?? '${_draft.bucketWidth}',
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: chartFieldDecoration('Width (${_series.metric.unit})')
                 .copyWith(
-                  errorText: _invalidWidth
+                  errorText: _filterState.invalidWidth
                       ? 'Enter a finite width of at least 0.000001'
                       : null,
                 ),
             onChanged: (value) {
-              _widthText = value;
+              _filterState.bucketText = value;
               final width = double.tryParse(value);
               if (width != null && width.isFinite && width >= 0.000001) {
                 _change(() {
-                  _invalidWidth = false;
+                  _filterState.invalidWidth = false;
                   _draft.bucketWidth = width;
                 });
               } else {
-                setState(() => _invalidWidth = true);
+                setState(() => _filterState.invalidWidth = true);
+                widget.onDraftChanged?.call(_draft.copy());
               }
             },
           ),
