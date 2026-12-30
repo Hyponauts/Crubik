@@ -734,6 +734,104 @@ void main() {
   );
 
   test(
+    'Ao stacks and pies use the last filtered window and one retained sample',
+    () async {
+      final repository = MemorySolveHistoryRepository();
+      final start = DateTime(2026, 12, 1);
+      SolveStageAnalysis stage(
+        SolveStageKind kind,
+        int? regrips, {
+        bool skipped = false,
+      }) => SolveStageAnalysis(
+        kind: kind,
+        recognitionTime: null,
+        executionTime: null,
+        totalTime: null,
+        moves: skipped ? [] : [CubeMove.parse('R')],
+        regripCount: regrips,
+        skipped: skipped,
+      );
+
+      for (var index = 0; index < 6; index++) {
+        final solve = SolveRecord(
+          id: 's$index',
+          scramble: 'R',
+          elapsed: Duration(seconds: (index + 1) * 10),
+          moveCount: 15,
+          createdAt: start.add(Duration(minutes: index)),
+          method: SolveMethodConfig.preset(
+            index == 5
+                ? SolveMethodPreset.layerByLayer
+                : SolveMethodPreset.cfop,
+          ),
+        );
+        await repository.add(solve);
+        if (index == 5) continue;
+        final missing = index == 1;
+        await repository.saveAnalysis(
+          solve.id,
+          SolveAnalysis(
+            analyzerVersion: currentSolveAnalyzerVersion,
+            method: solve.method,
+            protocolFamily: 'gan',
+            createdAt: solve.createdAt,
+            isComplete: true,
+            stages: [
+              stage(SolveStageKind.cross, const [0, null, 2, 4, 0][index]),
+              stage(SolveStageKind.lastLayerOriented, missing ? 1 : null),
+              stage(
+                SolveStageKind.lastLayerPermuted,
+                const [0, null, 3, 6, 0][index],
+                skipped: missing,
+              ),
+            ],
+          ),
+        );
+      }
+      final practice = createTestPracticeController(repository: repository);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      final data = ChartData(practice, now: start);
+      addTearDown(data.dispose);
+      const range = ChartRange.lastYear();
+      final chart = ChartDefinition(
+        title: 'Regrips',
+        series: [
+          for (final segment in ['CROSS', 'PLL'])
+            ChartSeries(
+              metric: ChartMetric.regrips,
+              segment: segment,
+              source: ChartSource.ao5,
+            ),
+        ],
+        grouping: ChartGrouping.day,
+        statistic: ChartStatistic.last,
+        kind: ChartKind.stacked,
+      );
+      await data.loadStepData(chart, range);
+      for (final kind in [ChartKind.stacked, ChartKind.pie]) {
+        chart.kind = kind;
+        final last = data.evaluate(chart, range);
+        expect(last.isEmpty, isTrue);
+        for (final series in last.series) {
+          expect(series.contributors.single.single.anchor.id, 's5');
+        }
+
+        final filtered = chart.copy()
+          ..filters = [ChartFilter(operator: '<', value: '35')];
+        final comparable = data.evaluate(filtered, range);
+        expect(comparable.series.map((part) => part.values.single), [3, 4.5]);
+        for (final series in comparable.series) {
+          expect(series.contributors.single.single.anchor.id, 's4');
+        }
+
+        filtered.series.last.segment = 'OLL';
+        expect(data.evaluate(filtered, range).isEmpty, isTrue);
+      }
+    },
+  );
+
+  test(
     'step charts load saved evidence lazily; skips are zero, missing is not',
     () async {
       final repository = MemorySolveHistoryRepository();

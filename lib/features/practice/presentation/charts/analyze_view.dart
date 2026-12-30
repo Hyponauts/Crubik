@@ -27,6 +27,7 @@ class AnalyzeView extends StatefulWidget {
     required this.mobile,
     required this.settings,
     this.startsInHistory = false,
+    this.now = DateTime.now,
     this.initialChart,
     this.drafts,
     super.key,
@@ -36,6 +37,7 @@ class AnalyzeView extends StatefulWidget {
   final bool mobile;
   final DashboardSettings settings;
   final bool startsInHistory;
+  final DateTime Function() now;
   final ChartDefinition? initialChart;
   final ChartDrafts? drafts;
 
@@ -44,7 +46,10 @@ class AnalyzeView extends StatefulWidget {
 }
 
 class _AnalyzeViewState extends State<AnalyzeView>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  Timer? _midnight;
+  DateTime get _localNow => widget.now().toLocal();
+
   late final _sections = TabController(
     length: 2,
     vsync: this,
@@ -99,10 +104,33 @@ class _AnalyzeViewState extends State<AnalyzeView>
   void initState() {
     super.initState();
     _editor = widget.initialChart;
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleMidnight();
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = _localNow;
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(tomorrow.difference(now), _refreshCalendar);
+  }
+
+  void _refreshCalendar() {
+    _scheduleMidnight();
+    if (!DateUtils.isSameDay(_data?.referenceDate, _localNow)) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshCalendar();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
     _stashEditor();
     _data?.dispose();
     _dashboardScroll.dispose();
@@ -134,9 +162,11 @@ class _AnalyzeViewState extends State<AnalyzeView>
 
   Widget _buildAnalyze() {
     final method = widget.practice.selectedSession.method;
+    final now = _localNow;
     if (_dataSession != _session ||
         _dataRevision != widget.practice.historyRevision ||
         _analysisRevision != widget.practice.analysisRevision ||
+        !DateUtils.isSameDay(_data?.referenceDate, now) ||
         _dataMethod?.matches(method) != true) {
       if (_dataSession != _session) {
         _historyTabs.index = 0;
@@ -154,6 +184,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
       _data = ChartData.refresh(
         widget.practice,
         previous: _dataSession == _session ? _data : null,
+        now: now,
       );
       _dataSession = _session;
       _dataRevision = widget.practice.historyRevision;

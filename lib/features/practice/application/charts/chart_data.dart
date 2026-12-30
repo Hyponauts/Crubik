@@ -291,12 +291,7 @@ class ChartData {
             .where((series) => series.visible)
             .any(
               (series) =>
-                  series.filters.any(needsSteps) ||
-                  (series.segment != 'Inspection' &&
-                      (series.segment != 'Entire solve' ||
-                          series.component != ChartComponent.full ||
-                          series.metric == ChartMetric.skipped ||
-                          series.metric == ChartMetric.regrips)),
+                  series.filters.any(needsSteps) || _usesStepData(series),
             );
   }
 
@@ -464,19 +459,20 @@ class ChartData {
     );
   }
 
+  bool _usesStepData(ChartSeries spec) =>
+      spec.metric == ChartMetric.skipped ||
+      spec.metric == ChartMetric.regrips ||
+      spec.component != ChartComponent.full ||
+      (spec.segment != 'Entire solve' && spec.segment != 'Inspection');
+
   double? _computeMetric(ChartResult result, ChartSeries spec) {
     if (spec.metric == ChartMetric.time &&
         spec.segment == 'Entire solve' &&
         spec.component == ChartComponent.full) {
       return result.time;
     }
-    final usesStepData =
-        spec.metric == ChartMetric.skipped ||
-        spec.metric == ChartMetric.regrips ||
-        spec.component != ChartComponent.full ||
-        (spec.segment != 'Entire solve' && spec.segment != 'Inspection');
     if (result.average != null &&
-        usesStepData &&
+        _usesStepData(spec) &&
         !result.anchor.method.matches(method)) {
       return null;
     }
@@ -571,24 +567,24 @@ class ChartData {
     return any ? filters.any(matches) : filters.every(matches);
   }
 
-  List<_Point> _points(
+  List<ChartResult> _matchingResults(
     _Part part,
     ChartDefinition chart,
     ResolvedChartRange range,
   ) {
     final spec = part.series;
-    final points = <_Point>[
+    final matches = <ChartResult>[
       for (final result in results[spec.source]!)
         if (_isInRange(result, range) &&
             _matches(result, chart.filters, chart.matchAny) &&
             _matches(result, spec.filters, spec.matchAny))
-          (result: result, value: _measure(result, spec)),
+          result,
     ];
     final ranks = {
       for (final rule in [...chart.filters, ...spec.filters])
         if (rule.rankFilter != null) rule.rankFilter!,
     };
-    if (ranks.isEmpty) return points;
+    if (ranks.isEmpty) return matches;
 
     // Rank whole measurements, never individual slices of the same stack.
     final ranking = spec.copy();
@@ -596,9 +592,9 @@ class ChartData {
       ranking.segment = 'Entire solve';
     }
     final scores = <ChartResult, double>{};
-    for (final point in points) {
-      final score = _measure(point.result, ranking);
-      if (score != null && score.isFinite) scores[point.result] = score;
+    for (final result in matches) {
+      final score = _measure(result, ranking);
+      if (score != null && score.isFinite) scores[result] = score;
     }
     if (scores.isEmpty) return [];
     final sorted = scores.values.toList()..sort();
@@ -613,10 +609,64 @@ class ChartData {
     );
     final lower = sorted[dropLow ? trim : 0];
     final upper = sorted[sorted.length - 1 - (dropHigh ? trim : 0)];
-    return points.where((point) {
-      final score = scores[point.result];
+    return matches.where((result) {
+      final score = scores[result];
       return score != null && score >= lower && score <= upper;
     }).toList();
+  }
+
+  List<List<_Point>> _breakdownPoints(
+    List<_Part> parts,
+    List<List<ChartResult>> matches,
+  ) {
+    final points = [for (final _ in parts) <_Point>[]];
+    if (parts.isEmpty) return points;
+
+    // All parts share a History source. Intersect filters, not measurements:
+    // an incomplete final Ao must not promote an earlier, complete window.
+    final common = matches.first.toSet();
+    for (final results in matches.skip(1)) {
+      common.retainAll(results.toSet());
+    }
+
+    // Overlapping Ao windows reuse many retained solves. Measure each
+    // solve once per breakdown, without mixing samples from different charts.
+    final samples = <SolveRecord, List<double?>>{};
+    for (final result in common) {
+      final values = result.average == null
+          ? [for (final part in parts) _measure(result, part.series)]
+          : _averageBreakdown(result, parts, samples);
+      if (result.average == null && values.contains(null)) continue;
+      for (final (index, value) in values.indexed) {
+        points[index].add((result: result, value: value));
+      }
+    }
+    return points;
+  }
+
+  List<double?> _averageBreakdown(
+    ChartResult result,
+    List<_Part> parts,
+    Map<SolveRecord, List<double?>> samples,
+  ) {
+    if (!result.anchor.method.matches(method) &&
+        parts.any((part) => _usesStepData(part.series))) {
+      return List.filled(parts.length, null);
+    }
+    final totals = List.filled(parts.length, 0.0);
+    var count = 0;
+    for (final solve in result.retained) {
+      final values = samples.putIfAbsent(
+        solve,
+        () => [for (final part in parts) _single(solve, part.series)],
+      );
+      if (values.contains(null)) continue;
+      for (final (index, value) in values.indexed) {
+        totals[index] += value!;
+      }
+      count++;
+    }
+    return [for (final total in totals) count == 0 ? null : total / count];
   }
 
   // ChartData owns one history snapshot. Compare copies because quick controls
@@ -671,39 +721,26 @@ class ChartData {
               color: chart.colorIndexFor(index),
             ),
     ];
-    var points = [
-      for (final part in parts)
-        _points(part, chart, range)
-            .where(
-              (point) =>
-                  point.value != null ||
-                  // Preserve the DNF label for by-solve details, not a numeric zero.
-                  ((part.series.source != ChartSource.single ||
-                          (chart.grouping == ChartGrouping.attempt &&
-                              point.result.isDnf)) &&
-                      chart.grouping != ChartGrouping.buckets &&
-                      chart.kind != ChartKind.stacked &&
-                      chart.kind != ChartKind.pie &&
-                      chart.statistic != ChartStatistic.count),
-            )
-            .toList(),
+    final matches = [
+      for (final part in parts) _matchingResults(part, chart, range),
     ];
-    if ((chart.kind == ChartKind.stacked || chart.kind == ChartKind.pie) &&
-        parts.length > 1) {
-      // Only stack parts measured for the same attempt or window.
-      final common = points.first
-          .map((point) => point.result.anchor.id)
-          .toSet();
-      for (final values in points.skip(1)) {
-        common.retainAll(values.map((point) => point.result.anchor.id).toSet());
-      }
-      points = [
-        for (final values in points)
-          values
-              .where((point) => common.contains(point.result.anchor.id))
-              .toList(),
-      ];
-    }
+    final List<List<_Point>> points =
+        chart.kind == ChartKind.stacked || chart.kind == ChartKind.pie
+        ? _breakdownPoints(parts, matches)
+        : [
+            for (final (index, part) in parts.indexed)
+              [
+                for (final result in matches[index])
+                  if (_measure(result, part.series) case final value?)
+                    (result: result, value: value)
+                  else if (chart.grouping != ChartGrouping.buckets &&
+                      chart.statistic != ChartStatistic.count &&
+                      (result.average != null ||
+                          (chart.grouping == ChartGrouping.attempt &&
+                              result.isDnf)))
+                    (result: result, value: null),
+              ],
+          ];
     if (chart.grouping == ChartGrouping.buckets) {
       return _buckets(parts, points, chart.bucketWidth);
     }

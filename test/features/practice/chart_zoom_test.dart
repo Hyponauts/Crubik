@@ -7,6 +7,51 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Pie describes every slice using a single period', (
+    tester,
+  ) async {
+    int? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, change) => ChartPlot(
+              kind: ChartKind.pie,
+              data: const PlotData(
+                labels: ['Period'],
+                series: [
+                  PlotSeries('Recognition', [3], [[]], 0),
+                  PlotSeries('Execution', [7], [[]], 1),
+                ],
+                unit: 's',
+                grouping: 'Entire period',
+              ),
+              selected: selected,
+              onPoint: (series, point) => change(() => selected = series),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PieChart), findsOneWidget);
+    final description = find.bySemanticsLabel(RegExp('Pie, 2 slices'));
+    expect(
+      tester.getSemantics(description).value,
+      contains('Recognition: 3.00 s'),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(selected, 1);
+    expect(
+      tester.getSemantics(description).value,
+      contains('Execution: 7.00 s'),
+    );
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'A narrow histogram selects each actual rod and supports keyboard navigation',
     (tester) async {
@@ -182,6 +227,24 @@ void main() {
       expect(transform.value.getMaxScaleOnAxis(), zoomBeforePageScroll);
       pageScroll.jumpTo(0);
       await tester.pumpAndSettle();
+
+      for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.space]) {
+        final zoom = transform.value.clone();
+        selectedPoint = null;
+        Focus.of(
+          tester.element(find.byIcon(Icons.zoom_out_map)),
+        ).requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+        expect(selectedPoint, isNull);
+        expect(transform.value.getMaxScaleOnAxis(), 1);
+        expect(reset, findsNothing);
+
+        transform.value = zoom;
+        await tester.pumpAndSettle();
+        expect(reset, findsOneWidget);
+      }
 
       await tester.tap(reset);
       await tester.pumpAndSettle();

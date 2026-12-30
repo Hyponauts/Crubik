@@ -40,6 +40,46 @@ class _UnstableStore implements DashboardSettingsStore {
 }
 
 void main() {
+  testWidgets(
+    'Analyze refreshes relative periods at local midnight and on resume',
+    (tester) async {
+      var now = DateTime(2026, 12, 31, 23, 59, 55);
+      final practice = createTestPracticeController(
+        repository: MemorySolveHistoryRepository(),
+      );
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AnalyzeView(
+              practice: practice,
+              mobile: true,
+              settings: DashboardSettings(),
+              now: () => now,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      ChartData data() =>
+          tester.widget<ChartPanel>(find.byType(ChartPanel).first).data;
+      final before = data();
+      expect(before.referenceDate, now);
+      now = DateTime(2027);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(data(), isNot(same(before)));
+      expect(data().referenceDate, now);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      now = DateTime(2027, 1, 3, 11);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(data().referenceDate, now);
+      expect(tester.takeException(), isNull);
+    },
+  );
   test(
     'Only a successful dashboard read enables writes, including after a retry',
     () async {
@@ -56,6 +96,68 @@ void main() {
       expect(restored.shared.charts.first.title, 'My chart');
       expect(restored.profile('guest').charts.first.title, 'Guest chart');
       expect(store.attempts, 2);
+    },
+  );
+
+  testWidgets(
+    'By day shows only the last Ao5 even when the last window is DNF',
+    (tester) async {
+      final start = DateTime(2026, 12, 1);
+      for (final endsInDnf in [false, true]) {
+        final repository = MemorySolveHistoryRepository();
+        for (var i = 0; i < 6; i++) {
+          await repository.add(
+            SolveRecord(
+              id: 'solve-$i',
+              scramble: 'R',
+              elapsed: Duration(seconds: (i + 1) * 10),
+              moveCount: 15,
+              createdAt: start.add(Duration(minutes: i)),
+              outcome: endsInDnf && i >= 4
+                  ? SolveOutcome.dnf
+                  : SolveOutcome.completed,
+            ),
+          );
+        }
+        final practice = createTestPracticeController(repository: repository);
+        addTearDown(practice.dispose);
+        await practice.initialize();
+        final data = ChartData(practice, now: start);
+        addTearDown(data.dispose);
+        final chart = trendChart(ChartMetric.time);
+        for (final series in chart.series) {
+          series.visible = series.source == ChartSource.ao5;
+        }
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, change) => ChartPanel(
+                  chart: chart,
+                  data: data,
+                  range: const ChartRange.lastYear(),
+                  onChanged: () => change(() {}),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('quick-Solve Time')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('By day'));
+        await tester.pumpAndSettle();
+
+        final plot = tester.widget<ChartPlot>(find.byType(ChartPlot)).data;
+        expect(
+          plot.series.single.values.single,
+          endsInDnf ? isNull : equals(40),
+        );
+        expect(
+          plot.series.single.contributors.single.single.anchor.id,
+          'solve-5',
+        );
+      }
     },
   );
 
@@ -842,7 +944,18 @@ void main() {
         ..customize('valid')
         ..customize('broken');
       prefs.shared.singleColumn = true;
+      prefs.shared.charts.first.title = 'Profile title';
       prefs.profile('valid').charts.first.title = 'Preserved';
+      final damaged = jsonDecode(prefs.encode()) as Map;
+      damaged['overrides']['broken']['charts'][0]['filters'] = [null];
+      final loaded = DashboardPreferences.decode(jsonEncode(damaged));
+      loaded.shared.singleColumn = false;
+      final reloaded = DashboardPreferences.decode(loaded.encode());
+      expect(reloaded.shared.singleColumn, isFalse);
+      expect(reloaded.shared.charts.first.title, 'Profile title');
+      expect(reloaded.profile('valid').charts.first.title, 'Preserved');
+      expect(reloaded.overrides.containsKey('broken'), isFalse);
+
       for (final entry in [
         null,
         12,
@@ -1054,6 +1167,8 @@ void main() {
     final broken = prefs.shared.charts.first;
     for (final rule in [
       ChartFilter(field: 'Ghost field'),
+      ChartFilter(field: 'Ghost field', operator: 'Is missing'),
+      ChartFilter(field: 'Ghost skipped', operator: 'Is available'),
       ChartFilter(field: 'Outcome', operator: '>', value: 'completed'),
       ChartFilter(value: 'NaN'),
     ]) {

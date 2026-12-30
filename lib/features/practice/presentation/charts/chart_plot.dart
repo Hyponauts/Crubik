@@ -79,18 +79,20 @@ class ChartPlot extends StatelessWidget {
         : data.labels.length;
     final index = selected ?? 0;
     String describe(int position) {
+      String describeValue(PlotSeries series, int index) {
+        final value = series.values[index]?.toStringAsFixed(2) ?? 'No value';
+        return '${series.label}: $value ${data.unit}';
+      }
+
+      if (kind == ChartKind.pie) return describeValue(data.series[position], 0);
       final label = data.bucketRanges.isNotEmpty
           ? '${data.bucketRanges[position]} ${data.grouping.split(" ").last}'
           : data.weekRanges.isNotEmpty
           ? data.weekRanges[position]
           : data.labels[position];
-      final details = kind == ChartKind.pie
-          ? [data.series[position]]
-          : data.series;
       return [
-        if (kind != ChartKind.pie) label,
-        for (final series in details)
-          '${series.label}: ${series.values[kind == ChartKind.pie ? 0 : position]?.toStringAsFixed(2) ?? "No value"} ${data.unit}',
+        label,
+        for (final series in data.series) describeValue(series, position),
       ].join(', ');
     }
 
@@ -111,6 +113,8 @@ class ChartPlot extends StatelessWidget {
         final key = event.logicalKey;
         if (key == LogicalKeyboardKey.escape && selected != null) {
           onMiss?.call();
+        } else if (!node.hasPrimaryFocus) {
+          return KeyEventResult.ignored;
         } else if (key == LogicalKeyboardKey.enter ||
             key == LogicalKeyboardKey.space) {
           open(index);
@@ -147,7 +151,9 @@ class ChartPlot extends StatelessWidget {
         decreasedValue: onPoint == null || index == 0
             ? null
             : describe(index - 1),
-        label: '${kind.label}, ${data.labels.length} groups, ${data.unit}',
+        label: kind == ChartKind.pie
+            ? '${kind.label}, $size slices, ${data.unit}'
+            : '${kind.label}, $size groups, ${data.unit}',
         child: LayoutBuilder(
           builder: (context, constraints) {
             if (kind == ChartKind.pie) {

@@ -1,3 +1,5 @@
+import '../../domain/solve_method.dart';
+
 // Chart definitions contain preferences, not solve data or computed results.
 enum ChartSource {
   single('Single'),
@@ -261,18 +263,21 @@ class ChartFilter {
       return rules.isNotEmpty &&
           rules.every((rule) => rule.rankFilter == null && rule.valid);
     }
+    if (!numericMetrics.containsKey(field) && !isCategory(field)) return false;
     if (!operatorsFor(field).contains(operator)) return false;
     if (operator.startsWith('Is ')) return true;
     if (isBoolean(field)) return value == 'true' || value == 'false';
     if (field == 'Outcome') return outcomes.contains(value);
     if (field == 'Recorded method') return value.isNotEmpty;
-    return numericMetrics.containsKey(field) &&
-        (operator.startsWith('Is ') ||
-            double.tryParse(value)?.isFinite == true);
+    return double.tryParse(value)?.isFinite == true;
   }
 
-  static bool isStepFlag(String field) =>
-      field.endsWith(' skipped') && field != 'Steps skipped';
+  static final _stepFlags = {
+    'F2L skipped',
+    for (final step in SolveStageKind.values) '${step.shortLabel} skipped',
+  };
+
+  static bool isStepFlag(String field) => _stepFlags.contains(field);
   static bool isBoolean(String field) =>
       field == 'Telemetry' || field == 'Verified time' || isStepFlag(field);
   static bool isCategory(String field) =>
