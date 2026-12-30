@@ -358,13 +358,13 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
       final previous = _lastTimedMove;
       // Opposite layers can turn on the same tick. Gen2 reports a delta,
       // not an absolute clock, so keep both turns at the previous timestamp.
-      final simultaneous =
+      final areOppositeFaces =
           previous != null &&
           move != null &&
           previous.face != move.face &&
           previous.axis == move.axis;
       Duration? cubeTimestamp;
-      if (elapsed == 0 && !simultaneous) {
+      if (elapsed == 0 && !areOppositeFaces) {
         _cubeTimestampMs = 0;
         events.add(
           SmartCubeDataGapEvent(
