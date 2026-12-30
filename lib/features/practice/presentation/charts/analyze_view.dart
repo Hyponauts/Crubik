@@ -51,7 +51,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
     initialIndex: widget.startsInHistory ? 1 : 0,
   );
   late final _historyTabs = TabController(length: 4, vsync: this);
-  late final _settingsLoad = widget.settings.load();
+  late Future<void> _settingsLoad = widget.settings.load();
   DashboardPreferences get _preferences => widget.settings.preferences;
   final _dashboardScroll = ScrollController();
   ChartData? _data;
@@ -76,6 +76,7 @@ class _AnalyzeViewState extends State<AnalyzeView>
   ChartRange get _range => _profile.range;
 
   void _save(VoidCallback change) {
+    if (!widget.settings.isLoaded) return;
     setState(change);
     unawaited(_saveSettings());
   }
@@ -115,7 +116,8 @@ class _AnalyzeViewState extends State<AnalyzeView>
     if (!widget.settings.isLoaded) {
       return FutureBuilder<void>(
         future: _settingsLoad,
-        builder: (context, _) => widget.settings.isLoaded
+        builder: (context, snapshot) =>
+            widget.settings.isLoaded || snapshot.hasError
             ? _buildAnalyze()
             : const Center(child: CircularProgressIndicator()),
       );
@@ -249,7 +251,8 @@ class _AnalyzeViewState extends State<AnalyzeView>
                                 child: _navigation(),
                               ),
                             ),
-                            if (_inlinePeriod) ...[
+                            if (_inlinePeriod &&
+                                (_history || widget.settings.isLoaded)) ...[
                               const SizedBox(width: 12),
                               SizedBox(
                                 width: 280,
@@ -278,7 +281,31 @@ class _AnalyzeViewState extends State<AnalyzeView>
                         child: IndexedStack(
                           index: _history ? 1 : 0,
                           children: [
-                            if (_visitedCharts)
+                            if (_visitedCharts && !widget.settings.isLoaded)
+                              Center(
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Text(
+                                        "Could not load dashboard settings.",
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      TextButton.icon(
+                                        icon: const Icon(Icons.refresh),
+                                        label: const Text("Retry"),
+                                        onPressed: () {
+                                          final next = widget.settings.load();
+                                          setState(() {
+                                            _settingsLoad = next;
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else if (_visitedCharts)
                               _dashboard(data)
                             else
                               const SizedBox.shrink(),
@@ -453,38 +480,58 @@ class _AnalyzeViewState extends State<AnalyzeView>
                     ),
                     Padding(
                       padding: const EdgeInsets.only(top: 2, bottom: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              key: const Key('dashboard-layout'),
-                              icon: const Icon(
-                                Icons.dashboard_customize_outlined,
-                                size: 19,
+                      child: LayoutBuilder(
+                        builder: (context, limits) {
+                          final stack =
+                              limits.maxWidth < 328 ||
+                              limits.maxWidth <
+                                  MediaQuery.textScalerOf(context).scale(260);
+                          return Flex(
+                            direction: stack ? Axis.vertical : Axis.horizontal,
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: stack
+                                ? CrossAxisAlignment.stretch
+                                : CrossAxisAlignment.center,
+                            children: [
+                              Flexible(
+                                flex: stack ? 0 : 1,
+                                fit: FlexFit.tight,
+                                child: OutlinedButton.icon(
+                                  key: const Key('dashboard-layout'),
+                                  icon: const Icon(
+                                    Icons.dashboard_customize_outlined,
+                                    size: 19,
+                                  ),
+                                  label: const Text('SETTINGS'),
+                                  onPressed: _editLayout,
+                                ),
                               ),
-                              label: const Text('SETTINGS'),
-                              onPressed: _editLayout,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: FilledButton.icon(
-                              key: const Key('dashboard-explore'),
-                              icon: const Icon(
-                                Icons.add_chart_rounded,
-                                size: 19,
+                              SizedBox(
+                                width: stack ? 0 : 8,
+                                height: stack ? 8 : 0,
                               ),
-                              label: const Text('ADD CHART'),
-                              onPressed: () => setState(() {
-                                _original = null;
-                                _editor = ChartDefinition(
-                                  title: 'New chart',
-                                  series: [ChartSeries()],
-                                );
-                              }),
-                            ),
-                          ),
-                        ],
+                              Flexible(
+                                flex: stack ? 0 : 1,
+                                fit: FlexFit.tight,
+                                child: FilledButton.icon(
+                                  key: const Key('dashboard-explore'),
+                                  icon: const Icon(
+                                    Icons.add_chart_rounded,
+                                    size: 19,
+                                  ),
+                                  label: const Text('ADD CHART'),
+                                  onPressed: () => setState(() {
+                                    _original = null;
+                                    _editor = ChartDefinition(
+                                      title: 'New chart',
+                                      series: [ChartSeries()],
+                                    );
+                                  }),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -662,51 +709,50 @@ class _AnalyzeViewState extends State<AnalyzeView>
                       });
                       update(() {});
                     },
-                    itemBuilder: (_, index) => ListTile(
-                      key: ObjectKey(_charts[index]),
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(_charts[index].title),
-                      leading: ReorderableDragStartListener(
-                        index: index,
-                        child: const Icon(Icons.drag_handle),
-                      ),
-                      trailing: Row(
+                    itemBuilder: (_, index) {
+                      final narrow =
+                          MediaQuery.sizeOf(context).width < 370 ||
+                          MediaQuery.textScalerOf(context).scale(1) > 1.2;
+                      final arrows = Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IconButton(
-                            tooltip: 'Move up',
-                            icon: const Icon(Icons.keyboard_arrow_up),
-                            onPressed: index == 0
-                                ? null
-                                : () {
-                                    _save(
-                                      () => _charts.insert(
-                                        index - 1,
-                                        _charts.removeAt(index),
-                                      ),
-                                    );
-                                    update(() {});
-                                  },
-                          ),
-                          IconButton(
-                            tooltip: 'Move down',
-                            icon: const Icon(Icons.keyboard_arrow_down),
-                            onPressed: index == _charts.length - 1
-                                ? null
-                                : () {
-                                    _save(
-                                      () => _charts.insert(
-                                        index + 1,
-                                        _charts.removeAt(index),
-                                      ),
-                                    );
-                                    update(() {});
-                                  },
-                          ),
+                          for (final direction in [-1, 1])
+                            IconButton(
+                              tooltip: direction < 0 ? 'Move up' : 'Move down',
+                              icon: Icon(
+                                direction < 0
+                                    ? Icons.keyboard_arrow_up
+                                    : Icons.keyboard_arrow_down,
+                              ),
+                              onPressed:
+                                  index + direction < 0 ||
+                                      index + direction >= _charts.length
+                                  ? null
+                                  : () {
+                                      _save(
+                                        () => _charts.insert(
+                                          index + direction,
+                                          _charts.removeAt(index),
+                                        ),
+                                      );
+                                      update(() {});
+                                    },
+                            ),
                         ],
-                      ),
-                    ),
+                      );
+                      return ListTile(
+                        key: ObjectKey(_charts[index]),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(_charts[index].title, softWrap: true),
+                        leading: ReorderableDragStartListener(
+                          index: index,
+                          child: const Icon(Icons.drag_handle),
+                        ),
+                        trailing: narrow ? null : arrows,
+                        subtitle: narrow ? arrows : null,
+                      );
+                    },
                   ),
                 ],
               ),

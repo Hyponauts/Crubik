@@ -43,6 +43,7 @@ class DashboardProfile {
       if (chart.kind == ChartKind.histogram && chart.showDailySwitch) {
         chart.grouping = ChartGrouping.buckets;
       }
+      chart.restoreSeriesIfHidden();
       if (!chart.supportsDailySwitch) chart.showDailySwitch = false;
       if (chart.series.isEmpty) throw const FormatException('Empty chart');
       // Older quick controls could persist Mean for a volume chart.

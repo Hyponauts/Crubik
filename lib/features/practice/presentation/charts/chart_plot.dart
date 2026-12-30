@@ -4,6 +4,7 @@ import 'package:crubik/core/theme/app_theme.dart';
 import 'package:crubik/core/theme/chart_style.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../application/charts/chart_config.dart';
 import '../../application/charts/chart_data.dart';
@@ -73,57 +74,130 @@ class ChartPlot extends StatelessWidget {
         ),
       );
     }
-    return Semantics(
-      label: '${kind.label}, ${data.labels.length} groups, ${data.unit}',
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (kind == ChartKind.pie) {
-            return SizedBox(height: height, child: _pie());
-          }
-          final width = constraints.maxWidth;
-          final axis = _axis;
-          return SizedBox(
-            height: height,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 34),
-                  child: Text(
-                    data.unit,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: CrubikColors.muted,
-                      fontSize: 11,
+    final size = kind == ChartKind.pie
+        ? data.series.length
+        : data.labels.length;
+    final index = selected ?? 0;
+    String describe(int position) {
+      final label = data.bucketRanges.isNotEmpty
+          ? '${data.bucketRanges[position]} ${data.grouping.split(" ").last}'
+          : data.weekRanges.isNotEmpty
+          ? data.weekRanges[position]
+          : data.labels[position];
+      final details = kind == ChartKind.pie
+          ? [data.series[position]]
+          : data.series;
+      return [
+        if (kind != ChartKind.pie) label,
+        for (final series in details)
+          '${series.label}: ${series.values[kind == ChartKind.pie ? 0 : position]?.toStringAsFixed(2) ?? "No value"} ${data.unit}',
+      ].join(', ');
+    }
+
+    void open(int i) {
+      if (kind == ChartKind.pie) {
+        onPoint?.call(i, 0);
+      } else {
+        onPoint?.call(0, i);
+      }
+    }
+
+    return Focus(
+      canRequestFocus: onPoint != null,
+      onKeyEvent: (node, event) {
+        if (event is KeyUpEvent || onPoint == null) {
+          return KeyEventResult.ignored;
+        }
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.escape && selected != null) {
+          onMiss?.call();
+        } else if (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.space) {
+          open(index);
+        } else if (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.arrowLeft) {
+          final delta = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
+          open(
+            selected == null
+                ? (delta > 0 ? 0 : size - 1)
+                : (index + delta).clamp(0, size - 1),
+          );
+        } else {
+          return KeyEventResult.ignored;
+        }
+        return KeyEventResult.handled;
+      },
+      child: Semantics(
+        container: true,
+        liveRegion: selected != null,
+        value: onPoint == null ? null : describe(index),
+        hint: onPoint == null
+            ? null
+            : 'Open details or use the arrow keys to browse results.',
+        onTap: onPoint == null ? null : () => open(index),
+        onIncrease: onPoint == null || index + 1 >= size
+            ? null
+            : () => open(index + 1),
+        onDecrease: onPoint == null || index == 0
+            ? null
+            : () => open(index - 1),
+        increasedValue: onPoint == null || index + 1 >= size
+            ? null
+            : describe(index + 1),
+        decreasedValue: onPoint == null || index == 0
+            ? null
+            : describe(index - 1),
+        label: '${kind.label}, ${data.labels.length} groups, ${data.unit}',
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (kind == ChartKind.pie) {
+              return SizedBox(height: height, child: _pie());
+            }
+            final width = constraints.maxWidth;
+            final axis = _axis;
+            return SizedBox(
+              height: height,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 34),
+                    child: Text(
+                      data.unit,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CrubikColors.muted,
+                        fontSize: 11,
+                      ),
                     ),
                   ),
-                ),
-                Expanded(
-                  child: ChartZoomViewport(
-                    key: ValueKey((
-                      kind,
-                      data.grouping,
-                      data.labels.length,
-                      data.labels.first,
-                      data.labels.last,
-                    )),
-                    builder: (transformation, labelScale) {
-                      final plotWidth = (width - 34) * labelScale + 34;
-                      final tickWidth = MediaQuery.textScalerOf(
-                        context,
-                      ).scale(kind == ChartKind.histogram ? 44 : 60);
-                      return kind == ChartKind.line
-                          ? _line(plotWidth, axis, transformation, tickWidth)
-                          : _bars(plotWidth, axis, transformation, tickWidth);
-                    },
+                  Expanded(
+                    child: ChartZoomViewport(
+                      key: ValueKey((
+                        kind,
+                        data.grouping,
+                        data.labels.length,
+                        data.labels.first,
+                        data.labels.last,
+                      )),
+                      builder: (transformation, labelScale) {
+                        final plotWidth = (width - 34) * labelScale + 34;
+                        final tickWidth = MediaQuery.textScalerOf(
+                          context,
+                        ).scale(kind == ChartKind.histogram ? 44 : 60);
+                        return kind == ChartKind.line
+                            ? _line(plotWidth, axis, transformation, tickWidth)
+                            : _bars(plotWidth, axis, transformation, tickWidth);
+                      },
+                    ),
                   ),
-                ),
-              ],
-            ),
-          );
-        },
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -147,9 +221,12 @@ class ChartPlot extends StatelessWidget {
         }
         return CrubikChartStyle.title(
           meta,
-          data.labels[index],
+          data.bucketRanges.isNotEmpty &&
+                  (width - 34) / math.max(1, count) * every > 110
+              ? '${data.bucketRanges[index]} ${data.grouping.split(" ").last}'
+              : data.labels[index],
           size: 11,
-          width: labelWidth - 1,
+          width: index == 0 ? null : labelWidth - 1,
         );
       },
     );
@@ -303,7 +380,7 @@ class ChartPlot extends StatelessWidget {
         ],
         barTouchData: BarTouchData(
           handleBuiltInTouches: false,
-          touchExtraThreshold: const EdgeInsets.all(5),
+          touchExtraThreshold: const EdgeInsets.symmetric(vertical: 5),
           touchCallback: (event, response) {
             final spot = response?.spot;
             if (event is! FlTapUpEvent || onPoint == null) return;

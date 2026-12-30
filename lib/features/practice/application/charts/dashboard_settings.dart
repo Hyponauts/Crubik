@@ -20,19 +20,34 @@ class DashboardSettings {
   Future<void> load() => _loading ??= _load();
 
   Future<void> _load() async {
+    final String? saved;
     try {
-      final saved = await _store?.load();
-      if (saved != null) preferences = DashboardPreferences.decode(saved);
+      saved = await _store?.load();
     } on Object {
-      // Bad preferences cannot prevent access to the dashboard or history.
-    } finally {
-      _isLoaded = true;
+      // The store might still contain valid settings. Never overwrite them.
+      _loading = null;
+      rethrow;
     }
+    if (saved != null) {
+      try {
+        preferences = DashboardPreferences.decode(saved);
+      } on FormatException {
+        // The store was readable but the dashboard is corrupt.
+      } on TypeError {
+        // The root did not contain a dashboard object.
+      }
+    }
+    _isLoaded = true;
   }
 
   Future<void> save() {
     final store = _store;
     if (store == null) return Future.value();
+    if (!isLoaded) {
+      return Future.error(
+        StateError('Dashboard must be loaded before saving.'),
+      );
+    }
     final snapshot = preferences.encode();
     final write = _writes.then((_) => store.save(snapshot));
     _writes = write.then<void>((_) {}, onError: (Object _, StackTrace _) {});

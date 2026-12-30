@@ -8,6 +8,8 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:crubik/core/theme/chart_style.dart';
 import 'package:crubik/features/practice/presentation/widgets/chart_legend.dart';
 import 'dart:convert';
+import '../support/practice_controller_factory.dart';
+import 'package:crubik/features/practice/domain/solve_record.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,9 +18,84 @@ import 'package:crubik/features/practice/application/charts/chart_config.dart';
 import 'package:crubik/features/practice/application/charts/chart_data.dart';
 import '../../tool/widgetbook/charts/charts_preview.dart';
 import 'package:crubik/features/practice/application/charts/dashboard_preferences.dart';
+import 'package:crubik/features/practice/application/charts/dashboard_settings.dart';
 import '../../tool/widgetbook/preview.dart';
 
+class _UnstableStore implements DashboardSettingsStore {
+  var attempts = 0;
+  final writes = <String>[];
+  @override
+  Future<String?> load() async {
+    if (attempts++ == 0) throw StateError('offline');
+    final settings = DashboardPreferences()..customize('guest');
+    settings.shared.charts.first.title = 'My chart';
+    settings.profile('guest').charts.first.title = 'Guest chart';
+    return settings.encode();
+  }
+
+  @override
+  Future<void> save(String value) async {
+    writes.add(value);
+  }
+}
+
 void main() {
+  test(
+    'Only a successful dashboard read enables writes, including after a retry',
+    () async {
+      final store = _UnstableStore();
+      final settings = DashboardSettings(store);
+      await expectLater(settings.load(), throwsStateError);
+      expect(settings.isLoaded, isFalse);
+      await expectLater(settings.save(), throwsStateError);
+      expect(store.writes, isEmpty);
+      await settings.load();
+      expect(settings.isLoaded, isTrue);
+      await settings.save();
+      final restored = DashboardPreferences.decode(store.writes.single);
+      expect(restored.shared.charts.first.title, 'My chart');
+      expect(restored.profile('guest').charts.first.title, 'Guest chart');
+      expect(store.attempts, 2);
+    },
+  );
+
+  testWidgets('Dashboard retry keeps History usable and unlocks saved charts', (
+    tester,
+  ) async {
+    final practice = createTestPracticeController(
+      repository: MemorySolveHistoryRepository(),
+    );
+    addTearDown(practice.dispose);
+    await practice.initialize();
+    final store = _UnstableStore();
+    final settings = DashboardSettings(store);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AnalyzeView(
+            practice: practice,
+            mobile: true,
+            settings: settings,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byKey(const Key('dashboard-period')), findsNothing);
+    final history = find.byKey(const Key('charts-section-HISTORY'));
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    expect(find.text('SINGLE'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('charts-section-CHARTS')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('MY CHART'), findsOneWidget);
+    expect(store.writes, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   test('hidden series and legacy histogram controls preserve the profile', () {
     final prefs = DashboardPreferences();
     prefs.shared.singleColumn = true;
@@ -789,6 +866,38 @@ void main() {
     },
   );
 
+  testWidgets('Dashboard buttons and reorder controls fit compact phones', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const CrubikPreview(
+        scenario: PreviewScenario.history,
+        chartsStory: ChartsStory.dashboard,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final layout = find.byKey(const Key('dashboard-layout'));
+    final add = find.byKey(const Key('dashboard-explore'));
+    await tester.scrollUntilVisible(
+      layout,
+      260,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(add).top,
+      greaterThanOrEqualTo(tester.getRect(layout).bottom),
+    );
+    await tester.ensureVisible(layout);
+    await tester.pumpAndSettle();
+    await tester.tap(layout);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Move down'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'A chart changed from another session is not implicitly duplicated',
     (tester) async {
@@ -1269,6 +1378,16 @@ void main() {
     await tester.pumpAndSettle();
     final selected = find.widgetWithText(ChoiceChip, '12 months');
     expect(tester.widget<ChoiceChip>(selected).selected, isTrue);
+    expect(tester.widget<ChoiceChip>(selected).showCheckmark, isFalse);
+    for (final period in ['1 day', '1 week', '12 months']) {
+      final chip = find.widgetWithText(ChoiceChip, period);
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(chip).showCheckmark, isFalse);
+    }
     final count = find.byType(TextFormField).first;
     final unit = find.widgetWithText(InputDecorator, 'Unit');
     final countRect = tester.getRect(count);

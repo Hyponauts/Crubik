@@ -74,6 +74,68 @@ void main() {
   );
 
   test(
+    'Day and week presets are inclusive; recent attempts end at the last attempt',
+    () async {
+      final repo = MemorySolveHistoryRepository();
+      final now = DateTime(2026, 12, 30, 18);
+      for (final offset in [0, 1, 6, 7, 29, 30]) {
+        await repo.add(
+          SolveRecord(
+            id: 'day-$offset',
+            scramble: 'R',
+            elapsed: const Duration(seconds: 11),
+            moveCount: 1,
+            createdAt: DateTime(now.year, now.month, now.day - offset, 11),
+          ),
+        );
+      }
+      final practice = createTestPracticeController(repository: repo);
+      addTearDown(practice.dispose);
+      await practice.initialize();
+      final data = ChartData(practice, now: now);
+      addTearDown(data.dispose);
+      final chart = ChartDefinition(
+        title: 'Time',
+        series: [ChartSeries()],
+        grouping: ChartGrouping.period,
+        statistic: ChartStatistic.mean,
+      );
+      for (final (n, unit, ids) in [
+        (1, RelativeUnit.days, [0]),
+        (1, RelativeUnit.weeks, [6, 1, 0]),
+        (30, RelativeUnit.days, [29, 7, 6, 1, 0]),
+      ]) {
+        final range = ChartRange(from: RangeBound.relative(n, unit));
+        final values = data.evaluate(chart, range).series.single;
+        expect(values.contributors.single.map((result) => result.anchor.id), [
+          for (final id in ids) 'day-$id',
+        ]);
+      }
+      final later = ChartData(practice, now: DateTime(2027, 1, 11));
+      addTearDown(later.dispose);
+      const recent = ChartRange(
+        from: RangeBound(RangeBoundKind.recent, count: 1),
+      );
+      expect(later.resolveRange(recent).end, DateTime(2026, 12, 31));
+      final volume = defaultCharts()[2]..grouping = ChartGrouping.period;
+      expect(later.evaluate(volume, recent).series.single.values, [1]);
+      final tpsChart = trendChart(ChartMetric.tps)
+        ..quickControl = QuickControl.grouping;
+      for (final group in [
+        ChartGrouping.week,
+        ChartGrouping.month,
+        ChartGrouping.day,
+        ChartGrouping.attempt,
+      ]) {
+        expect(tpsChart.quickValues(data.segments), contains(group.label));
+        tpsChart.selectQuickValue(group.label);
+        expect(tpsChart.grouping, group);
+        expect(tpsChart.isValidConfiguration, isTrue);
+      }
+    },
+  );
+
+  test(
     'Rank quick filters use the selected metric after ordinary conditions and before daily means',
     () async {
       final repository = MemorySolveHistoryRepository();
@@ -109,6 +171,32 @@ void main() {
           .single;
       chart.filters = [QuickFilter.excludeWorst.rule()];
       expect(mean(), 19.5);
+      final hist = ChartDefinition(
+        title: 'Rank buckets',
+        series: [ChartSeries()],
+        kind: ChartKind.histogram,
+        grouping: ChartGrouping.buckets,
+        statistic: ChartStatistic.count,
+        bucketWidth: .1,
+      );
+      expect(
+        data.evaluate(hist, const ChartRange.lastYear()).grouping,
+        contains('Increase bucket width'),
+      );
+      hist.bucketWidth = .5;
+      final buckets = data.evaluate(hist, const ChartRange.lastYear());
+      expect(
+        buckets.series.single.values.whereType<double>().reduce(
+          (a, b) => a + b,
+        ),
+        40,
+      );
+      expect(buckets.bucketRanges.last, '40–40.5');
+      hist.filters = [ChartFilter(operator: '>', value: '35')];
+      expect(
+        data.evaluate(hist, const ChartRange.lastYear()).bucketRanges.last,
+        '40–40.5',
+      );
       chart.filters = [QuickFilter.excludeBest.rule()];
       expect(mean(), 21.5);
       chart.filters = [QuickFilter.excludeWorst.rule()];
@@ -178,7 +266,7 @@ void main() {
   );
 
   test(
-    'calendar Ao honours the selected statistic and includes only contributing windows',
+    'calendar Ao uses the last matching window, independent of Single statistics',
     () async {
       final repository = MemorySolveHistoryRepository();
       final start = DateTime(2026, 12, 1);
@@ -211,8 +299,8 @@ void main() {
         statistic: ChartStatistic.mean,
       );
       for (final (stat, expected, count) in [
-        (ChartStatistic.mean, 35, 2),
-        (ChartStatistic.sum, 70, 2),
+        (ChartStatistic.mean, 40, 1),
+        (ChartStatistic.sum, 40, 1),
         (ChartStatistic.last, 40, 1),
       ]) {
         chart.statistic = stat;
@@ -221,6 +309,38 @@ void main() {
         expect(plot.series.single.contributors.single, hasLength(count));
         expect(data.evaluate(chart, range), same(plot));
       }
+      final mixed = trendChart(ChartMetric.time);
+      for (final item in mixed.series) {
+        item.visible =
+            item.source == ChartSource.single || item.source == ChartSource.ao5;
+      }
+      mixed.setGrouping(ChartGrouping.day);
+      expect(mixed.statistics, isNot(contains(ChartStatistic.last)));
+      final daily = data.evaluate(mixed, range);
+      expect(daily.series.first.values, [35]);
+      expect(daily.series.last.values, [40]);
+      expect(daily.series.last.contributors.single.single.anchor.id, 's5');
+      expect(mixed.statistics, contains(ChartStatistic.sum));
+      mixed.statistic = ChartStatistic.sum;
+      final summed = data.evaluate(mixed, range);
+      expect(summed.series.first.values, [210]);
+      expect(summed.series.last.values, [40]);
+      expect(summed.series.last.contributors.single, hasLength(1));
+      expect(chart.statistics, [ChartStatistic.last]);
+      final noHistory = data.evaluate(
+        (mixed.copy()..filters = [ChartFilter(value: '0')]),
+        range,
+      );
+      expect(noHistory.isEmpty, isTrue);
+      final validChart = mixed.copy()..quickControl = QuickControl.source;
+      validChart.selectQuickValue(ChartSource.ao5.label);
+      expect(validChart.statistic, ChartStatistic.last);
+      expect(
+        (trendChart(
+          ChartMetric.tps,
+        )..setGrouping(ChartGrouping.day)).statistics,
+        isNot(contains(ChartStatistic.sum)),
+      );
       chart.series = [ChartSeries(metric: ChartMetric.turns)];
       chart.statistic = ChartStatistic.mean;
       expect(data.evaluate(chart, range).series.single.values, [50]);
@@ -471,6 +591,7 @@ void main() {
 
     final plot = data.evaluate(chart, const ChartRange.lastYear());
     expect(plot.labels, ['0.2', '0.3']);
+    expect(plot.bucketRanges, ['0.2–0.3', '0.3–0.4']);
     expect(plot.series.single.values, [2.0, 1.0]);
   });
 
@@ -550,6 +671,15 @@ void main() {
       final plot = data.evaluate(chart, const ChartRange.lastYear());
       expect(plot.series.single.values, [null]);
       expect(plot.series.single.contributors.single.single.resultLabel, 'DNF');
+      final mixed = trendChart(ChartMetric.time);
+      for (final spec in mixed.series) {
+        spec.visible =
+            spec.source == ChartSource.single || spec.source == ChartSource.ao5;
+      }
+      mixed.setGrouping(ChartGrouping.day);
+      final daily = data.evaluate(mixed, const ChartRange.lastYear());
+      expect(daily.series.last.values, [null]);
+      expect(daily.series.last.contributors.single.single.resultLabel, 'DNF');
       chart.filters = [
         QuickFilter.verifiedTime.rule(),
         QuickFilter.excludeDnf.rule(),
@@ -726,6 +856,17 @@ void main() {
       expect(data.evaluate(chart, range).series.single.values, [0]);
       skip.operator = '≠';
       expect(data.evaluate(chart, range).series.single.values, [4]);
+      chart.series.single.segment = 'Entire solve';
+      skip.operator = 'Is missing';
+      expect(skip.valid, isTrue);
+      expect(data.evaluate(chart, range).series.single.values, [21]);
+      skip.operator = 'Is available';
+      expect(data.evaluate(chart, range).series.single.values, [21]);
+      expect(
+        data.evaluate(chart, range).series.single.contributors.single,
+        hasLength(2),
+      );
+      chart.series.single.segment = 'PLL';
       final noSkips = ChartDefinition(
         title: 'Only solves with no skipped steps',
         series: [ChartSeries()],

@@ -156,6 +156,7 @@ class _ChartEditorState extends State<ChartEditor> {
         }
       }
     }
+    _draft.restoreSeriesIfHidden();
     if (!_draft.supportsDailySwitch) _draft.showDailySwitch = false;
     final choices = _draft.quickValues(widget.data.segments);
     _draft.quickOptions?.retainAll(choices);
@@ -315,19 +316,27 @@ class _ChartEditorState extends State<ChartEditor> {
               style: const TextStyle(color: CrubikColors.warning, fontSize: 12),
             ),
           ),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            onPressed:
-                _filterState.invalidWidth ||
-                    !_draft.validFilters ||
-                    _draft.title.trim().isEmpty ||
-                    _draft.compatibilityIssue != null
-                ? null
-                : () => widget.onSave(_draft.copy()),
-            child: Text(
-              widget.editing ? 'SAVE CHART' : 'ADD TO DASHBOARD',
-              textAlign: TextAlign.center,
+        Align(
+          alignment: MediaQuery.sizeOf(context).width >= 760
+              ? Alignment.centerLeft
+              : Alignment.center,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed:
+                    _filterState.invalidWidth ||
+                        !_draft.validFilters ||
+                        _draft.title.trim().isEmpty ||
+                        _draft.compatibilityIssue != null
+                    ? null
+                    : () => widget.onSave(_draft.copy()),
+                child: Text(
+                  widget.editing ? 'SAVE CHART' : 'ADD TO DASHBOARD',
+                  textAlign: TextAlign.center,
+                ),
+              ),
             ),
           ),
         ),
@@ -1121,7 +1130,7 @@ class _ChartEditorState extends State<ChartEditor> {
   Widget _aggregation() => _section(
     '3',
     'Aggregation',
-    '${_draft.grouping.label} · ${_draft.statistic.label}',
+    '${_draft.grouping.label} · ${_draft.calendarSummary}',
     [
       ChartSelect(
         label: 'Group by',
@@ -1144,7 +1153,7 @@ class _ChartEditorState extends State<ChartEditor> {
         label: 'Statistic',
         value: _draft.statistic,
         values: _statistics,
-        display: (value) => value.label,
+        display: _draft.statisticTitle,
         onChanged: (value) => _change(() => _draft.statistic = value),
       ),
       if (_draft.grouping == ChartGrouping.buckets) ...[
@@ -1232,6 +1241,7 @@ class _ChartEditorState extends State<ChartEditor> {
         display: (value) => value.label,
         onChanged: (value) => _change(() {
           _draft.quickControl = value;
+          _draft.restoreSeriesIfHidden();
           _draft.quickOptions = null;
         }),
       ),
@@ -1240,9 +1250,9 @@ class _ChartEditorState extends State<ChartEditor> {
         Wrap(
           spacing: 5,
           children: [
-            for (final series in _draft.series)
+            for (final (index, series) in _draft.series.indexed)
               FilterChip(
-                label: Text(series.label),
+                label: Text(_draft.seriesName(index)),
                 selected: series.visible,
                 onSelected: (value) => _change(() => series.visible = value),
               ),

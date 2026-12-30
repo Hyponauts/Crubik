@@ -31,6 +31,8 @@ Tap a point, bar or slice to see its values, units and contributing results. Sel
 
 Sessions use the **profile dashboard** by default and always display their own data. **Customize for this session** creates an independent copy. **Reset to profile dashboard** copies the current profile settings once. **Remove session dashboard** restores inheritance, including future profile changes. **Reset to defaults** restores the defaults for the dashboard being edited.
 
+Period presets include **1 day**, **1 week**, **30 days**, **12 months**, **1000 solves** and **All time**. Day and week presets count today. A period based on attempt count spans the dates of the selected attempts, including inactive days between them. The first and last day may be partial.
+
 ## Chart editor
 
 Choose Add chart to create a chart or Edit chart to change one. Valid edits update the preview immediately. Only saving changes the dashboard. Switching to Practice or another session keeps the draft until you return. The editor has four sections: Data, Filters, Aggregation and Presentation. The preview uses the same calculation as the saved chart.
@@ -76,7 +78,7 @@ Add, edit or remove any number of rules. Missing values do not pass numeric comp
 | Field | Choices |
 | --- | --- |
 | Group by | Attempt, Auto (Day/Week), Day, Week, Month, Entire period, Value buckets. |
-| Statistic | Per attempt: observed value. Calendar/entire period: mean or sum of numeric results, or last ending Ao for rolling averages. Attempt count: count or attempts per calendar day. Value buckets: count of observations. |
+| Statistic | Per attempt: observed value. Calendar/entire period: mean or sum of Single values where additive (never sum TPS). Each rolling series uses its last ending Ao. Attempt count: count or attempts per calendar day. Value buckets: count of observations. |
 | Bucket width | For Value buckets only: Auto or a fixed positive width in the metric's units. Automatic width follows the algorithm below; fixed widths remain the same when filters change. |
 
 #### 4. Presentation
@@ -107,7 +109,7 @@ Filters select **existing results** from the chosen History source before calend
 - **Result → Solve time < 40 s:** this Ao5 is shown because 36.67 < 40.
 - **All window members → Solve time ≤ 40 s:** this Ao5 is excluded because it contains 45 s and 50 s solves, even though the 50 s solve was trimmed. Every member must have verified time within the limit; DNFs do not pass a numeric comparison.
 
-The display range selects which results appear, not who may be in a window. For example, the first Ao5 in January may include December solves. On a day, week or month axis, a Single mean uses the measured solves in the period; an Ao series uses the selected statistic. Mean and Sum aggregate existing numeric Ao results, even when windows overlap. Last ending Ao uses the final matching window, including a DNF, without falling back to a previous success. A DNF has no numeric solve time. It does not go in the zero bucket or on the zero line. Official Ao still handles confirmed DNFs as it does today.
+The display range selects which results appear, not who may be in a window. For example, the first Ao5 in January may include December solves. On a day, week or month axis, a Single mean uses the measured solves in the period; each Ao series uses the last matching window ending in that period. Choose the window before removing non-numeric values. If the last Ao is DNF, keep its contributors and show a gap, not an earlier success. For example, daily Ao5 for times 10, 20, 30, 40, 50 and 60 seconds is 40 s, not 35 s. A DNF has no numeric solve time. It does not go in the zero bucket or on the zero line. Official Ao still handles confirmed DNFs as it does today.
 
 ### Breakdowns, missing telemetry and skips
 
@@ -134,6 +136,8 @@ Proposed rule for Auto, using the visible period and attempts eligible for the c
 Show the chosen granularity, e.g. **Auto (Week)**. For both charts, the grouping setting (Auto / Day / Week / Month) is changed only in the editor. Automatic grouping does not change the dashboard period.
 
 ### Adaptive Solve Time Buckets
+
+Fixed-width intervals are anchored at zero and do not move when filters change. If the requested range needs more than 100 intervals, the chart asks for a wider interval rather than merging the tail.
 
 The goal is to distinguish meaningful changes at the solver's usual speed without spending most of the chart on rare outliers. Use narrow buckets for the central distribution, wider buckets towards both tails and a single bucket for each extreme tail.
 

@@ -188,6 +188,18 @@ class _RangeDialogState extends State<_RangeDialog> {
                       children: [
                         for (final (label, range) in [
                           (
+                            '1 day',
+                            const ChartRange(
+                              from: RangeBound.relative(1, RelativeUnit.days),
+                            ),
+                          ),
+                          (
+                            '1 week',
+                            const ChartRange(
+                              from: RangeBound.relative(1, RelativeUnit.weeks),
+                            ),
+                          ),
+                          (
                             '30 days',
                             const ChartRange(
                               from: RangeBound.relative(30, RelativeUnit.days),
@@ -213,15 +225,7 @@ class _RangeDialogState extends State<_RangeDialog> {
                             child: ChoiceChip(
                               label: Text(label, textAlign: TextAlign.center),
                               selected: _matchesPreset(range),
-                              selectedColor: CrubikColors.accentIconBackground,
-                              checkmarkColor: CrubikColors.primaryAccent,
-                              side: WidgetStateBorderSide.resolveWith(
-                                (states) => BorderSide(
-                                  color: states.contains(WidgetState.selected)
-                                      ? CrubikColors.primaryAccent
-                                      : CrubikColors.border,
-                                ),
-                              ),
+                              showCheckmark: false,
                               onSelected: (_) => _set(range, preset: true),
                             ),
                           ),
@@ -512,10 +516,11 @@ class _ChartPanelState extends State<ChartPanel> {
             unit: '',
             grouping: chart.grouping.label,
           );
-    final volume = chart.series.every(
-      (item) => item.metric == ChartMetric.attempts,
-    );
-    final isTrend = chart.supportsDailySwitch && chart.showDailySwitch;
+
+    final isTrend =
+        chart.supportsDailySwitch &&
+        chart.showDailySwitch &&
+        chart.quickControl != QuickControl.grouping;
     final quickValues = chart
         .quickValues(data.segments)
         .where((value) => chart.quickOptions?.contains(value) ?? true);
@@ -582,15 +587,11 @@ class _ChartPanelState extends State<ChartPanel> {
                   onSelected: (value) {
                     void apply(ChartDefinition chart) {
                       if (value.startsWith('axis:')) {
-                        chart.grouping = value == 'axis:solve'
-                            ? ChartGrouping.attempt
-                            : ChartGrouping.day;
-                        chart.statistic =
-                            chart.grouping == ChartGrouping.attempt
-                            ? ChartStatistic.observed
-                            : volume
-                            ? ChartStatistic.count
-                            : ChartStatistic.mean;
+                        chart.setGrouping(
+                          value == 'axis:solve'
+                              ? ChartGrouping.attempt
+                              : ChartGrouping.day,
+                        );
                       } else {
                         chart.selectQuickValue(value.substring(6));
                       }
@@ -700,7 +701,11 @@ class _ChartPanelState extends State<ChartPanel> {
                   selected: selected,
                   key: ValueKey('plot-${chart.title}'),
                   data: plot,
-                  emptyMessage: plot.isEmpty ? _emptyMessage() : '',
+                  emptyMessage: plot.grouping.startsWith('Fixed · More')
+                      ? 'Increase the bucket width to show the full distribution.'
+                      : plot.isEmpty
+                      ? _emptyMessage()
+                      : '',
                   kind: chart.kind,
                   height: widget.height,
                   onMiss: hide,
@@ -722,7 +727,9 @@ class _ChartPanelState extends State<ChartPanel> {
                           : 'By day'
                     else
                       plot.grouping,
-                    if (quickValues.isNotEmpty) chart.currentQuickValue,
+                    if (quickValues.isNotEmpty &&
+                        chart.quickControl != QuickControl.grouping)
+                      chart.currentQuickValue,
                   ].join(' · '),
                   style: Theme.of(
                     context,
@@ -772,9 +779,9 @@ class _ChartPanelState extends State<ChartPanel> {
     return ChartDetails(
       title: plot.weekRanges.isNotEmpty
           ? plot.weekRanges[point]
-          : (plot.bucketRanges.isEmpty
-                ? plot.labels
-                : plot.bucketRanges)[point],
+          : plot.bucketRanges.isEmpty
+          ? plot.labels[point]
+          : '${plot.bucketRanges[point]} ${chart.series.first.metric.unit}',
       total: stacked ? format(total) : null,
       rows: [
         for (final part in parts)

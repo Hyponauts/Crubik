@@ -3,9 +3,75 @@ import 'package:crubik/features/practice/application/charts/chart_data.dart';
 import 'package:crubik/features/practice/presentation/charts/chart_plot.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'A narrow histogram selects each actual rod and supports keyboard navigation',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final labels = List.generate(34, (i) => '$i');
+      final plot = PlotData(
+        labels: labels,
+        series: [
+          PlotSeries(
+            'Time',
+            List.filled(34, 12),
+            List.generate(34, (_) => []),
+            0,
+          ),
+        ],
+        unit: 'results',
+        grouping: 'Fixed · 1 s',
+        bucketRanges: List.generate(34, (i) => '$i–${i + 1}'),
+      );
+      int? selected;
+      final seen = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, change) => ChartPlot(
+                kind: ChartKind.histogram,
+                data: plot,
+                selected: selected,
+                onPoint: (bar, point) {
+                  seen.add(point);
+                  change(() => selected = point);
+                },
+                onMiss: () => change(() => selected = null),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(find.byType(BarChart));
+      final step = (rect.width - 34) / labels.length;
+      for (var i = 0; i < labels.length; i++) {
+        await tester.tapAt(
+          Offset(rect.left + 34 + (i + .5) * step, rect.bottom - 30),
+        );
+        await tester.pumpAndSettle();
+        expect(selected, i, reason: 'Bar $i');
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(selected, 32);
+      expect(find.bySemanticsLabel(RegExp('.*34 groups.*')), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(selected, isNull);
+      expect(seen, hasLength(35));
+    },
+  );
+
   for (final kind in [ChartKind.line, ChartKind.histogram]) {
     testWidgets('${kind.name} pinches, pans and resets without losing taps', (
       tester,

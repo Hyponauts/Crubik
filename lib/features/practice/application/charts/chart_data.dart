@@ -247,17 +247,24 @@ class ChartData {
       return switch (bound.kind) {
         RangeBoundKind.now => today,
         RangeBoundKind.date => _day(bound.date ?? today),
-        RangeBoundKind.relative => _ago(
+        RangeBoundKind.relative => _relativeBoundary(
           today,
-          bound.count.clamp(0, 10000),
-          bound.unit,
+          bound,
+          inclusive:
+              identical(bound, range.from) &&
+              range.to.kind == RangeBoundKind.now,
         ),
         _ => first,
       };
     }
 
     final start = date(range.from);
-    final endDate = date(range.to);
+    final endDate =
+        range.from.kind == RangeBoundKind.recent &&
+            range.to.kind == RangeBoundKind.now &&
+            solves.isNotEmpty
+        ? date(RangeBound(RangeBoundKind.solve, count: solves.length))
+        : date(range.to);
     return (
       start: start.isBefore(first) ? first : start,
       end: DateTime(endDate.year, endDate.month, endDate.day + 1),
@@ -521,6 +528,8 @@ class ChartData {
               value,
               ChartSeries(metric: ChartMetric.skipped, segment: segment),
             );
+            if (filter.operator == 'Is missing') return metric == null;
+            if (filter.operator == 'Is available') return metric != null;
             if (metric == null) return false;
             final expected = filter.value == 'true';
             return (metric > 0) ==
@@ -795,11 +804,19 @@ class ChartData {
     final values = <double?>[];
     final contributors = <List<ChartResult>>[];
     for (final key in keys) {
-      final group = groups[key] ?? <_Point>[];
+      final matches = groups[key] ?? <_Point>[];
+      // Rolling windows are already aggregates. Pick their final anchor before
+      // removing non-numeric values, so a trailing DNF stays a gap.
+      final group =
+          part.series.source != ChartSource.single &&
+              grouping != ChartGrouping.attempt &&
+              matches.isNotEmpty
+          ? [matches.last]
+          : matches;
       final items =
           grouping == ChartGrouping.attempt ||
               chart.statistic == ChartStatistic.count ||
-              chart.statistic == ChartStatistic.last
+              part.series.source != ChartSource.single
           ? group
           : group.where((point) => point.value != null).toList();
       if (chart.statistic == ChartStatistic.perDay) {
@@ -817,7 +834,7 @@ class ChartData {
       } else if (items.isEmpty) {
         values.add(null);
       } else if (grouping == ChartGrouping.attempt ||
-          chart.statistic == ChartStatistic.last) {
+          part.series.source != ChartSource.single) {
         values.add(items.last.value);
       } else if (chart.statistic == ChartStatistic.sum) {
         values.add(
@@ -826,15 +843,7 @@ class ChartData {
       } else {
         values.add(_mean(items.map((point) => point.value)));
       }
-      contributors.add([
-        for (final point
-            in chart.statistic != ChartStatistic.last
-                ? items
-                : items.isEmpty
-                ? items
-                : [items.last])
-          point.result,
-      ]);
+      contributors.add([for (final point in items) point.result]);
     }
     return PlotSeries(part.label, values, contributors, part.color);
   }
@@ -894,6 +903,14 @@ class ChartData {
     if (fixedWidth != null) {
       start = ((values.first + 1e-9) / fine).floor() * fine;
       end = (((values.last + 1e-9) / fine).floor() + 1) * fine;
+      if (((end - start) / fine).round() > 100) {
+        return const PlotData(
+          labels: [],
+          series: [],
+          unit: 'results',
+          grouping: 'Fixed · More than 100 buckets. Increase bucket width.',
+        );
+      }
     } else {
       var wide = coarse();
       final lower = median > 0
@@ -934,7 +951,8 @@ class ChartData {
     if (fixedWidth == null && values.last >= end) {
       boundaries.addAll([end + wide, end + 2 * wide]);
     }
-    boundaries.add(double.infinity);
+    if (fixedWidth == null) boundaries.add(double.infinity);
+    if (fixedWidth != null) boundaries.add(end);
     final edges = boundaries.toSet().toList()..sort();
     final buckets = [
       for (var index = 0; index < edges.length - 1; index++)
@@ -1011,6 +1029,18 @@ int _calendarDays(DateTime start, DateTime end) => DateTime.utc(
   end.month,
   end.day,
 ).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
+
+DateTime _relativeBoundary(
+  DateTime today,
+  RangeBound bound, {
+  required bool inclusive,
+}) {
+  final earlier = _ago(today, bound.count.clamp(0, 10000), bound.unit);
+  return inclusive &&
+          (bound.unit == RelativeUnit.days || bound.unit == RelativeUnit.weeks)
+      ? DateTime(earlier.year, earlier.month, earlier.day + 1)
+      : earlier;
+}
 
 DateTime _ago(DateTime date, int count, RelativeUnit unit) {
   if (unit == RelativeUnit.days || unit == RelativeUnit.weeks) {

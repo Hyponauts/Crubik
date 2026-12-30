@@ -245,8 +245,12 @@ class ChartFilter {
     'Is available',
     'Is missing',
   ];
-  static List<String> operatorsFor(String field) =>
-      isCategory(field) ? comparisons : numericComparisons;
+  static List<String> operatorsFor(String field) => isStepFlag(field)
+      ? stepComparisons
+      : isCategory(field)
+      ? comparisons
+      : numericComparisons;
+  static const stepComparisons = [...comparisons, 'Is available', 'Is missing'];
   QuickFilter? get rankFilter => QuickFilter.values
       .where((preset) => preset.ranksResults && preset.matches(this))
       .firstOrNull;
@@ -258,6 +262,7 @@ class ChartFilter {
           rules.every((rule) => rule.rankFilter == null && rule.valid);
     }
     if (!operatorsFor(field).contains(operator)) return false;
+    if (operator.startsWith('Is ')) return true;
     if (isBoolean(field)) return value == 'true' || value == 'false';
     if (field == 'Outcome') return outcomes.contains(value);
     if (field == 'Recorded method') return value.isNotEmpty;
@@ -365,7 +370,34 @@ class ChartDefinition {
 
   bool get supportsDailySwitch =>
       kind == ChartKind.line &&
-      (grouping == ChartGrouping.attempt || grouping == ChartGrouping.day);
+      (grouping == ChartGrouping.attempt ||
+          grouping == ChartGrouping.day ||
+          (quickControl == QuickControl.grouping &&
+              quickValuesForCalendar.contains(grouping)));
+
+  static const quickValuesForCalendar = [
+    ChartGrouping.auto,
+    ChartGrouping.day,
+    ChartGrouping.week,
+    ChartGrouping.month,
+  ];
+
+  bool get hasSingles =>
+      series.any((spec) => spec.source == ChartSource.single);
+
+  void setGrouping(ChartGrouping value) {
+    grouping = value;
+    if (!statistics.contains(statistic)) statistic = statistics.first;
+  }
+
+  void restoreSeriesIfHidden() {
+    if (quickControl != QuickControl.compare &&
+        !series.any((spec) => spec.visible)) {
+      for (final spec in series) {
+        spec.visible = true;
+      }
+    }
+  }
 
   bool get isValidConfiguration {
     final width = bucketWidth;
@@ -477,13 +509,26 @@ class ChartDefinition {
       ChartStatistic.count,
       ChartStatistic.perDay,
     ],
+    _ when !hasSingles => [ChartStatistic.last],
     _ => [
       ChartStatistic.mean,
-      ChartStatistic.sum,
-      if (series.any((item) => item.source != ChartSource.single))
-        ChartStatistic.last,
+      if (series
+          .where((item) => item.source == ChartSource.single)
+          .every((item) => item.metric != ChartMetric.tps))
+        ChartStatistic.sum,
     ],
   };
+
+  String get calendarSummary => statisticTitle(statistic);
+
+  String statisticTitle(ChartStatistic value) {
+    if (!series.any((item) => item.source != ChartSource.single) ||
+        !hasSingles ||
+        (value != ChartStatistic.mean && value != ChartStatistic.sum)) {
+      return value.label;
+    }
+    return '${value.label} (Single) · ${ChartStatistic.last.label}';
+  }
 
   bool get validFilters {
     bool validScope(List<ChartFilter> rules, bool any) =>
@@ -510,7 +555,7 @@ class ChartDefinition {
     final candidates = _quickCandidates(segments);
     return [
       for (final value in candidates)
-        if ((copy().._applyQuickValue(value)).compatibilityIssue == null) value,
+        if ((copy().._applyQuickValue(value)).isValidConfiguration) value,
     ];
   }
 
@@ -549,10 +594,8 @@ class ChartDefinition {
                 )
                 .toList(),
     QuickControl.grouping => [
-      ChartGrouping.auto,
-      ChartGrouping.day,
-      ChartGrouping.week,
-      ChartGrouping.month,
+      if (showDailySwitch && supportsDailySwitch) ChartGrouping.attempt,
+      ...quickValuesForCalendar,
     ].map((value) => value.label).toList(),
     _ => [],
   };
@@ -598,19 +641,13 @@ class ChartDefinition {
           item.segment = value;
         }
       case QuickControl.grouping:
-        grouping = ChartGrouping.values.firstWhere(
-          (item) => item.label == value,
+        setGrouping(
+          ChartGrouping.values.firstWhere((item) => item.label == value),
         );
-        if (series.every((item) => item.metric == ChartMetric.attempts)) {
-          if (statistic != ChartStatistic.perDay) {
-            statistic = ChartStatistic.count;
-          }
-        } else {
-          statistic = ChartStatistic.mean;
-        }
       default:
         break;
     }
+    if (!statistics.contains(statistic)) statistic = statistics.first;
   }
 
   ChartDefinition copy() => ChartDefinition(
