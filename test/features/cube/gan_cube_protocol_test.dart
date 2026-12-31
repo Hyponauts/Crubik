@@ -375,6 +375,98 @@ void main() {
     ]);
   });
 
+  group('Gen2 zero intervals', () {
+    final receivedAt = DateTime.utc(2026);
+    late GanGen2PacketDecoder decoder;
+
+    void state(int serial) {
+      final facelets = Uint8List(20);
+      _setBits(facelets, 0, 4, 0x04);
+      _setBits(facelets, 4, 8, serial);
+      _setSolvedCubies(facelets, 12, 33, 47, 91);
+      decoder.decode(facelets, receivedAt, hostTimestamp: Duration.zero);
+    }
+
+    GanDecodedPacket moves(int serial, List<(int, int)> turns) {
+      final packet = Uint8List(20);
+      _setBits(packet, 0, 4, 0x02);
+      _setBits(packet, 4, 8, serial);
+      for (final (index, (code, delta)) in turns.reversed.indexed) {
+        _setBits(packet, 12 + index * 5, 5, code);
+        _setBits(packet, 47 + index * 16, 16, delta);
+      }
+      return decoder.decode(
+        packet,
+        receivedAt,
+        hostTimestamp: const Duration(milliseconds: 100),
+      );
+    }
+
+    setUp(() {
+      decoder = GanGen2PacketDecoder();
+      state(8);
+    });
+
+    test('GAN12 PLL keeps the timeline across live L prime and R', () {
+      final first = moves(9, [(9, 664)]);
+      final second = moves(10, [(2, 0)]);
+      final third = moves(11, [(9, 258)]);
+
+      expect(second.events.single, isA<SmartCubeMoveEvent>());
+      final sequence = [...first.moves, ...second.moves, ...third.moves];
+      expect(sequence.map((e) => e.move.notation), ["L'", "R", "L'"]);
+      expect(sequence.map((e) => e.cubeTimestamp?.inMilliseconds), [
+        664,
+        664,
+        922,
+      ]);
+    });
+
+    test(
+      'every opposite pair shares a tick in recovered history across wrap',
+      () {
+        for (var code = 0; code < 12; code++) {
+          for (final direction in [0, 1]) {
+            decoder.resetTracking();
+            state(254);
+            final opposite = ((code ~/ 2 + 3) % 6) * 2 + direction;
+            final result = moves(1, [(code, 100), (opposite, 0), (code, 20)]);
+            expect(result.events, hasLength(3));
+            expect(result.moves.map((e) => e.serial), [255, 0, 1]);
+            expect(result.moves.map((e) => e.cubeTimestamp?.inMilliseconds), [
+              100,
+              100,
+              120,
+            ]);
+          }
+        }
+      },
+    );
+
+    test('same and adjacent faces still flag an unknown interval', () {
+      for (final code in [0, 1, 2, 4, 8, 10]) {
+        state(8);
+        final result = moves(10, [(0, 100), (code, 0)]);
+        expect(
+          result.events.whereType<SmartCubeDataGapEvent>().single.reason,
+          SmartCubeDataGapReason.cubeClockDiscontinuity,
+        );
+        expect(result.moves.last.cubeTimestamp, isNull);
+      }
+    });
+
+    test('no pairing across a snapshot, invalid turn, or missing history', () {
+      moves(9, [(9, 100)]);
+      state(9);
+      expect(moves(10, [(2, 0)]).moves.single.cubeTimestamp, isNull);
+      final invalid = moves(13, [(9, 100), (15, 10), (2, 0)]);
+      expect(invalid.moves.last.cubeTimestamp, isNull);
+      moves(14, [(9, 100)]);
+      final overflow = moves(22, [(2, 0), ...List.filled(6, (0, 10))]);
+      expect(overflow.moves.first.cubeTimestamp, isNull);
+    });
+  });
+
   test('Gen2 reports history overflow and does not invent overflow timing', () {
     final decoder = GanGen2PacketDecoder();
     final receivedAt = DateTime.utc(2026);

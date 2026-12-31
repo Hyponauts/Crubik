@@ -225,6 +225,7 @@ final class GanProtocolMessageView {
 final class GanGen2PacketDecoder implements GanPacketDecoder {
   int _lastSerial = -1;
   int _cubeTimestampMs = 0;
+  CubeMove? _lastTimedMove;
 
   @override
   Uint8List get requestFaceletsCommand => Uint8List(20)..[0] = 0x04;
@@ -260,6 +261,7 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
   void resetTracking() {
     _lastSerial = -1;
     _cubeTimestampMs = 0;
+    _lastTimedMove = null;
   }
 
   @override
@@ -285,6 +287,7 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
       );
     }
     if (eventType == 0x04) {
+      _lastTimedMove = null;
       _lastSerial = message.getBitWord(4, 8);
       return GanDecodedPacket(
         kind: GanPacketKind.state,
@@ -336,6 +339,7 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
 
     final events = <SmartCubeEvent>[];
     if (rawDifference > 7) {
+      _lastTimedMove = null;
       _cubeTimestampMs = 0;
       events.add(
         SmartCubeDataGapEvent(
@@ -350,8 +354,17 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
       final face = message.getBitWord(12 + 5 * index, 4);
       final direction = message.getBitWord(16 + 5 * index, 1);
       final elapsed = message.getBitWord(47 + 16 * index, 16);
+      final move = face < _faceNames.length ? _moveFor(face, direction) : null;
+      final previous = _lastTimedMove;
+      // Opposite layers can turn on the same tick. Gen2 reports a delta,
+      // not an absolute clock, so keep both turns at the previous timestamp.
+      final areOppositeFaces =
+          previous != null &&
+          move != null &&
+          previous.face != move.face &&
+          previous.axis == move.axis;
       Duration? cubeTimestamp;
-      if (elapsed == 0) {
+      if (elapsed == 0 && !areOppositeFaces) {
         _cubeTimestampMs = 0;
         events.add(
           SmartCubeDataGapEvent(
@@ -364,7 +377,8 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
         _cubeTimestampMs += elapsed;
         cubeTimestamp = Duration(milliseconds: _cubeTimestampMs);
       }
-      if (face >= _faceNames.length) {
+      _lastTimedMove = cubeTimestamp == null ? null : move;
+      if (move == null) {
         events.add(
           SmartCubeDataGapEvent(
             reason: SmartCubeDataGapReason.malformedPacket,
@@ -377,7 +391,7 @@ final class GanGen2PacketDecoder implements GanPacketDecoder {
       }
       events.add(
         SmartCubeMoveEvent(
-          move: _moveFor(face, direction),
+          move: move,
           serial: (serial - index) & 0xff,
           receivedAt: receivedAt,
           hostTimestamp: hostTimestamp,
