@@ -782,7 +782,9 @@ class _ChartPanelState extends State<ChartPanel> {
           : plot.bucketRanges.isEmpty
           ? plot.labels[point]
           : '${plot.bucketRanges[point]} ${chart.series.first.metric.unit}',
-      total: stacked ? format(total) : null,
+      total: stacked && parts.every((part) => part.values[point] != null)
+          ? format(total)
+          : null,
       rows: [
         for (final part in parts)
           ChartReading(

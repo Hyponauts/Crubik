@@ -465,12 +465,13 @@ class ChartData {
       spec.component != ChartComponent.full ||
       (spec.segment != 'Entire solve' && spec.segment != 'Inspection');
 
+  bool _isSolveTime(ChartSeries spec) =>
+      spec.metric == ChartMetric.time &&
+      spec.segment == 'Entire solve' &&
+      spec.component == ChartComponent.full;
+
   double? _computeMetric(ChartResult result, ChartSeries spec) {
-    if (spec.metric == ChartMetric.time &&
-        spec.segment == 'Entire solve' &&
-        spec.component == ChartComponent.full) {
-      return result.time;
-    }
+    if (_isSolveTime(spec)) return result.time;
     if (result.average != null &&
         _usesStepData(spec) &&
         !result.anchor.method.matches(method)) {
@@ -649,6 +650,13 @@ class ChartData {
     List<_Part> parts,
     Map<SolveRecord, List<double?>> samples,
   ) {
+    // Full solve time can only stack with inspection. Retained finishes
+    // alone cannot reproduce History's DNF status or centisecond rounding.
+    if (parts.any((part) => _isSolveTime(part.series))) {
+      final values = [for (final part in parts) _measure(result, part.series)];
+      return values.contains(null) ? List.filled(parts.length, null) : values;
+    }
+
     if (!result.anchor.method.matches(method) &&
         parts.any((part) => _usesStepData(part.series))) {
       return List.filled(parts.length, null);

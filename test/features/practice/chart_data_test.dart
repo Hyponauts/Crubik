@@ -733,6 +733,69 @@ void main() {
     },
   );
 
+  for (final dnfCount in [1, 2]) {
+    test(
+      'Ao5 solve + inspection uses History time with $dnfCount DNF',
+      () async {
+        final repository = MemorySolveHistoryRepository();
+        final start = DateTime(2026, 12, 1);
+        const timesMs = [10000, 20000, 30000, 40020, 50000];
+        for (final (index, time) in timesMs.indexed) {
+          await repository.add(
+            SolveRecord(
+              id: 's$index',
+              scramble: 'R',
+              elapsed: Duration(milliseconds: time),
+              inspectionElapsed: const Duration(seconds: 2),
+              moveCount: 15,
+              createdAt: start.add(Duration(minutes: index)),
+              outcome: index >= timesMs.length - dnfCount
+                  ? SolveOutcome.dnf
+                  : SolveOutcome.completed,
+            ),
+          );
+        }
+        final practice = createTestPracticeController(repository: repository);
+        addTearDown(practice.dispose);
+        await practice.initialize();
+        final data = ChartData(practice, now: start);
+        addTearDown(data.dispose);
+        final history = practice.averagesFor(SolveAverageKind.ao5).single;
+        expect(
+          history.status,
+          dnfCount == 2 ? SolveAverageStatus.dnf : SolveAverageStatus.completed,
+        );
+        expect(
+          history.elapsed,
+          dnfCount == 2 ? null : const Duration(milliseconds: 30010),
+        );
+
+        for (final kind in [ChartKind.stacked, ChartKind.pie]) {
+          final chart = ChartDefinition(
+            title: 'Solve + inspection',
+            series: [
+              ChartSeries(source: ChartSource.ao5),
+              ChartSeries(source: ChartSource.ao5, segment: 'Inspection'),
+            ],
+            grouping: ChartGrouping.day,
+            statistic: ChartStatistic.last,
+            kind: kind,
+          );
+          final plot = data.evaluate(chart, const ChartRange.lastYear());
+          expect(
+            plot.series.map((s) => s.values.single),
+            dnfCount == 2 ? [null, null] : [30.01, 2.0],
+            reason: kind.name,
+          );
+          expect(plot.isEmpty, dnfCount == 2);
+          for (final series in plot.series) {
+            expect(series.contributors.single.single.average!.id, history.id);
+          }
+        }
+      },
+    );
+  }
+
   test(
     'Ao stacks and pies use the last filtered window and one retained sample',
     () async {
