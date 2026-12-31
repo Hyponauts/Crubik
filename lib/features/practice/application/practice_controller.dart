@@ -287,6 +287,9 @@ final class PracticeController extends ChangeNotifier {
   Listenable get clockTicks => _clockTicks;
   Object? get persistenceError => _history.persistenceError;
   bool get hasPendingHistoryWrites => _history.hasPendingWrites;
+  int _analysisRevision = 0;
+  int get analysisRevision => _analysisRevision;
+
   int get historyRevision => _history.revision;
 
   Duration get preInspectionRemaining {
@@ -419,6 +422,21 @@ final class PracticeController extends ChangeNotifier {
         _analysisRequests.remove(solve.id);
       }),
     );
+  }
+
+  /// Bulk chart evaluation should not retain recordings in the review cache
+  /// or notify every practice widget for each historical solve it reads.
+  Future<SolveAnalysis?> analysisForChart(SolveRecord solve) async {
+    final cached = _analyses[solve.id];
+    if (cached != null && !cached.isOutdated) return cached;
+    final review = _analysisRequests[solve.id];
+    if (review != null) {
+      final analysis = await review;
+      if (analysis != null) return analysis;
+    }
+    // Review treats a failed read as unavailable. A chart must distinguish
+    // that from a successful read with no recording, so it can offer retry.
+    return _loadOrCreateAnalysis(solve, cache: false);
   }
 
   /// Calculates per-stage means from the newest recorded analyses in a session.
@@ -1352,32 +1370,47 @@ final class PracticeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<SolveAnalysis?> _loadOrCreateAnalysis(SolveRecord solve) async {
+  Future<SolveAnalysis?> _loadOrCreateAnalysis(
+    SolveRecord solve, {
+    bool cache = true,
+  }) async {
     try {
       final stored = await _history.loadAnalysis(solve.id);
       if (stored != null && !stored.isOutdated) {
-        _analyses[solve.id] = stored;
-        if (!_disposed) notifyListeners();
+        if (cache) {
+          _analyses[solve.id] = stored;
+          _analysisRevision++;
+          if (!_disposed) notifyListeners();
+        }
         return stored;
       }
 
       final recording = await _history.loadRecording(solve.id);
       if (recording == null) {
-        if (stored != null) _analyses[solve.id] = stored;
-        if (!_disposed) notifyListeners();
+        if (cache) {
+          if (stored != null) {
+            _analyses[solve.id] = stored;
+            _analysisRevision++;
+          }
+          if (!_disposed) notifyListeners();
+        }
         return stored;
       }
 
       final analysis = _analyzer.analyze(solve: solve, recording: recording);
-      _analyses[solve.id] = analysis;
+      if (cache) {
+        _analyses[solve.id] = analysis;
+        _analysisRevision++;
+      }
       try {
         await _history.saveAnalysis(solve.id, analysis);
       } on Object {
         // Analysis remains usable in memory and can be regenerated later.
       }
-      if (!_disposed) notifyListeners();
+      if (cache && !_disposed) notifyListeners();
       return analysis;
     } on Object {
+      if (!cache) rethrow;
       return null;
     }
   }

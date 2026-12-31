@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:fl_chart/fl_chart.dart';
 
 import 'package:crubik/core/data/crubik_database.dart';
 import 'package:crubik/core/theme/app_theme.dart';
@@ -259,11 +260,17 @@ void main() {
     await tester.pump();
     final crossBar = find.byKey(const Key('stage-bar-cross'));
     expect(crossBar, findsOneWidget);
-    final tooltip = tester.widget<Tooltip>(crossBar);
-    expect(tooltip.triggerMode, TooltipTriggerMode.tap);
-    expect(tooltip.message, contains('Step'));
-    expect(tooltip.message, contains('Recognition Ao100'));
-    expect(tooltip.message, isNot(contains('STEP')));
+    final label = tester.widget<Semantics>(crossBar).properties.label;
+    expect(label, contains('Step'));
+    expect(label, contains('Recognition Ao100'));
+    expect(label, isNot(contains('STEP')));
+    await tester.tap(crossBar);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close chart details'), findsOneWidget);
+    expect(find.text('Recognition Ao100'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Close chart details'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close chart details'), findsNothing);
     expect(find.text('Recognition'), findsOneWidget);
     expect(find.text('Recognition Ao100'), findsOneWidget);
     Color legendColor(String label) {
@@ -276,14 +283,14 @@ void main() {
       return (swatch.decoration! as BoxDecoration).color!;
     }
 
-    const lavender = Color(0xFFC0AAEC);
-    const turquoise = Color(0xFF62C7D4);
-    expect(legendColor('Recognition'), lavender);
-    expect(legendColor('Execution'), turquoise);
+    const peach = Color(0xFFFFAA89);
+    const skyBlue = Color(0xFF72C8E8);
+    expect(legendColor('Recognition'), peach);
+    expect(legendColor('Execution'), skyBlue);
     expect(
       legendColor('Recognition Ao100'),
-      HSVColor.fromColor(lavender)
-          .withHue((HSVColor.fromColor(lavender).hue + 10) % 360)
+      HSVColor.fromColor(peach)
+          .withHue((HSVColor.fromColor(peach).hue + 10) % 360)
           .withAlpha(0.5)
           .toColor(),
     );
@@ -295,34 +302,26 @@ void main() {
       ),
       findsAtLeast(4),
     );
-    final currentBar = find.byKey(const Key('stage-current-cross'));
-    final averageBar = find.byKey(const Key('stage-average-cross'));
-    final currentRect = tester.getRect(currentBar);
-    final averageRect = tester.getRect(averageBar);
-    expect(currentRect.width, 18);
-    expect(averageRect.width, 6);
-    expect(averageRect.left, closeTo(currentRect.right, 0.01));
-    final currentSegments = find.descendant(
-      of: currentBar,
-      matching: find.byType(ColoredBox),
-    );
-    final averageSegments = find.descendant(
-      of: averageBar,
-      matching: find.byType(ColoredBox),
-    );
-    expect(currentSegments, findsWidgets);
-    expect(averageSegments, findsWidgets);
-    for (final segment in currentSegments.evaluate()) {
-      expect(
-        tester.getSize(find.byWidget(segment.widget)).width,
-        greaterThan(0),
-      );
+    final overview = tester
+        .widget<BarChart>(find.byKey(const Key('overview-axis')))
+        .data
+        .barGroups
+        .first;
+    final currentBar = overview.barRods.first;
+    final averageBar = overview.barRods[1];
+    expect(currentBar.width, greaterThan(18));
+    expect(currentBar.width, closeTo(averageBar.width * 3, 0.01));
+    expect(overview.barsSpace, 0);
+    expect(currentBar.rodStackItems, isNotEmpty);
+    expect(averageBar.rodStackItems, isNotEmpty);
+    for (final segment in currentBar.rodStackItems) {
+      expect(segment.toY, greaterThan(segment.fromY));
     }
-    for (final segment in averageSegments.evaluate()) {
-      final coloredBox = segment.widget as ColoredBox;
-      expect(tester.getSize(find.byWidget(coloredBox)).width, greaterThan(0));
-      expect(coloredBox.color.a, lessThan(1));
+    for (final segment in averageBar.rodStackItems) {
+      expect(segment.toY, greaterThan(segment.fromY));
+      expect(segment.color!.a, lessThan(1));
     }
+    expect(currentBar.rodStackItems.first.fromY, 0);
     final tabs = tester.widget<TabBar>(find.byType(TabBar));
     expect(tabs.labelStyle?.fontSize, tabs.unselectedLabelStyle?.fontSize);
     expect(tabs.labelStyle?.fontSize, 9);
@@ -340,14 +339,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tps-bar-CROSS')), findsOneWidget);
     expect(find.text('TPS Ao100'), findsOneWidget);
-    final currentTps = find.byKey(const Key('tps-current-CROSS'));
-    final averageTps = find.byKey(const Key('tps-average-CROSS'));
-    expect(tester.getSize(currentTps).width, 18);
-    expect(tester.getSize(averageTps).width, 6);
-    expect(
-      tester.getRect(averageTps).left,
-      closeTo(tester.getRect(currentTps).right, 0.01),
-    );
+    final chart = tester
+        .widget<BarChart>(find.byKey(const Key('tps-axis')))
+        .data;
+    expect(chart.minY, greaterThan(0));
+    for (final group in chart.barGroups) {
+      for (final rod in group.barRods) {
+        expect(rod.fromY, chart.minY);
+        expect(rod.toY, inInclusiveRange(chart.minY, chart.maxY));
+      }
+    }
+    final tps = chart.barGroups.first;
+    expect(tps.barRods.first.width, currentBar.width);
+    expect(tps.barRods[1].width, averageBar.width);
+    expect(tps.barsSpace, 0);
+    expect(tps.barRods[1].color!.a, lessThan(1));
     expect(
       find.descendant(
         of: find.byKey(const Key('tps-axis')),
@@ -406,6 +412,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
+        if (!practice.canConfigureSession) await practice.initialize();
         await tester.pumpWidget(
           MaterialApp(
             theme: CrubikTheme.dark,
@@ -417,12 +424,22 @@ void main() {
         await tester.pump();
         expect(find.text('Result unavailable'), findsOneWidget);
         expect(find.byTooltip('Excluded from averages'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('session-settings-button')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('export-solves-button')),
+        );
         await tester.tap(find.byKey(const Key('export-solves-button')));
         await tester.pumpAndSettle();
         expect(
           find.text('Session history copied as Crubik JSON'),
           findsOneWidget,
         );
+        await tester.tap(find.byTooltip('Close session settings'));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       }
       debugDefaultTargetPlatformOverride = null;

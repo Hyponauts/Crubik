@@ -454,7 +454,7 @@ class _CompactCubePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return PracticePanel(
       key: const Key('cube-panel'),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(PracticePanel.compactInset),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final maximumDimension = constraints.maxWidth;

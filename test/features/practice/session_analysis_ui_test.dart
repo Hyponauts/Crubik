@@ -9,18 +9,65 @@ import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
+import 'package:crubik/features/practice/domain/solve_average.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
 import 'package:crubik/features/practice/domain/solve_method.dart';
 import 'package:crubik/features/practice/domain/solve_recording.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_formatters.dart';
 import 'package:flutter/material.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/practice_controller_factory.dart';
 import '../../support/practice_test_clock.dart';
 
+Future<void> _openHistory(WidgetTester tester) async {
+  await tester.tap(find.text('Analyze').last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('charts-section-HISTORY')));
+}
+
 void main() {
+  testWidgets('rotation keeps History, the selected average and its tab', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    const portrait = Size(430, 932);
+    tester.view.physicalSize = portrait;
+    addTearDown(tester.view.reset);
+    final repository = await _repositoryWithAnalysedSolves(count: 12);
+    final practice = createTestPracticeController(repository: repository)
+      ..activateDemoInput();
+    final connection = CubeConnectionController(gateway: _SilentGateway());
+    addTearDown(practice.dispose);
+    addTearDown(connection.dispose);
+    await tester.pumpWidget(
+      CrubikApp(practiceController: practice, connectionController: connection),
+    );
+    await tester.pumpAndSettle();
+    await _openHistory(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AO5').last);
+    await tester.pumpAndSettle();
+    final average = practice.averagesFor(SolveAverageKind.ao5).first;
+    await tester.tap(find.byKey(Key('average-row-${average.id}')));
+    await tester.pumpAndSettle();
+    final detail = find.byKey(Key('average-detail-${average.id}'));
+    await tester.tap(
+      find.descendant(of: detail, matching: find.text('SOLVES')),
+    );
+    await tester.pumpAndSettle();
+    for (final size in [const Size(932, 430), portrait]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('analyze-history-tabs')), findsOneWidget);
+      expect(detail, findsOneWidget);
+      expect(find.byKey(const Key('average-member-solves')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   Finder liveAnnouncementFor(Finder message) => find.ancestor(
     of: message,
     matching: find.byWidgetPredicate(
@@ -172,7 +219,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Analyze').last);
+        await _openHistory(tester);
         await tester.pumpAndSettle();
 
         Finder inside(Finder parent, String label) =>
@@ -325,7 +372,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
 
       final scrollable = find.descendant(
@@ -413,7 +460,7 @@ void main() {
       CrubikApp(practiceController: practice, connectionController: connection),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze').last);
+    await _openHistory(tester);
     await tester.pumpAndSettle();
     final row = find.byKey(Key('solve-row-${solve.id}'));
     Finder inRow(String label) =>
@@ -497,7 +544,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Eligible for averages'), findsOneWidget);
       expect(find.byTooltip('Not eligible for step averages'), findsOneWidget);
@@ -600,7 +647,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('solve-row-cached-dnf')));
       await tester.pumpAndSettle();
@@ -664,7 +711,7 @@ void main() {
       CrubikApp(practiceController: practice, connectionController: connection),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze').last);
+    await _openHistory(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('solve-row-recovery-timeout')));
     await tester.pumpAndSettle();
@@ -709,7 +756,7 @@ void main() {
       CrubikApp(practiceController: practice, connectionController: connection),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze').last);
+    await _openHistory(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('≤ 8.01'), findsOneWidget);
@@ -778,7 +825,7 @@ void main() {
       if (saveAsDnf) {
         expect(practice.solves.single.outcome, SolveOutcome.dnf);
         expect(practice.solves.single.elapsed, const Duration(seconds: 5));
-        await tester.tap(find.text('Analyze').last);
+        await _openHistory(tester);
         await tester.pumpAndSettle();
         expect(find.text('DNF').hitTestable(), findsOneWidget);
         expect(find.byTooltip('Eligible for averages'), findsOneWidget);
@@ -943,7 +990,7 @@ void main() {
         );
         expect(value.semanticsLabel, 'Unavailable');
       }
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       final row = find.byKey(Key('solve-row-${practice.solves.single.id}'));
       final unavailableValues = find.descendant(
@@ -993,7 +1040,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key('solve-row-${solve.id}')));
       await tester.pumpAndSettle();
@@ -1025,7 +1072,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('solve-row-average-solve-5')));
       await tester.pumpAndSettle();
@@ -1033,8 +1080,9 @@ void main() {
       practice.deleteSolve('average-solve-1');
       await tester.pumpAndSettle();
       String? tooltip() => tester
-          .widget<Tooltip>(find.byKey(const Key('stage-bar-cross')))
-          .message;
+          .widget<Semantics>(find.byKey(const Key('stage-bar-cross')))
+          .properties
+          .label;
       expect(tooltip(), contains('Recognition Ao100 0.350s'));
       repository.gate.complete();
       await tester.pumpAndSettle();
@@ -1122,7 +1170,7 @@ void main() {
       practice.createSession(name: 'Evening Practice');
       await tester.pumpAndSettle();
       expect(find.text('SESSION: SpeedSolving'), findsOneWidget);
-      await tester.tap(find.text('Analyze').last);
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       final button = find.byKey(const Key('session-settings-button'));
       expect(button, findsOneWidget);
@@ -1367,7 +1415,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Analyze'));
+      await _openHistory(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('AO5').last);
       await tester.pumpAndSettle();
@@ -1382,20 +1430,18 @@ void main() {
       );
       expect(detail, findsOneWidget);
       expect(find.text('OVERVIEW'), findsOneWidget);
-      final execution = find.descendant(
-        of: detail,
-        matching: find.byKey(const Key('execution-segment')),
-      );
-      final recognition = find.descendant(
-        of: detail,
-        matching: find.byKey(const Key('recognition-segment')),
-      );
-      expect(execution, findsOneWidget);
-      expect(recognition, findsOneWidget);
-      expect(
-        tester.getTopLeft(recognition).dy,
-        greaterThan(tester.getTopLeft(execution).dy),
-      );
+      final overview = tester
+          .widget<BarChart>(
+            find.descendant(of: detail, matching: find.byType(BarChart)),
+          )
+          .data;
+      final parts = overview.barGroups.first.barRods.single.rodStackItems;
+      expect(parts, hasLength(2));
+      expect(parts.first.color, const Color(0xFFFFAA89));
+      expect(parts.last.color, const Color(0xFF72C8E8));
+      expect(parts.first.fromY, 0);
+      expect(parts.first.toY, closeTo(parts.last.fromY, 0.00001));
+      expect(parts.last.toY, greaterThan(parts.first.toY));
       expect(
         tester
             .widget<Text>(
@@ -1452,7 +1498,7 @@ void main() {
       CrubikApp(practiceController: practice, connectionController: connection),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('AO5').last);
     await tester.pumpAndSettle();
@@ -1511,7 +1557,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Analyze').last);
+        await _openHistory(tester);
         await tester.pumpAndSettle();
         await tester.tap(find.text('AO5').last);
         await tester.pumpAndSettle();
@@ -1638,7 +1684,7 @@ void main() {
       CrubikApp(practiceController: practice, connectionController: connection),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('AO5').last);
     await tester.pumpAndSettle();
@@ -1683,7 +1729,7 @@ void main() {
 
     await tester.tap(find.text('Practice'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('AO5').last);
     await tester.pumpAndSettle();
@@ -1708,7 +1754,7 @@ void main() {
       CrubikApp(practiceController: practice, connectionController: connection),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('AO100').last);
     await tester.pumpAndSettle();
@@ -1939,7 +1985,7 @@ void main() {
     await tester.pumpWidget(
       CrubikApp(practiceController: practice, connectionController: connection),
     );
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pump();
     final expandIcon = find.byKey(Key('solve-expand-${solve.id}'));
     final solvePosition = find.byKey(Key('solve-position-${solve.id}'));
@@ -1995,7 +2041,7 @@ void main() {
     await tester.pumpWidget(
       CrubikApp(practiceController: practice, connectionController: connection),
     );
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pump();
     await tester.tap(find.byTooltip('Delete solve'));
     await tester.pumpAndSettle();
@@ -2047,7 +2093,7 @@ void main() {
     await tester.pumpWidget(
       CrubikApp(practiceController: practice, connectionController: connection),
     );
-    await tester.tap(find.text('Analyze'));
+    await _openHistory(tester);
     await tester.pump();
     await tester.tap(find.byKey(Key('solve-row-${firstSolve.id}')));
     await tester.pump();

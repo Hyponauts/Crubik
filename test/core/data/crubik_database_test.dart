@@ -2,10 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crubik/core/data/crubik_database.dart';
+import 'package:crubik/core/data/drift_dashboard_settings_store.dart';
 import 'package:crubik/features/cube/application/remembered_cube_store.dart';
 import 'package:crubik/features/cube/domain/cube_model.dart';
 import 'package:crubik/features/cube/domain/smart_cube_device.dart';
 import 'package:crubik/features/cube/domain/smart_cube_event.dart';
+import 'package:crubik/features/practice/application/charts/chart_config.dart';
+import 'package:crubik/features/practice/application/charts/dashboard_settings.dart';
 import 'package:crubik/features/practice/application/solve_history.dart';
 import 'package:crubik/features/practice/domain/practice_session.dart';
 import 'package:crubik/features/practice/domain/solve_analysis.dart';
@@ -18,6 +21,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 void main() {
+  test('dashboard settings round trip separately from history', () async {
+    final database = CrubikDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final store = DriftDashboardSettingsStore(database);
+    final settings = DashboardSettings(store);
+    await settings.load();
+    settings.preferences.shared.charts.first.grouping = ChartGrouping.day;
+    final firstWrite = settings.save();
+    settings.preferences.customize('training');
+    settings.preferences.overrides['training']!.charts.first.series[1].visible =
+        true;
+    await Future.wait([firstWrite, settings.save()]);
+
+    final reopened = DashboardSettings(store);
+    await reopened.load();
+
+    expect(
+      reopened.preferences.shared.charts.first.grouping,
+      ChartGrouping.day,
+    );
+    expect(reopened.preferences.shared.charts.first.series[1].visible, isFalse);
+    expect(
+      reopened.preferences.profile('training').charts.first.series[1].visible,
+      isTrue,
+    );
+    expect(await DriftSolveHistoryRepository(database).load(), isEmpty);
+  });
+
   test('retains a time bound separately from the timer reading', () async {
     final database = CrubikDatabase(NativeDatabase.memory());
     addTearDown(database.close);

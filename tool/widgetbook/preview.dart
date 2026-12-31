@@ -3,15 +3,19 @@ import 'dart:async';
 import 'package:crubik/core/theme/app_theme.dart';
 import 'package:crubik/features/cube/application/cube_connection_controller.dart';
 import 'package:crubik/features/cube/domain/cube_model.dart';
+import 'package:crubik/features/practice/application/charts/chart_config.dart';
+import 'package:crubik/features/practice/application/charts/dashboard_settings.dart';
 import 'package:crubik/features/practice/application/practice_controller.dart';
 import 'package:crubik/features/practice/application/practice_input_coordinator.dart';
 import 'package:crubik/features/practice/domain/solve_record.dart';
+import 'package:crubik/features/practice/presentation/charts/analyze_view.dart';
 import 'package:crubik/features/practice/presentation/practice_page.dart';
 import 'package:crubik/features/practice/presentation/widgets/practice_connection.dart';
 import 'package:crubik/features/practice/presentation/widgets/session_settings.dart';
 import 'package:flutter/material.dart';
 
 import 'preview_data.dart';
+import 'charts/charts_preview.dart';
 
 enum PreviewScenario {
   input,
@@ -30,9 +34,10 @@ enum PreviewScenario {
 }
 
 class CrubikPreview extends StatefulWidget {
-  const CrubikPreview({required this.scenario, super.key});
+  const CrubikPreview({required this.scenario, this.chartsStory, super.key});
 
   final PreviewScenario scenario;
+  final ChartsStory? chartsStory;
 
   @override
   State<CrubikPreview> createState() => _CrubikPreviewState();
@@ -46,6 +51,19 @@ class _CrubikPreviewState extends State<CrubikPreview> {
   late final CubeConnectionController _connection;
   late final PracticeInputCoordinator _input;
   late final Future<void> _ready;
+  final _chartDrafts = ChartDrafts();
+  late final _dashboardSettings = DashboardSettings(
+    switch (widget.chartsStory) {
+      final story? => WidgetbookDashboardStore(story),
+      null => null,
+    },
+  );
+  late final _initialChart = switch (widget.chartsStory) {
+    ChartsStory.explore => trendChart(ChartMetric.time),
+    ChartsStory.filtered => comparisonChart(),
+    ChartsStory.buckets => defaultCharts()[1],
+    _ => null,
+  };
   bool _openedDialog = false;
 
   @override
@@ -78,12 +96,25 @@ class _CrubikPreviewState extends State<CrubikPreview> {
   }
 
   Future<void> _prepareScenario() async {
-    if (widget.scenario != PreviewScenario.emptyHistory) {
-      await seedPreviewHistory(_repository);
+    if (widget.scenario != PreviewScenario.emptyHistory &&
+        widget.chartsStory != ChartsStory.empty) {
+      await seedPreviewHistory(
+        _repository,
+        charts: widget.chartsStory != null,
+        noTelemetry: widget.chartsStory == ChartsStory.noTelemetry,
+      );
     }
     if (!mounted) return;
     await _practice.initialize();
     if (!mounted) return;
+    if (widget.chartsStory != null) {
+      await Future.wait(
+        _practice.allSolves
+            .where((solve) => solve.hasUsableStepAnalysis)
+            .map(_practice.analysisFor),
+      );
+      if (!mounted) return;
+    }
 
     switch (widget.scenario) {
       case PreviewScenario.input:
@@ -206,6 +237,16 @@ class _CrubikPreviewState extends State<CrubikPreview> {
           practiceController: _practice,
           inputCoordinator: _input,
           connectionController: _connection,
+          analyzeBuilder: (mobile) => AnalyzeView(
+            practice: _practice,
+            mobile: mobile,
+            settings: _dashboardSettings,
+            drafts: _chartDrafts,
+            startsInHistory:
+                widget.chartsStory == null ||
+                widget.chartsStory == ChartsStory.history,
+            initialChart: _initialChart,
+          ),
           initialDestination: switch (widget.scenario) {
             PreviewScenario.history ||
             PreviewScenario.emptyHistory => PracticeDestination.analyze,

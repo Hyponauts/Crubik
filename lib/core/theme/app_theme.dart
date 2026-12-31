@@ -55,6 +55,13 @@ abstract final class CrubikTheme {
     );
 
     return base.copyWith(
+      dialogTheme: DialogThemeData(
+        backgroundColor: CrubikColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: CrubikColors.border),
+        ),
+      ),
       textTheme: base.textTheme.copyWith(
         displayLarge: base.textTheme.displayLarge?.copyWith(
           color: CrubikColors.text,

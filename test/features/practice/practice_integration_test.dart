@@ -345,7 +345,8 @@ void main() {
 
     await tester.tap(find.text('Analyze'));
     await tester.pump();
-    expect(find.byKey(const Key('export-solves-button')), findsOneWidget);
+    expect(find.byKey(const Key('export-solves-button')), findsNothing);
+    expect(find.byKey(const Key('session-settings-button')), findsOneWidget);
     await tester.tap(find.text('Practice'));
     await tester.pump();
     await tester.tap(find.byKey(const Key('use-demo-cube-choice')));
@@ -1035,9 +1036,12 @@ void main() {
     await tester.tap(find.text('Analyze'));
     await tester.pump();
 
-    expect(find.byKey(const Key('export-solves-button')), findsOneWidget);
+    expect(find.byKey(const Key('export-solves-button')), findsNothing);
+    expect(find.byKey(const Key('session-settings-button')), findsOneWidget);
     expect(find.text('BEST'), findsNothing);
     expect(find.text('MEAN'), findsNothing);
+    await tester.tap(find.byKey(const Key('charts-section-HISTORY')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('analyze-history-tabs')), findsOneWidget);
     expect(find.byKey(const Key('recent-solves-list')), findsOneWidget);
     expect(find.byType(ListView), findsOneWidget);
@@ -1048,7 +1052,8 @@ void main() {
       800,
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('export-solves-button')), findsOneWidget);
+    expect(find.byKey(const Key('export-solves-button')), findsNothing);
+    expect(find.byKey(const Key('session-settings-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
