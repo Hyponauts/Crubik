@@ -46,7 +46,7 @@ enum ChartComponent {
 
 enum ChartGrouping {
   attempt('Attempt'),
-  auto('Auto (Day/Week)'),
+  auto('Auto'),
   day('Day'),
   week('Week'),
   month('Month'),
@@ -700,7 +700,7 @@ List<ChartDefinition> defaultCharts() => [
     title: 'Practice Volume',
     range: const ChartRange.dashboard(),
     series: [ChartSeries(metric: ChartMetric.attempts)],
-    grouping: ChartGrouping.week,
+    grouping: ChartGrouping.auto,
     statistic: ChartStatistic.perDay,
     kind: ChartKind.columns,
   ),

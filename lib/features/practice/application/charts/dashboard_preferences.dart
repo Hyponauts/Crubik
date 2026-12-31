@@ -43,6 +43,10 @@ class DashboardProfile {
       if (chart.kind == ChartKind.histogram && chart.showDailySwitch) {
         chart.grouping = ChartGrouping.buckets;
       }
+      if (chart.quickControl == QuickControl.grouping &&
+          (chart.quickOptions?.remove('Auto (Day/Week)') ?? false)) {
+        chart.quickOptions!.add(ChartGrouping.auto.label);
+      }
       chart.restoreSeriesIfHidden();
       if (!chart.supportsDailySwitch) chart.showDailySwitch = false;
       if (chart.series.isEmpty) throw const FormatException('Empty chart');

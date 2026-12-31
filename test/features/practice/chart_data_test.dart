@@ -367,41 +367,93 @@ void main() {
     expect(chart.statistic, ChartStatistic.count);
   });
 
-  test('Auto uses the median solve count across active days only', () async {
-    Future<String> group(List<int> counts) async {
+  test(
+    'Auto groups by the visible calendar span even with sparse practice',
+    () async {
       final repository = MemorySolveHistoryRepository();
-      final start = DateTime(2026, 12, 7);
-      for (final (day, count) in counts.indexed) {
-        for (var i = 0; i < count; i++) {
-          await repository.add(
-            SolveRecord(
-              id: '$day-$i',
-              scramble: 'R',
-              elapsed: const Duration(seconds: 20),
-              moveCount: 30,
-              createdAt: start.add(Duration(days: day, minutes: i)),
-            ),
-          );
-        }
+      for (final date in [DateTime(2023), DateTime(2024, 12, 31)]) {
+        await repository.add(
+          SolveRecord(
+            id: date.toIso8601String(),
+            scramble: 'R',
+            elapsed: const Duration(seconds: 20),
+            moveCount: 30,
+            createdAt: date,
+          ),
+        );
       }
       final practice = createTestPracticeController(repository: repository);
       addTearDown(practice.dispose);
       await practice.initialize();
-      final data = ChartData(practice, now: DateTime(2026, 12, 14));
+      final data = ChartData(practice, now: DateTime(2024, 12, 31));
       addTearDown(data.dispose);
-      final chart = ChartDefinition(
-        title: 'Time',
-        series: [ChartSeries()],
-        grouping: ChartGrouping.auto,
-        statistic: ChartStatistic.mean,
+      final charts = defaultCharts();
+      final volume = charts[2];
+      PlotData plot(DateTime start, DateTime last) => data.evaluate(
+        volume,
+        ChartRange(
+          from: RangeBound(RangeBoundKind.date, date: start),
+          to: RangeBound(RangeBoundKind.date, date: last),
+        ),
       );
-      return data.evaluate(chart, const ChartRange.lastYear()).grouping;
-    }
 
-    expect(await group([1, 2, 3, 4]), 'Auto (Week)');
-    expect(await group([1, 2, 4, 5]), 'Auto (Day)');
-    expect(await group([1, 2, 3, 4, 5]), 'Auto (Day)');
-    expect(await group([4, 5, 6]), 'Auto (Week)');
+      for (final index in [2, 4, 5]) {
+        expect(charts[index].grouping, ChartGrouping.auto);
+      }
+      final week = data.evaluate(
+        volume,
+        const ChartRange(from: RangeBound.relative(1, RelativeUnit.weeks)),
+      );
+      expect(week.grouping, 'Auto (Day)');
+      expect(week.series.single.values, [0, 0, 0, 0, 0, 0, 1]);
+      expect(plot(DateTime(2023), DateTime(2023, 1, 50)).labels, hasLength(50));
+      expect(
+        plot(DateTime(2023), DateTime(2023, 1, 51)).grouping,
+        'Auto (Week)',
+      );
+      for (final year in [2023, 2024]) {
+        expect(
+          plot(DateTime(year), DateTime(year, 12, 31)).grouping,
+          'Auto (Week)',
+        );
+        expect(
+          plot(DateTime(year), DateTime(year + 1)).grouping,
+          'Auto (Month)',
+        );
+      }
+      expect(
+        data.evaluate(volume, const ChartRange.lastYear()).grouping,
+        'Auto (Week)',
+      );
+      expect(
+        data
+            .evaluate(
+              volume,
+              const ChartRange(
+                from: RangeBound.relative(1, RelativeUnit.years),
+              ),
+            )
+            .grouping,
+        'Auto (Week)',
+      );
+      final months = plot(DateTime(2023), DateTime(2024, 12, 31));
+      expect(months.labels, hasLength(24));
+      expect(months.series.single.values.last, closeTo(1 / 31, 1e-9));
+
+      volume.grouping = ChartGrouping.week;
+      expect(plot(DateTime(2023), DateTime(2023, 1, 7)).grouping, 'Week');
+    },
+  );
+
+  test('saved grouping shortcuts keep Auto and explicit Week', () {
+    final volume = defaultCharts()[2]
+      ..grouping = ChartGrouping.week
+      ..quickControl = QuickControl.grouping
+      ..quickOptions = {'Auto (Day/Week)', 'Week'};
+    final saved = DashboardProfile(charts: [volume]).toJson();
+    final restored = DashboardProfile.fromJson(saved).charts.single;
+    expect(restored.grouping, ChartGrouping.week);
+    expect(restored.quickOptions, {ChartGrouping.auto.label, 'Week'});
   });
 
   test(

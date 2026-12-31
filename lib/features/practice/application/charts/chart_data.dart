@@ -752,22 +752,11 @@ class ChartData {
     if (chart.grouping == ChartGrouping.buckets) {
       return _buckets(parts, points, chart.bucketWidth);
     }
-    var grouping = chart.grouping;
-    if (grouping == ChartGrouping.auto) {
-      final counts = <DateTime, int>{};
-      for (final point in points.firstOrNull ?? <_Point>[]) {
-        final day = _day(point.result.date);
-        counts[day] = (counts[day] ?? 0) + 1;
-      }
-      final days = math.max(1, _calendarDays(range.start, range.end));
-      final active = counts.values.toList()..sort();
-      grouping =
-          days <= 7 ||
-              (active.length * 2 >= days && _medianOfSorted(active) >= 3)
-          ? ChartGrouping.day
-          : ChartGrouping.week;
-    }
-    if (chart.kind == ChartKind.pie) grouping = ChartGrouping.period;
+    final grouping = chart.kind == ChartKind.pie
+        ? ChartGrouping.period
+        : chart.grouping == ChartGrouping.auto
+        ? _automaticGrouping(range)
+        : chart.grouping;
     String key(ChartResult result) => grouping == ChartGrouping.attempt
         ? '${result.position}'
         : grouping == ChartGrouping.period
@@ -1075,14 +1064,25 @@ int _calendarDays(DateTime start, DateTime end) => DateTime.utc(
   end.day,
 ).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
 
+ChartGrouping _automaticGrouping(ResolvedChartRange range) {
+  final start = range.start;
+  if (_calendarDays(start, range.end) <= 50) return ChartGrouping.day;
+
+  // The end is exclusive. A calendar year can include February 29.
+  final anniversary = DateTime(start.year + 1, start.month, start.day);
+  return range.end.isAfter(anniversary)
+      ? ChartGrouping.month
+      : ChartGrouping.week;
+}
+
 DateTime _relativeBoundary(
   DateTime today,
   RangeBound bound, {
   required bool inclusive,
 }) {
   final earlier = _ago(today, bound.count.clamp(0, 10000), bound.unit);
-  return inclusive &&
-          (bound.unit == RelativeUnit.days || bound.unit == RelativeUnit.weeks)
+  // Include today without also counting the date exactly one period ago.
+  return inclusive
       ? DateTime(earlier.year, earlier.month, earlier.day + 1)
       : earlier;
 }

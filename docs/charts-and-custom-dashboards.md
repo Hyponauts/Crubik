@@ -18,10 +18,10 @@ The six charts appear in the following order. The first three work without step 
 | --- | --- | --- |
 | **1. Solve Time** | Lines showing individual solve times and rolling averages. | Toggle Single, Ao5, Ao12 and Ao100 independently. Switch between solve number and daily values. |
 | **2. Adaptive Solve Time Buckets** | Distribution of individual solve times: the number of solves in each time interval. The intervals adapt to the solver's results. | Time interval boundaries are determined automatically by default. In the editor, the solver can choose a fixed interval duration, e.g. 0.5, 1 or 2 seconds. |
-| **3. Practice Volume** | One column per week: the average number of saved attempts per calendar day, including days without practice. | Use the dashboard period or configure a separate period in the editor. |
+| **3. Practice Volume** | Average number of saved attempts per calendar day, including days without practice. Auto groups the columns by day, week or month. | Change the period or grouping in the editor. |
 | **4. TPS** | Lines showing the number of face turns per second, for individual solves and rolling averages. | Toggle Single, Ao5, Ao12 and Ao100 independently. Switch between solve number and daily values. |
-| **5. Step Time** | Stacked columns showing average time per step of the current method. Daily or weekly grouping is selected automatically based on practice frequency. Each color represents a step; the four F2L pairs are combined into one F2L segment. | Full / Recognition / Execution. Change grouping (Auto / Day / Week / Month) in the editor. |
-| **6. Recognition & Execution** | Stacked columns showing average total recognition and execution time per solve, with recognition below execution. Daily or weekly grouping is selected automatically based on practice frequency. Unlike Step Time, the parts describe the whole solve. | No separate controls. Change grouping or source in the editor. |
+| **5. Step Time** | Stacked columns showing average time per step of the current method. Auto groups solves by day, week or month based on the visible period. Each color represents a step; the four F2L pairs are combined into one F2L segment. | Full / Recognition / Execution. Change grouping (Auto / Day / Week / Month) in the editor. |
+| **6. Recognition & Execution** | Stacked columns showing average total recognition and execution time per solve, with recognition below execution. Auto groups solves by day, week or month based on the visible period. Unlike Step Time, the parts describe the whole solve. | No separate controls. Change grouping or source in the editor. |
 
 TPS needs a verified time and reliable turn count. Step Time and Recognition & Execution need usable step analysis. Solves without the required evidence are not treated as zeros. If a session has no suitable telemetry, the first three charts still work; the affected telemetry charts have no data.
 
@@ -77,7 +77,7 @@ Add, edit or remove any number of rules. Missing values do not pass numeric comp
 
 | Field | Choices |
 | --- | --- |
-| Group by | Attempt, Auto (Day/Week), Day, Week, Month, Entire period, Value buckets. |
+| Group by | Attempt, Auto (Day/Week/Month), Day, Week, Month, Entire period, Value buckets. |
 | Statistic | Per attempt: observed value. Calendar/entire period: mean or sum of Single values where additive (never sum TPS). Each rolling series uses its last ending Ao. Attempt count: count or attempts per calendar day. Value buckets: count of observations. |
 | Bucket width | For Value buckets only: Auto or a fixed positive width in the metric's units. Automatic width follows the algorithm below; fixed widths remain the same when filters change. |
 
@@ -121,19 +121,17 @@ When a stack or pie includes **Entire solve → Full**, use the official Ao time
 
 ### Practice Volume
 
-Attempt-based boundaries can include partial days. Count only selected attempts, including DNF, unless the chart filters them out. Divide by the calendar days in the visible part of each week, not the number of days the solver practiced. For a full week, 42 attempts on three training days is 6 attempts per day; the chart also shows the weekly count in its details. For the current week, count through today. A partial boundary week uses only days inside the selected range. For an attempt-count range, count only the selected attempts and use the calendar days they span. Do not show earlier days with no recorded session history as known inactivity.
+Count selected attempts, including DNF unless filtered out. Each column shows attempts per calendar day. Divide by the number of days in the visible part of the group, including days without practice. For example, 42 attempts on three training days in a full week gives 6 attempts per day. For an attempt-count range, count only the selected attempts and use the calendar days they span. Do not count days before the first saved attempt.
 
 ### Automatic calendar grouping
 
-Step Time and Recognition & Execution start with Single and use arithmetic means of individual solves. Their default grouping is **Auto**. For a densely practiced period, daily means show short-term changes. For an irregular practice schedule, weekly means provide a less fragmented view.
+Practice Volume, Step Time and Recognition & Execution default to **Auto**. The visible chart period determines the grouping, regardless of practice frequency or filters:
 
-Proposed rule for Auto, using the visible period and attempts eligible for the chart before the component is switched:
+- **Day** for up to 50 calendar days, including both endpoints.
+- **Week** for more than 50 days and up to one calendar year, including leap years. Weeks run Monday to Sunday.
+- **Month** for more than one calendar year.
 
-- For a period spanning at most seven calendar days, group by day.
-- Otherwise, group by day if at least half the calendar days have contributing solves and the median number of contributors per active day is at least three. In all other cases, group by calendar week (Monday to Sunday).
-- Use the actual contributing solves in each period, including for a partial first or last week. A day or week without contributors is a gap, not a zero.
-
-Show the chosen granularity, e.g. **Auto (Week)**. For both charts, the grouping setting (Auto / Day / Week / Month) is changed only in the editor. Automatic grouping does not change the dashboard period.
+Show the selected interval, e.g. **Auto (Week)**. A manual Day, Week or Month selection stays fixed when the period changes. Use only the visible part of the first and last group. Step Time and Recognition & Execution average individual solves by default; groups without contributors are gaps, not zeros.
 
 ### Adaptive Solve Time Buckets
 
@@ -169,6 +167,6 @@ Before calling the design implemented, verify that:
 - All six default charts can be rebuilt in the editor, including their quick controls, and yield the same values and contributors after saving.
 - The F2L comparison example works. Verify both kinds of Ao filter, including trimmed members, and that neither changes the original window or value. Cover an Ao crossing a range boundary, a measured skip versus missing telemetry, and summing the four F2L pairs within each solve before calculating the mean.
 - Adaptive buckets handle fast and slow solves, sparse or equal values (including an all-zero skipped-step count), extreme outliers, changing ranges and exact boundaries. Every numeric observation belongs to exactly one bucket, and both widths come from the eligible list.
-- Auto grouping chooses days for dense practice and weeks for sparse practice; an explicit choice remains fixed.
+- Auto grouping switches from days to weeks at 51 days and from weeks to months beyond one calendar year. Check leap years, sparse histories and partial groups. Explicit choices remain fixed.
 - New sessions use the profile dashboard by default. Short and long histories, a method change and a partial week are readable without inventing results.
 - The dashboard and editor work on a compact phone and in a desktop browser. Opening a contributor in History and returning does not discard the current chart view.
